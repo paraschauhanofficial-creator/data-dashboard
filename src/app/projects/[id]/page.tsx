@@ -1,5 +1,5 @@
 import BackButton from "@/components/BackButton";
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 
 export default async function ProjectDetailsPage({
   params,
@@ -7,6 +7,8 @@ export default async function ProjectDetailsPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+
+  const supabase = await createClient();
 
   const { data: project, error } = await supabase
     .from("projects")

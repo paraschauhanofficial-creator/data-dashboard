@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -20,17 +20,33 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const supabase = createClient();
+
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
-    setLoading(false);
-
     if (error) {
+      setLoading(false);
       setError(error.message);
       return;
     }
+
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("is_active")
+      .eq("id", data.user.id)
+      .single();
+
+    if (profile?.is_active === false) {
+      await supabase.auth.signOut();
+      setLoading(false);
+      setError("Your account has been disabled. Contact an admin.");
+      return;
+    }
+
+    setLoading(false);
 
     router.push("/");
     router.refresh();

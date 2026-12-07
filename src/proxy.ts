@@ -1,0 +1,81 @@
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+
+// Runs on the server before every page loads.
+// - Not signed in            -> sent to /login
+// - Account switched off     -> signed out and sent to /login
+// - /admin and not an admin  -> sent to the dashboard
+export async function proxy(request: NextRequest) {
+  let response = NextResponse.next({ request });
+
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) =>
+            request.cookies.set(name, value)
+          );
+          response = NextResponse.next({ request });
+          cookiesToSet.forEach(({ name, value, options }) =>
+            response.cookies.set(name, value, options)
+          );
+        },
+      },
+    }
+  );
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const path = request.nextUrl.pathname;
+  const isLoginPage = path === "/login";
+
+  function redirectTo(target: string) {
+    const redirect = NextResponse.redirect(new URL(target, request.url));
+    // keep any refreshed session cookies
+    response.cookies.getAll().forEach((cookie) =>
+      redirect.cookies.set(cookie)
+    );
+    return redirect;
+  }
+
+  if (!user) {
+    return isLoginPage ? response : redirectTo("/login");
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role, is_active")
+    .eq("id", user.id)
+    .single();
+
+  if (profile?.is_active === false) {
+    await supabase.auth.signOut();
+    return isLoginPage ? response : redirectTo("/login");
+  }
+
+  if (isLoginPage) {
+    return redirectTo("/");
+  }
+
+  if (path.startsWith("/admin") && profile?.role !== "admin") {
+    return redirectTo("/");
+  }
+
+  return response;
+}
+
+export const config = {
+  // Pages only: skip API routes (they check access themselves),
+  // Next.js internals and static files.
+  matcher: [
+    "/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+  ],
+};

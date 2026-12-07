@@ -112,7 +112,6 @@ async function checkAuth() {
 
 
 async function handleArchiveProject(projectId: string) {
-  console.log("ARCHIVE CLICKED", projectId);
 
   const confirmed = window.confirm(
     "Archive this project?"
@@ -122,16 +121,12 @@ async function handleArchiveProject(projectId: string) {
 
   if (!confirmed) return;
 
-  const { data, error } = await supabase
+  const { error } = await supabase
   .from("projects")
   .update({
     archived: true,
   })
-  .eq("id", projectId)
-  .select();
-    console.log("ARCHIVE RESULT", data);
-    console.log("ARCHIVE ERROR", error);
-    console.log("PROJECT ID", projectId);
+  .eq("id", projectId);
 
   if (error) {
     console.error(error);

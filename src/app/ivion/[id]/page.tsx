@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 import Navbar from "@/components/Navbar";
 import IvionRow from "@/components/ivion/ivionrow";
 
@@ -8,6 +8,8 @@ export default async function Page({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+
+  const supabase = await createClient();
 
   const { data: project } = await supabase
     .from("projects")

@@ -108,7 +108,13 @@ async function checkAuth() {
 
 
 
-
+if (authLoading) {
+  return (
+    <main className="min-h-screen bg-[#1A1A1A] flex items-center justify-center text-white">
+      Loading...
+    </main>
+  );
+}
 
 
 

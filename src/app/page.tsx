@@ -94,7 +94,6 @@ async function handleCreateProject() {
 
 const pendingQc = projects.filter(
   (p) =>
-    p.data_status === "Pending Alignment" ||
     p.data_status === "Pending QC" ||
     p.data_status === "Missing Area" ||
     p.data_status === "Missing Scan" ||

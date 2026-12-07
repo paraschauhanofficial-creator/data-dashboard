@@ -36,7 +36,6 @@ export default function DataProjectRow({
       return;
     }
 
-    console.log("PROJECT:", project);
 
     const payload = {
       project_id: project.id,
@@ -45,15 +44,11 @@ export default function DataProjectRow({
       scan_count: Number(scanCount),
     };
 
-    console.log("PAYLOAD:", payload);
 
-    const { data, error } = await supabase
+    const { error } = await supabase
       .from("data_entries")
-      .insert([payload])
-      .select();
+      .insert([payload]);
 
-    console.log("DATA:", data);
-    console.log("ERROR:", error);
 
     if (error) {
       alert(error.message);

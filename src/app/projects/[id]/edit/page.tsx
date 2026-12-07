@@ -1,5 +1,5 @@
 import EditProjectForm from "@/components/projects/EditProjectForm";
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 import BackButton from "@/components/BackButton";
 
 export default async function EditProjectPage({
@@ -8,6 +8,8 @@ export default async function EditProjectPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+
+  const supabase = await createClient();
 
   const { data: project, error } = await supabase
     .from("projects")

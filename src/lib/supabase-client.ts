@@ -1,10 +1,6 @@
+import { supabase } from "@/lib/supabase";
 
-import { createBrowserClient } from "@supabase/ssr";
-
+// Kept for existing imports: returns the same shared browser client.
 export function createClient() {
-  return createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
+  return supabase;
 }
-

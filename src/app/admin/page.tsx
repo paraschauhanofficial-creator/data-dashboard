@@ -160,16 +160,23 @@ async function createUser() {
   try {
     setCreatingUser(true);
 
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
     const response = await fetch(
       "/api/admin/create-user",
       {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Authorization: `Bearer ${session?.access_token ?? ""}`,
         },
         body: JSON.stringify({
           email: newEmail,
           password: newPassword,
+          fullName: newName,
+          role: newRole,
         }),
       }
     );
@@ -181,16 +188,6 @@ async function createUser() {
       setCreatingUser(false);
       return;
     }
-
-    const userId = result.user.id;
-
-    await supabase
-      .from("profiles")
-      .update({
-        full_name: newName,
-        role: newRole,
-      })
-      .eq("id", userId);
 
     await loadUsers();
 

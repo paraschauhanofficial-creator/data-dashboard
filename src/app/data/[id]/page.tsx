@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 import Navbar from "@/components/Navbar";
 import DataProjectRow from "@/components/data/DataProjectRow";
 
@@ -8,6 +8,8 @@ export default async function DataProjectPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+
+  const supabase = await createClient();
 
   const { data: project, error } = await supabase
     .from("projects")
