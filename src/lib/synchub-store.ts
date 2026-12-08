@@ -30,7 +30,7 @@ export const DEFAULT_SOURCES: SyncSource[] = [
   {
     kind: "teams",
     name: "Microsoft Teams",
-    url: "https://teams.microsoft.com",
+    url: "https://teams.cloud.microsoft",
     enabled: true,
   },
 ];
@@ -86,6 +86,9 @@ export async function getSources(): Promise<SyncSource[]> {
   for (const s of Array.isArray(stored) ? stored : []) {
     if (s && typeof s.kind === "string") byKind.set(s.kind, { ...byKind.get(s.kind), ...s });
   }
+  // Microsoft moved Teams to teams.cloud.microsoft; upgrade the old address.
+  const teams = byKind.get("teams");
+  if (teams && /teams\.microsoft\.com\/?$/.test(teams.url)) teams.url = "https://teams.cloud.microsoft";
   return [...byKind.values()];
 }
 
