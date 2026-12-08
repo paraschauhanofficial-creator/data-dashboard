@@ -1,15 +1,15 @@
 export const theme = {
   colors: {
-    background: "#1A1A1A",
-    card: "#242424",
-    cardHover: "#2D2D2D",
-    border: "#333333",
+    background: "var(--bg)",
+    card: "var(--surface)",
+    cardHover: "var(--surface-2)",
+    border: "var(--border)",
 
-    primary: "#00B7FF",
-    primaryHover: "#33C7FF",
+    primary: "var(--accent)",
+    primaryHover: "var(--accent-hover)",
 
-    textPrimary: "#FFFFFF",
-    textSecondary: "#A3A3A3",
-    textMuted: "#737373",
+    textPrimary: "var(--text)",
+    textSecondary: "var(--muted)",
+    textMuted: "var(--faint)",
   },
-};
+};

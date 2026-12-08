@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -10,10 +9,8 @@ export default function LoginPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-
   const [rememberMe, setRememberMe] = useState(true);
 
   async function handleLogin() {
@@ -47,138 +44,129 @@ export default function LoginPage() {
     }
 
     setLoading(false);
-
     router.push("/");
     router.refresh();
   }
 
+  const features = [
+    {
+      title: "Project tracking",
+      body: "Every project from intake to delivery, in one view.",
+    },
+    {
+      title: "IVION workflow",
+      body: "Processing, alignment, and bundle backups at a glance.",
+    },
+    {
+      title: "Queue monitoring",
+      body: "See what needs attention and where work is stuck.",
+    },
+  ];
+
   return (
-    <main className="min-h-screen bg-[#1A1A1A] text-white flex items-center justify-center px-6">
-      <div className="w-full max-w-6xl grid lg:grid-cols-2 gap-24 items-center">
+    <main className="flex min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      {/* Left: brand / context */}
+      <div className="hidden w-1/2 flex-col justify-between border-r border-[var(--border)] p-14 lg:flex">
+        <div className="flex items-center gap-2.5">
+          <div className="h-7 w-7 rounded-md bg-[var(--accent)]" />
+          <span className="text-sm font-semibold tracking-tight">
+            BIMstream · Data Console
+          </span>
+        </div>
 
-        <div>
-          <div className="max-w-lg">
-            <h1 className="text-5xl font-bold tracking-wide">
-              DATA MANAGEMENT
-            </h1>
+        <div className="max-w-md">
+          <h1 className="text-4xl font-semibold leading-tight tracking-tight">
+            Centralized tracking for the data pipeline.
+          </h1>
+          <p className="mt-4 text-[var(--muted)]">
+            From scan intake through Revit alignment, QC, and IVION hosting —
+            one place to run the whole workflow.
+          </p>
 
-            <p className="mt-6 text-lg text-gray-400">
-              Centralized project tracking and workflow management.
-            </p>
-
-            <div className="mt-12 space-y-8">
-
-              <div>
-                <h3 className="text-[#00B7FF] font-medium text-lg">
-                  Project Tracking
-                </h3>
-
-                <p className="text-gray-400 text-sm mt-2">
-                  Manage active projects from creation to delivery.
-                </p>
+          <div className="mt-12 space-y-6">
+            {features.map((f) => (
+              <div key={f.title} className="flex gap-3">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" />
+                <div>
+                  <h3 className="text-sm font-medium text-[var(--text)]">
+                    {f.title}
+                  </h3>
+                  <p className="mt-0.5 text-sm text-[var(--muted)]">{f.body}</p>
+                </div>
               </div>
-
-              <div>
-                <h3 className="text-[#00B7FF] font-medium text-lg">
-                  IVION Workflow
-                </h3>
-
-                <p className="text-gray-400 text-sm mt-2">
-                  Track processing, alignment, and bundle backups.
-                </p>
-              </div>
-
-              <div>
-                <h3 className="text-[#00B7FF] font-medium text-lg">
-                  Archive Management
-                </h3>
-
-                <p className="text-gray-400 text-sm mt-2">
-                  Restore archived projects anytime.
-                </p>
-              </div>
-
-              <div>
-                <h3 className="text-[#00B7FF] font-medium text-lg">
-                  Queue Monitoring
-                </h3>
-
-                <p className="text-gray-400 text-sm mt-2">
-                  Monitor active tasks and project bottlenecks.
-                </p>
-              </div>
-
-            </div>
-
-            <div className="mt-16 text-xs text-gray-600">
-              Version 1.0
-            </div>
+            ))}
           </div>
         </div>
 
-        <div className="flex justify-center">
-          <div className="w-full max-w-md bg-[#242424] border border-[#333333] rounded-3xl p-8 shadow-[0_0_40px_rgba(0,0,0,0.25)]">
+        <div className="num text-xs text-[var(--faint)]">v1.0</div>
+      </div>
 
-            <h2 className="text-4xl font-semibold">
-              Welcome Back
-            </h2>
+      {/* Right: sign-in */}
+      <div className="flex w-full items-center justify-center px-6 lg:w-1/2">
+        <div className="w-full max-w-sm">
+          <h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2>
+          <p className="mt-1.5 text-sm text-[var(--muted)]">
+            Sign in to continue.
+          </p>
 
-            <p className="mt-2 text-gray-400">
-              Sign in to continue.
-            </p>
+          <form
+            className="mt-8 space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!loading) handleLogin();
+            }}
+          >
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--faint)]">
+                Email
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@bimstream.com"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none transition-colors focus:border-[var(--accent)]"
+              />
+            </div>
 
-            
-<div className="mt-8 space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--faint)]">
+                Password
+              </label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none transition-colors focus:border-[var(--accent)]"
+              />
+            </div>
 
-  <input
-    type="email"
-    value={email}
-    onChange={(e) => setEmail(e.target.value)}
-    placeholder="Email Address"
-    className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3 outline-none focus:border-[#00B7FF]"
-  />
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--muted)]">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              Keep me signed in
+            </label>
 
-  <input
-    type="password"
-    value={password}
-    onChange={(e) => setPassword(e.target.value)}
-    placeholder="Password"
-    className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3 outline-none focus:border-[#00B7FF]"
-  />
-
-</div>
-
-<div className="mt-4 flex items-center">
-
-
-          <label className="flex items-center gap-2 text-sm text-gray-400 cursor-pointer">
-    <input
-      type="checkbox"
-      checked={rememberMe}
-      onChange={(e) => setRememberMe(e.target.checked)}
-      className="h-4 w-4 accent-[#00B7FF]"
-    />
-    Remember Me
-  </label>
-</div>
-
-{error && (
-              <p className="mt-4 text-sm text-red-400">
+            {error && (
+              <div className="rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-3 py-2 text-sm text-[var(--red)]">
                 {error}
-              </p>
+              </div>
             )}
 
             <button
-              onClick={handleLogin}
+              type="submit"
               disabled={loading}
-              className="w-full mt-6 bg-[#00B7FF] text-black font-medium py-3 rounded-xl hover:opacity-90 transition shadow-[0_0_20px_rgba(0,183,255,0.20)] disabled:opacity-50"
+              className="h-10 w-full rounded-lg bg-[var(--accent)] text-sm font-medium text-[#0B1017] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
-              {loading ? "Signing In..." : "Login"}
+              {loading ? "Signing in…" : "Sign in"}
             </button>
-
-          </div>
+          </form>
         </div>
-
       </div>
     </main>
   );

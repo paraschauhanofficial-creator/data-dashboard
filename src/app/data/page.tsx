@@ -114,14 +114,14 @@ async function checkAuth() {
 
 if (authLoading) {
   return (
-    <main className="min-h-screen bg-[#1A1A1A] flex items-center justify-center text-white">
+    <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
       Loading...
     </main>
   );
 }
 
   return (
-    <main className="min-h-screen bg-[#1A1A1A] text-white px-4 md:px-8 py-6">
+    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 md:px-8 py-6">
       <div className="flex justify-between items-start mb-8">
 
   <div>
@@ -129,7 +129,7 @@ if (authLoading) {
       Data
     </h1>
 
-    <p className="mt-1 text-sm text-gray-400">
+    <p className="mt-1 text-sm text-[var(--muted)]">
       Data workflow management.
     </p>
   </div>
@@ -149,13 +149,13 @@ if (authLoading) {
     placeholder="Search project number, client, or project name..."
     value={searchTerm}
     onChange={(e) => setSearchTerm(e.target.value)}
-    className="flex-1 bg-[#242424] border border-[#333333] rounded-xl px-4 py-3 text-sm outline-none focus:border-[#2ABEFF]/40"
+    className="flex-1 bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm outline-none focus:border-[var(--accent)]/40"
   />
 
   <select
     value={sortBy}
     onChange={(e) => setSortBy(e.target.value)}
-    className="bg-[#242424] border border-[#333333] rounded-xl px-4 py-3 text-sm"
+    className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm"
   >
     <option value="newest">Newest First</option>
     <option value="oldest">Oldest First</option>
@@ -168,7 +168,7 @@ if (authLoading) {
   <select
     value={statusFilter}
     onChange={(e) => setStatusFilter(e.target.value)}
-    className="bg-[#242424] border border-[#333333] rounded-xl px-4 py-3 text-sm"
+    className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm"
   >
     <option value="all">All Statuses</option>
     <option value="Pending Alignment">Pending Alignment</option>
@@ -185,10 +185,10 @@ if (authLoading) {
 
 
 
-      <div className="bg-[#242424] border border-[#333333] rounded-2xl overflow-x-auto overflow-y-auto max-h-[70vh]">
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-x-auto overflow-y-auto max-h-[70vh]">
         <div className="min-w-[1000px]">
 
-          <div className="sticky top-0 z-20 grid grid-cols-5 gap-4 px-6 py-4 border-b border-[#333333] bg-[#242424] text-xs uppercase tracking-wider text-gray-500">
+          <div className="sticky top-0 z-20 grid grid-cols-5 gap-4 px-6 py-4 border-b border-[var(--border)] bg-[var(--surface)] text-xs uppercase tracking-wider text-[var(--faint)]">
             <div>Project No.</div>
             <div>Client</div>
             <div className="col-span-2">Project Name</div>
@@ -206,4 +206,4 @@ if (authLoading) {
       </div>
     </main>
   );
-}
+}

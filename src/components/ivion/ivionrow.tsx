@@ -36,7 +36,7 @@ export default function IvionRow({ project }: Props) {
   }
 
   return (
-    <div className="grid grid-cols-[150px_350px_1fr_200px_120px_100px] gap-5 px-6 py-3 border-b border-[#333333]">
+    <div className="grid grid-cols-[150px_350px_1fr_200px_120px_100px] gap-5 px-6 py-3 border-b border-[var(--border)]">
 
       <div>{project.project_no}</div>
 
@@ -50,7 +50,7 @@ export default function IvionRow({ project }: Props) {
           onChange={(e) =>
             handleStatusChange(e.target.value)
           }
-          className="bg-[#1A1A1A] border border-[#333333] rounded-lg px-3 py-1"
+          className="bg-[var(--bg)] border border-[var(--border)] rounded-lg px-3 py-1"
         >
           <option value="Pending">
             Pending
@@ -102,7 +102,7 @@ export default function IvionRow({ project }: Props) {
               console.error(error);
             }
           }}
-          className="h-4 w-4 accent-[#00B7FF] cursor-pointer disabled:opacity-40"
+          className="h-4 w-4 accent-[var(--accent)] cursor-pointer disabled:opacity-40"
         />
       </div>
 
@@ -133,4 +133,4 @@ export default function IvionRow({ project }: Props) {
 
     </div>
   );
-}
+}

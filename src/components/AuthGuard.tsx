@@ -31,11 +31,11 @@ export default function AuthGuard({ children }: Props) {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#1A1A1A] flex items-center justify-center text-white">
+      <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
         Loading...
       </main>
     );
   }
 
   return <>{children}</>;
-}
+}

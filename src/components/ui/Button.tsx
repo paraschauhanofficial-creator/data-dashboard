@@ -1,20 +1,34 @@
 type ButtonProps = {
   children: React.ReactNode;
   onClick?: () => void;
+  variant?: "primary" | "secondary";
+  type?: "button" | "submit";
+  disabled?: boolean;
+  className?: string;
 };
 
 export default function Button({
   children,
   onClick,
+  variant = "secondary",
+  type = "button",
+  disabled = false,
+  className = "",
 }: ButtonProps) {
+  const base =
+    "inline-flex items-center justify-center gap-2 h-9 px-4 rounded-lg text-sm font-medium transition-colors duration-150 disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none";
+
+  const styles =
+    variant === "primary"
+      ? "bg-[var(--accent)] text-[#0B1017] hover:bg-[var(--accent-hover)]"
+      : "bg-transparent text-[var(--muted)] border border-[var(--border)] hover:text-[var(--text)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]";
+
   return (
     <button
+      type={type}
       onClick={onClick}
-      className="px-6 py-1.5 rounded-xl bg-[#141414] border border-[#2A2A2A] text-[#00B7FF] font-medium transition-all duration-300 hover:text-[#33C7FF] hover:border-[#2ABEFF]/40 hover:shadow-[0_0_12px_rgba(0,183,255,0.12)] active:shadow-[0_0_30px_rgba(0,183,255,0.18)]"
-
-      style={{
-            textShadow: "0 0 8px rgba(0,183,255,0.5)",
-          }}
+      disabled={disabled}
+      className={`${base} ${styles} ${className}`}
     >
       {children}
     </button>

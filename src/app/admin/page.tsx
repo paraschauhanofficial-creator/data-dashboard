@@ -214,7 +214,7 @@ async function createUser() {
 
 if (authLoading) {
   return (
-    <main className="min-h-screen bg-[#1A1A1A] flex items-center justify-center text-white">
+    <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
       Loading...
     </main>
   );
@@ -223,14 +223,14 @@ if (authLoading) {
 
   
   return (
-    <main className="min-h-screen bg-[#1A1A1A] text-white px-4 md:px-8 py-6">
+    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 md:px-8 py-6">
       
       <div className="flex justify-between items-start mb-8">
         <div>
           <h1 className="text-2xl font-semibold tracking-wide">
             Admin Panel
           </h1>
-          <p className="mt-1 text-sm text-gray-400">
+          <p className="mt-1 text-sm text-[var(--muted)]">
             Manage users and permissions.
           </p>
         </div>
@@ -251,16 +251,16 @@ if (authLoading) {
         </div>
       )}
 
-      <div className="bg-[#242424] border border-[#333333] rounded-2xl overflow-hidden">
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-hidden">
         
-        <div className="px-6 py-4 border-b border-[#333333] flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between">
   <h2 className="font-semibold text-lg">
     Users
   </h2>
 
   <button
     onClick={() => setShowCreateModal(true)}
-    className="px-4 py-2 bg-[#00B7FF] text-black rounded-lg font-medium hover:opacity-90 transition"
+    className="px-4 py-2 bg-[var(--accent)] text-black rounded-lg font-medium hover:opacity-90 transition"
   >
     + Add User
   </button>
@@ -274,7 +274,7 @@ if (authLoading) {
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="text-left border-b border-[#333333] text-gray-400 text-sm">
+                <tr className="text-left border-b border-[var(--border)] text-[var(--muted)] text-sm">
                   <th className="px-6 py-4">Email</th>
                   <th className="px-6 py-4">Role</th>
                   <th className="px-6 py-4">Status</th>
@@ -286,7 +286,7 @@ if (authLoading) {
                 {users.map((user) => (
                   <tr
                     key={user.id}
-                    className="border-b border-[#2E2E2E] hover:bg-[#2E2E2E]/50 transition"
+                    className="border-b border-[var(--surface-2)] hover:bg-[var(--surface-2)]/50 transition"
                   >
                     <td className="px-6 py-4">
                       {user.email}
@@ -297,7 +297,7 @@ if (authLoading) {
                         value={user.role}
                         onChange={(e) => updateUserRole(user.id, e.target.value)}
                         disabled={currentUser?.role !== "admin" || updating === user.id}
-                        className="bg-[#1A1A1A] border border-[#333333] rounded-lg px-3 py-2 text-sm cursor-pointer hover:border-[#00B7FF] transition disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="bg-[var(--bg)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm cursor-pointer hover:border-[var(--accent)] transition disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <option value="staff">Staff</option>
                         <option value="admin">Admin</option>
@@ -330,9 +330,9 @@ if (authLoading) {
 
                     <td className="px-6 py-4">
                       {updating === user.id ? (
-                        <span className="text-gray-500 text-sm">Updating...</span>
+                        <span className="text-[var(--faint)] text-sm">Updating...</span>
                       ) : currentUser?.role !== "admin" ? (
-                        <span className="text-gray-600 text-sm">No permission</span>
+                        <span className="text-[var(--faint)] text-sm">No permission</span>
                       ) : (
                         <span className="text-green-400 text-sm">Can edit</span>
                       )}
@@ -350,7 +350,7 @@ if (authLoading) {
 
     {showCreateModal && (
   <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-    <div className="w-full max-w-md bg-[#242424] border border-[#333333] rounded-2xl p-6">
+    <div className="w-full max-w-md bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6">
 
       <h2 className="text-xl font-semibold mb-6">
         Create User
@@ -362,14 +362,14 @@ if (authLoading) {
   value={newName}
   onChange={(e) => setNewName(e.target.value)}
   placeholder="Full Name"
-  className="w-full bg-[#1A1A1A] border border-[#333333] rounded-lg px-4 py-3"
+  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
 />
 
         <input
   value={newEmail}
   onChange={(e) => setNewEmail(e.target.value)}
   placeholder="Email Address"
-  className="w-full bg-[#1A1A1A] border border-[#333333] rounded-lg px-4 py-3"
+  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
 />
 
         
@@ -379,13 +379,13 @@ if (authLoading) {
   value={newPassword}
   onChange={(e) => setNewPassword(e.target.value)}
   placeholder="Temporary Password"
-  className="w-full bg-[#1A1A1A] border border-[#333333] rounded-lg px-4 py-3"
+  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
 />
 
 <select
   value={newRole}
   onChange={(e) => setNewRole(e.target.value)}
-  className="w-full bg-[#1A1A1A] border border-[#333333] rounded-lg px-4 py-3"
+  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
 >
   <option value="staff">Staff</option>
   <option value="admin">Admin</option>
@@ -397,7 +397,7 @@ if (authLoading) {
 
         <button
           onClick={() => setShowCreateModal(false)}
-          className="px-4 py-2 border border-[#333333] rounded-lg"
+          className="px-4 py-2 border border-[var(--border)] rounded-lg"
         >
           Cancel
         </button>
@@ -405,7 +405,7 @@ if (authLoading) {
         <button
   onClick={createUser}
   disabled={creatingUser}
-  className="px-4 py-2 bg-[#00B7FF] text-black rounded-lg font-medium disabled:opacity-50"
+  className="px-4 py-2 bg-[var(--accent)] text-black rounded-lg font-medium disabled:opacity-50"
 >
   {creatingUser ? "Creating..." : "Create User"}
 </button>
@@ -424,4 +424,4 @@ if (authLoading) {
 
     </main>
   );
-}
+}

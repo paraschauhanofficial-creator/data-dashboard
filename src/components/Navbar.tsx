@@ -1,24 +1,42 @@
+"use client";
+
 import Link from "next/link";
-import Button from "./ui/Button";
+import { usePathname } from "next/navigation";
+
+const tabs = [
+  { href: "/", label: "Dashboard" },
+  { href: "/projects", label: "Projects" },
+  { href: "/data", label: "Data" },
+  { href: "/ivion", label: "IVION" },
+];
 
 export default function Navbar() {
+  const pathname = usePathname();
+
+  function isActive(href: string) {
+    if (href === "/") return pathname === "/";
+    return pathname === href || pathname.startsWith(href + "/");
+  }
+
   return (
-    <div className="flex gap-3">
-      <Link href="/">
-        <Button>Dashboard</Button>
-      </Link>
-
-      <Link href="/projects">
-        <Button>Projects</Button>
-      </Link>
-
-      <Link href="/data">
-        <Button>Data</Button>
-      </Link>
-
-      <Link href="/ivion">
-        <Button>IVION</Button>
-      </Link>
-    </div>
+    <nav className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1">
+      {tabs.map((tab) => {
+        const active = isActive(tab.href);
+        return (
+          <Link
+            key={tab.href}
+            href={tab.href}
+            aria-current={active ? "page" : undefined}
+            className={`rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors ${
+              active
+                ? "bg-[var(--surface-2)] text-[var(--text)]"
+                : "text-[var(--muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            {tab.label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

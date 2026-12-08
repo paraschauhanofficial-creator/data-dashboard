@@ -18,7 +18,7 @@ export default async function ProjectDetailsPage({
 
   if (error || !project) {
     return (
-      <main className="min-h-screen bg-[#1A1A1A] text-white p-8">
+      <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
         <BackButton />
 
         <div className="mt-6">
@@ -29,7 +29,7 @@ export default async function ProjectDetailsPage({
   }
 
   return (
-    <main className="min-h-screen bg-[#1A1A1A] text-white p-8">
+    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
 
       <BackButton />
 
@@ -37,40 +37,40 @@ export default async function ProjectDetailsPage({
         Project Details
       </h1>
 
-      <div className="bg-[#242424] border border-[#333333] rounded-2xl p-6 max-w-3xl">
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 max-w-3xl">
 
         <div className="space-y-6">
 
           <div>
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-[var(--muted)]">
               Project Number
             </p>
             <p>{project.project_no}</p>
           </div>
 
           <div>
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-[var(--muted)]">
               Client
             </p>
             <p>{project.client}</p>
           </div>
 
           <div>
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-[var(--muted)]">
               Project Name
             </p>
             <p>{project.project_name}</p>
           </div>
 
           <div>
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-[var(--muted)]">
               Data Status
             </p>
             <p>{project.data_status}</p>
           </div>
 
           <div>
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-[var(--muted)]">
               IVION Status
             </p>
             <p>{project.ivion_status}</p>
@@ -82,4 +82,4 @@ export default async function ProjectDetailsPage({
 
     </main>
   );
-}
+}

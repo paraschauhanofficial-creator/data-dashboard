@@ -1,61 +1,79 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Archive, User, LogOut, Settings } from "lucide-react";
+import {
+  Archive,
+  LogOut,
+  Settings,
+  ChevronDown,
+  Plug,
+  Sun,
+  Moon,
+} from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
 type Props = {
   hideArchive?: boolean;
 };
 
-export default function HeaderActions({
-  hideArchive = false,
-}: Props) {
+export default function HeaderActions({ hideArchive = false }: Props) {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [userName, setUserName] = useState("");
-
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-  getCurrentUser();
-}, []);
+    getCurrentUser();
+    setTheme(
+      document.documentElement.classList.contains("light") ? "light" : "dark"
+    );
+  }, []);
 
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    document.documentElement.classList.toggle("light", next === "light");
+    try {
+      localStorage.setItem("theme", next);
+    } catch {}
+    setTheme(next);
+  }
 
+  useEffect(() => {
+    function onClick(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, []);
 
-async function getCurrentUser() {
-  const { data } = await supabase.auth.getUser();
+  async function getCurrentUser() {
+    const { data } = await supabase.auth.getUser();
+    if (!data.user) return;
 
-  if (!data.user) return;
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("full_name")
+      .eq("id", data.user.id)
+      .single();
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name")
-    .eq("id", data.user.id)
-    .single();
+    const name =
+      profile?.full_name?.split(" ")[0] ||
+      data.user.email?.split("@")[0] ||
+      "User";
 
-  const name =
-    profile?.full_name?.split(" ")[0] ||
-    data.user.email?.split("@")[0] ||
-    "User";
-
-  setUserName(name);
-}
-
-
+    setUserName(name);
+  }
 
   async function handleLogout() {
     try {
       await supabase.auth.signOut();
-      
-      // Clear all local storage
       localStorage.clear();
-      
-      // Clear session storage
       sessionStorage.clear();
-      
-      // Hard redirect to login page
       window.location.href = "/login";
     } catch (error) {
       console.error("Logout error:", error);
@@ -63,54 +81,70 @@ async function getCurrentUser() {
     }
   }
 
+  const initial = (userName || "U").charAt(0).toUpperCase();
+
   return (
-    <div className="flex items-center gap-3 relative">
-
-
-      <span className="text-sm text-gray-300 hidden md:block">
-  {userName}
-</span>
-
-
+    <div className="flex items-center gap-2" ref={menuRef}>
       {!hideArchive && (
         <Link
           href="/archive"
-          className="h-8 w-8 flex items-center justify-center rounded-lg border border-[#333333] hover:border-[#00B7FF] hover:text-[#00B7FF] transition"
+          title="Archive"
+          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
         >
-          <Archive size={14} />
+          <Archive size={15} />
         </Link>
       )}
 
-      <button
-        onClick={() => setMenuOpen(!menuOpen)}
-        className="h-8 w-8 flex items-center justify-center rounded-lg border border-[#333333] hover:border-[#00B7FF] hover:text-[#00B7FF] transition"
-      >
-        <User size={14} />
-      </button>
+      <div className="relative">
+        <button
+          onClick={() => setMenuOpen(!menuOpen)}
+          className="flex h-9 items-center gap-2 rounded-lg border border-[var(--border)] pl-1.5 pr-2.5 text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+        >
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent)]">
+            {initial}
+          </span>
+          <span className="hidden text-sm md:block">{userName}</span>
+          <ChevronDown size={14} />
+        </button>
 
-      {menuOpen && (
-        <div className="absolute top-10 right-0 w-44 bg-[#242424] border border-[#333333] rounded-xl shadow-lg overflow-hidden z-50">
+        {menuOpen && (
+          <div className="absolute right-0 top-11 z-50 w-48 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-xl shadow-black/40">
+            <button
+              onClick={toggleTheme}
+              className="flex w-full items-center gap-2.5 border-b border-[var(--border)] px-4 py-3 text-sm text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+            >
+              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+              {theme === "dark" ? "Light mode" : "Dark mode"}
+            </button>
 
-          <Link
-            href="/admin"
-            className="w-full flex items-center gap-2 px-4 py-3 text-sm hover:bg-[#2E2E2E] transition border-b border-[#333333]"
-            onClick={() => setMenuOpen(false)}
-          >
-            <Settings size={14} />
-            Admin Panel
-          </Link>
+            <Link
+              href="/synchub"
+              className="flex w-full items-center gap-2.5 border-b border-[var(--border)] px-4 py-3 text-sm text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+              onClick={() => setMenuOpen(false)}
+            >
+              <Plug size={15} />
+              SyncHub
+            </Link>
 
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center gap-2 px-4 py-3 text-sm hover:bg-[#2E2E2E] transition"
-          >
-            <LogOut size={14} />
-            Logout
-          </button>
+            <Link
+              href="/admin"
+              className="flex w-full items-center gap-2.5 border-b border-[var(--border)] px-4 py-3 text-sm text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+              onClick={() => setMenuOpen(false)}
+            >
+              <Settings size={15} />
+              Admin panel
+            </Link>
 
-        </div>
-      )}
-
+            <button
+              onClick={handleLogout}
+              className="flex w-full items-center gap-2.5 px-4 py-3 text-sm text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+            >
+              <LogOut size={15} />
+              Sign out
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

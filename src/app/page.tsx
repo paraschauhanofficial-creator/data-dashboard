@@ -2,13 +2,12 @@
 
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
-import { Eye, Check } from "lucide-react";
+import { Eye, Plus } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import HeaderActions from "@/components/HeaderActions";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useRouter } from "next/navigation";
-import AuthGuard from "@/components/AuthGuard";
 
 export default function Home() {
   const [projects, setProjects] = useState<any[]>([]);
@@ -20,39 +19,28 @@ export default function Home() {
   const [projectName, setProjectName] = useState("");
   const router = useRouter();
 
-  
-
-
-
-
   useEffect(() => {
-  checkAuth();
-}, []);
+    checkAuth();
+  }, []);
 
-async function checkAuth() {
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  async function checkAuth() {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
-  if (!user) {
-    router.push("/login");
-    return;
+    if (!user) {
+      router.push("/login");
+      return;
+    }
+
+    await fetchProjects();
+    setAuthLoading(false);
   }
 
-  await fetchProjects();
-  setAuthLoading(false);
-}
+  async function handleCreateProject() {
+    if (!projectNo || !client || !projectName) return;
 
-
-
-
-
-async function handleCreateProject() {
-  if (!projectNo || !client || !projectName) return;
-
-  const { error } = await supabase
-    .from("projects")
-    .insert([
+    const { error } = await supabase.from("projects").insert([
       {
         project_no: projectNo,
         client,
@@ -64,18 +52,18 @@ async function handleCreateProject() {
       },
     ]);
 
-  if (error) {
-    console.error(error);
-    return;
+    if (error) {
+      console.error(error);
+      return;
+    }
+
+    await fetchProjects();
+
+    setProjectNo("");
+    setClient("");
+    setProjectName("");
+    setShowModal(false);
   }
-
-  await fetchProjects();
-
-  setProjectNo("");
-  setClient("");
-  setProjectName("");
-  setShowModal(false);
-}
 
   async function fetchProjects() {
     const { data } = await supabase
@@ -86,438 +74,344 @@ async function handleCreateProject() {
     setProjects(data || []);
   }
 
-
-
   const pendingAlignment = projects.filter(
-  (p) => p.data_status === "Pending Alignment"
-).length;
+    (p) => p.data_status === "Pending Alignment"
+  ).length;
 
-const pendingQc = projects.filter(
-  (p) =>
-    p.data_status === "Pending QC" ||
-    p.data_status === "Missing Area" ||
-    p.data_status === "Missing Scan" ||
-    p.data_status === "Data Slips"
-).length;
+  const pendingQc = projects.filter(
+    (p) =>
+      p.data_status === "Pending QC" ||
+      p.data_status === "Missing Area" ||
+      p.data_status === "Missing Scan" ||
+      p.data_status === "Data Slips"
+  ).length;
 
-const readyForHandover = projects.filter(
-  (p) => p.data_status === "Ready for Handover"
-).length;
+  const activeOnIvion = projects.filter(
+    (p) => p.ivion_status === "Aligned"
+  ).length;
 
-const qcIssues = projects.filter(
-  (p) =>
-    p.data_status === "Missing Scan" ||
-    p.data_status === "Missing Area" ||
-    p.data_status === "Data Slips"
-).length;
+  const pendingIvionDeletion = projects.filter(
+    (p) =>
+      p.ivion_status === "Aligned" &&
+      p.bundle_saved === true &&
+      !p.deleted_from_ivion
+  ).length;
 
+  const openTasks = pendingAlignment + pendingQc + pendingIvionDeletion;
 
-const activeOnIvion = projects.filter(
-  (p) => p.ivion_status === "Aligned"
-).length;
+  const queueItems: any[] = [];
 
-const pendingIvionDeletion = projects.filter(
-  (p) =>
-    p.ivion_status === "Aligned" &&
-    p.bundle_saved === true &&
-    !p.deleted_from_ivion
-).length;
+  projects.forEach((project) => {
+    if (project.data_status === "Pending Alignment") {
+      queueItems.push({
+        source: "REVIT",
+        project,
+        task: "Pending Alignment",
+        color: "amber",
+      });
+    }
 
+    if (
+      project.data_status === "Pending QC" ||
+      project.data_status === "Missing Area" ||
+      project.data_status === "Missing Scan" ||
+      project.data_status === "Data Slips"
+    ) {
+      queueItems.push({
+        source: "REVIT",
+        project,
+        task: project.data_status,
+        color: "blue",
+      });
+    }
 
+    if (
+      project.ivion_status === "Incoming" ||
+      project.ivion_status === "Processed"
+    ) {
+      queueItems.push({
+        source: "IVION",
+        project,
+        task: "Pending Alignment",
+        color: "amber",
+      });
+    }
 
-const openTasks =
-  pendingAlignment +
-  pendingQc +
-  pendingIvionDeletion;
+    if (project.ivion_status === "Aligned" && !project.bundle_saved) {
+      queueItems.push({
+        source: "IVION",
+        project,
+        task: "Bundle Backup",
+        color: "blue",
+      });
+    }
 
-
-
-
-const queueItems: any[] = [];
-
-projects.forEach((project) => {
-  // REVIT TASKS
-
-  if (project.data_status === "Pending Alignment") {
-    queueItems.push({
-      source: "REVIT",
-      project,
-      task: "Pending Alignment",
-      color: "orange",
-    });
-  }
-
-  if (
-    project.data_status === "Pending QC" ||
-    project.data_status === "Missing Area" ||
-    project.data_status === "Missing Scan" ||
-    project.data_status === "Data Slips"
-  ) {
-    queueItems.push({
-      source: "REVIT",
-      project,
-      task: project.data_status,
-      color: "yellow",
-    });
-  }
-
-  // IVION TASKS
-
-  if (
-    project.ivion_status === "Incoming" ||
-    project.ivion_status === "Processed"
-  ) {
-    queueItems.push({
-      source: "IVION",
-      project,
-      task: "Pending Alignment",
-      color: "orange",
-    });
-  }
-
-  if (
-    project.ivion_status === "Aligned" &&
-    !project.bundle_saved
-  ) {
-    queueItems.push({
-      source: "IVION",
-      project,
-      task: "Bundle Backup",
-      color: "yellow",
-    });
-  }
-
-  if (
-  project.ivion_status === "Aligned" &&
-  project.bundle_saved &&
-  !project.deleted_from_ivion
-) {
-  queueItems.push({
-    source: "IVION",
-    project,
-    task: "Pending Deletion",
-    color: "red",
+    if (
+      project.ivion_status === "Aligned" &&
+      project.bundle_saved &&
+      !project.deleted_from_ivion
+    ) {
+      queueItems.push({
+        source: "IVION",
+        project,
+        task: "Pending Deletion",
+        color: "red",
+      });
+    }
   });
-}
-});
 
+  const deg = (n: number) => (n * 360) / Math.max(openTasks, 1);
+  const legend = [
+    { label: "Revit alignment", value: pendingAlignment, color: "var(--amber)" },
+    { label: "Scan QC", value: pendingQc, color: "var(--accent)" },
+    {
+      label: "IVION deletion",
+      value: pendingIvionDeletion,
+      color: "var(--red)",
+    },
+  ];
 
-
-
-
-
-
-
-
-
-if (authLoading) {
-  return (
-    <main className="min-h-screen bg-[#1A1A1A] flex items-center justify-center text-white">
-      Loading...
-    </main>
-  );
-}
-
-
+  if (authLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[var(--bg)] text-[var(--muted)]">
+        <span className="text-sm">Loading…</span>
+      </main>
+    );
+  }
 
   return (
-    <main className="min-h-screen bg-[#1A1A1A] text-white px-4 md:px-8 py-6">
-      <div className="flex justify-between items-start mb-8">
+    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <div className="mx-auto max-w-[1400px] px-4 py-6 md:px-8">
+        {/* Header */}
+        <div className="mb-6 flex items-start justify-between">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Live view of the data and IVION pipeline.
+            </p>
+          </div>
+          <HeaderActions />
+        </div>
 
-  <div>
-    <h1 className="text-2xl font-semibold tracking-wide">
-      Data Management
-    </h1>
+        {/* Nav + primary action */}
+        <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <Navbar />
+          <Button variant="primary" onClick={() => setShowModal(true)}>
+            <Plus size={16} />
+            Add project
+          </Button>
+        </div>
 
-    <p className="mt-1 text-sm text-gray-400">
-      Data updates and tracking.
-    </p>
-  </div>
+        {/* KPIs */}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <Card title="Active projects" value={projects.length} accent="blue" />
+          <Card title="Active on IVION" value={activeOnIvion} accent="green" />
+          <Card
+            title="Pending Revit alignment"
+            value={pendingAlignment}
+            accent="amber"
+          />
+          <Card title="Pending scan QC" value={pendingQc} accent="amber" />
+          <Card
+            title="Pending IVION deletion"
+            value={pendingIvionDeletion}
+            accent="red"
+          />
+        </div>
 
-  <HeaderActions />
+        {/* Panels */}
+        <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-5">
+          {/* Task distribution */}
+          <div className="flex h-[480px] flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 xl:col-span-2">
+            <h2 className="text-sm font-semibold text-[var(--text)]">
+              Open task distribution
+            </h2>
 
-</div>
+            <div className="flex flex-1 flex-col items-center justify-center">
+              <div className="relative flex items-center justify-center">
+                <div
+                  className="h-52 w-52 rounded-full"
+                  style={{
+                    background: `conic-gradient(
+                      var(--amber) 0 ${deg(pendingAlignment)}deg,
+                      var(--accent) ${deg(pendingAlignment)}deg ${deg(
+                      pendingAlignment + pendingQc
+                    )}deg,
+                      var(--red) ${deg(
+                        pendingAlignment + pendingQc
+                      )}deg 360deg
+                    )`,
+                  }}
+                >
+                  <div className="h-full w-full scale-[0.74] rounded-full bg-[var(--surface)]" />
+                </div>
 
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
-  <Navbar />
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="num text-4xl font-semibold">{openTasks}</span>
+                  <span className="mt-1 text-xs text-[var(--muted)]">
+                    open tasks
+                  </span>
+                </div>
+              </div>
 
-  <Button onClick={() => setShowModal(true)}>
-  Add Project
-</Button>
-
-
-</div>
-
-
-
-
-
-
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
-  <Card
-  title="Active Projects"
-  value={projects.length}
-  bgColor="#1B2D3A"
-  borderColor="#2F4E68"
-/>
-
-  <Card
-  title="Active on IVION"
-  value={activeOnIvion}
-  bgColor="#1E3326"
-  borderColor="#2E5B3D"
-/>
-
-  <Card
-  title="Pending Revit Alignment"
-  value={pendingAlignment}
-  bgColor="#3A2A1E"
-  borderColor="#6B4A2A"
-/>
-
-<Card
-  title="Pending Scan QC"
-  value={pendingQc}
-  bgColor="#3A2A1E"
-  borderColor="#6B4A2A"
-/>
-
-  <Card
-  title="Pending IVION Deletion"
-  value={pendingIvionDeletion}
-  bgColor="#3A1F1F"
-  borderColor="#6A3030"
-/>
-
-
-</div>
-<div className="grid grid-cols-1 xl:grid-cols-2 gap-6 mt-8">
-  {/* Project Pipeline */}
-
-  <div className="bg-[#242424] border border-[#333333] rounded-2xl p-6 h-[500px] flex flex-col">
-    <h2 className="text-lg font-semibold mb-6">
-      Task Distribution
-    </h2>
-
-    <div className="flex flex-col items-center justify-center flex-1">
-
-  <div className="relative flex items-center justify-center">
-
-    <div
-  className="w-64 h-64 rounded-full"
-  style={{
-    background: `conic-gradient(
-      #D89B52 0 ${pendingAlignment * 360 / Math.max(openTasks, 1)}deg,
-      #FACC15 ${pendingAlignment * 360 / Math.max(openTasks, 1)}deg ${
-        (pendingAlignment + pendingQc) * 360 / Math.max(openTasks, 1)
-      }deg,
-      #E57373 ${
-        (pendingAlignment + pendingQc) * 360 / Math.max(openTasks, 1)
-      }deg 360deg
-    )`,
-  }}
->
-  <div className="w-full h-full rounded-full bg-[#242424] scale-[0.72]" />
-</div>
-
-    <div className="absolute inset-0 flex flex-col items-center justify-center">
-      <span className="text-4xl font-bold">
-  {openTasks}
-</span>
-
-      <span className="text-sm text-gray-400">
-        Open Tasks
-      </span>
-    </div>
-
-  </div>
-
-  <div className="mt-8 grid grid-cols-2 gap-x-10 gap-y-4 text-sm max-w-md">
-
-
-    <div className="flex items-center gap-2">
-      <div className="w-3 h-3 rounded-full bg-[#D89B52]" />
-      <span>RVT Alignment ({pendingAlignment})</span>
-    </div>
-
-    <div className="flex items-center gap-2">
-  <div className="w-2.5 h-2.5 rounded-full bg-[#FACC15]" />
-  <span>Scan QC ({pendingQc})</span>
-</div>
-
-    <div className="flex items-center gap-2">
-      <div className="w-3 h-3 rounded-full bg-[#E57373]" />
-      <span>IVION Deletion ({pendingIvionDeletion})</span>
-    </div>
-
-  </div>
-
-</div>
-
-  </div>
-
-  {/* Active Queue */}
-
-<div className="bg-[#242424] border border-[#333333] rounded-2xl p-6 h-[500px] flex flex-col">
-  <h2 className="text-base font-semibold tracking-wide mb-4">
-  Active Queue
-</h2>
-
-
-
-<div className="overflow-x-auto flex-1 pr-4">
-
-  <div className="min-w-[700px]">
-
-    <div className="grid grid-cols-[65px_45px_120px_1fr_120px_80px] gap-4 px-1 pb-3 text-[11px] uppercase tracking-wider text-gray-500 border-b border-[#333333]">
-
-      <div>Source</div>
-      <div>ID</div>
-      <div>Client</div>
-      <div>Project</div>
-      <div>Task</div>
-      <div></div>
-
-    </div>
-
-    <div className="overflow-y-auto flex-1">
-
-      {queueItems.map((item, index) => {
-        let badgeClass =
-          "border-[#6B4A2A] text-[#D89B52]";
-
-        if (item.color === "yellow") {
-          badgeClass =
-            "border-[#EAB308] text-[#FACC15]";
-        }
-
-        if (item.color === "red") {
-          badgeClass =
-            "border-[#6A3030] text-[#E57373]";
-        }
-
-        return (
-          <div
-            key={index}
-            className="grid grid-cols-[60px_50px_120px_1fr_140px_80px] gap-4 items-center py-3 pr-4 border-b border-[#333333]"
-          >
-            <div
-              className={`text-[10px] uppercase tracking-[0.15em] ${
-                item.source === "IVION"
-                  ? "text-[#63D38B]"
-                  : "text-[#B88A4A]"
-              }`}
-            >
-              {item.source}
+              <div className="mt-8 w-full max-w-xs space-y-3">
+                {legend.map((l) => (
+                  <div
+                    key={l.label}
+                    className="flex items-center justify-between text-sm"
+                  >
+                    <span className="flex items-center gap-2 text-[var(--muted)]">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: l.color }}
+                      />
+                      {l.label}
+                    </span>
+                    <span className="num text-[var(--text)]">{l.value}</span>
+                  </div>
+                ))}
+              </div>
             </div>
+          </div>
 
-            <div className="text-gray-500">
-              {item.project.project_no}
-            </div>
-
-            <div className="text-gray-300">
-              {item.project.client}
-            </div>
-
-            <div className="truncate">
-              {item.project.project_name}
-            </div>
-
-            <div>
-              <span
-                className={`px-2 py-1 rounded-md border text-xs ${badgeClass}`}
-              >
-                {item.task}
+          {/* Active queue */}
+          <div className="flex h-[480px] flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 xl:col-span-3">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Active queue</h2>
+              <span className="num text-xs text-[var(--muted)]">
+                {queueItems.length} items
               </span>
             </div>
 
-            <div className="flex justify-end">
-              <button
-               onClick={() => {
-                 if (item.source === "REVIT") {
-                router.push(`/data/${item.project.id}`);
-                 } else {
-                 router.push(`/ivion/${item.project.id}`);
-                 }
-                }}
-                className="text-gray-400 hover:text-[#00B7FF]"
-                >
-                 <Eye size={15} />
-              </button>
+            <div className="flex-1 overflow-auto">
+              <div className="min-w-[640px]">
+                <div className="sticky top-0 grid grid-cols-[70px_56px_1fr_1fr_130px_40px] gap-3 border-b border-[var(--border)] bg-[var(--surface)] pb-2.5 text-[11px] font-medium tracking-wide text-[var(--faint)]">
+                  <div>Source</div>
+                  <div>ID</div>
+                  <div>Client</div>
+                  <div>Project</div>
+                  <div>Task</div>
+                  <div></div>
+                </div>
+
+                {queueItems.length === 0 && (
+                  <div className="flex h-40 items-center justify-center text-sm text-[var(--muted)]">
+                    Nothing in the queue — all caught up.
+                  </div>
+                )}
+
+                {queueItems.map((item, index) => {
+                  const color =
+                    item.color === "red"
+                      ? "var(--red)"
+                      : item.color === "blue"
+                      ? "var(--accent)"
+                      : "var(--amber)";
+                  return (
+                    <div
+                      key={index}
+                      className="grid grid-cols-[70px_56px_1fr_1fr_130px_40px] items-center gap-3 border-b border-[var(--border)] py-3 text-sm"
+                    >
+                      <div
+                        className="text-[11px] font-medium tracking-wide"
+                        style={{
+                          color:
+                            item.source === "IVION"
+                              ? "var(--green)"
+                              : "var(--amber)",
+                        }}
+                      >
+                        {item.source}
+                      </div>
+
+                      <div className="num text-[var(--faint)]">
+                        {item.project.project_no}
+                      </div>
+
+                      <div className="truncate text-[var(--muted)]">
+                        {item.project.client}
+                      </div>
+
+                      <div className="truncate text-[var(--text)]">
+                        {item.project.project_name}
+                      </div>
+
+                      <div>
+                        <span
+                          className="inline-block rounded-md border px-2 py-0.5 text-xs"
+                          style={{ borderColor: color, color }}
+                        >
+                          {item.task}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          onClick={() => {
+                            if (item.source === "REVIT") {
+                              router.push(`/data/${item.project.id}`);
+                            } else {
+                              router.push(`/ivion/${item.project.id}`);
+                            }
+                          }}
+                          className="text-[var(--muted)] transition-colors hover:text-[var(--accent)]"
+                        >
+                          <Eye size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        );
-      })}
-
-    </div>
-
-  </div>
-
-
-</div>
-
-
-
-</div>
-</div>
-
-
-{showModal && (
-  <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
-
-    <div className="w-[95%] max-w-[500px] bg-[#242424] border border-[#333333] rounded-2xl p-6">
-
-      <h2 className="text-xl font-semibold mb-6">
-        Add Project
-      </h2>
-
-      <div className="space-y-4">
-
-        <input
-          value={projectNo}
-          onChange={(e) => setProjectNo(e.target.value)}
-          placeholder="Project Number"
-          className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3 outline-none"
-        />
-
-        <input
-          value={client}
-          onChange={(e) => setClient(e.target.value)}
-          placeholder="Client Name"
-          className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3 outline-none"
-        />
-
-        <input
-          value={projectName}
-          onChange={(e) => setProjectName(e.target.value)}
-          placeholder="Project Name"
-          className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3 outline-none"
-        />
-
+        </div>
       </div>
 
-      <div className="flex justify-end gap-3 mt-6">
+      {/* Add project modal */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6">
+            <h2 className="text-lg font-semibold">Add project</h2>
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Create a new project in the pipeline.
+            </p>
 
-        <button
-          onClick={() => setShowModal(false)}
-          className="px-4 py-2 text-gray-400"
-        >
-          Cancel
-        </button>
+            <div className="mt-6 space-y-3">
+              <input
+                value={projectNo}
+                onChange={(e) => setProjectNo(e.target.value)}
+                placeholder="Project number"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+              />
+              <input
+                value={client}
+                onChange={(e) => setClient(e.target.value)}
+                placeholder="Client name"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+              />
+              <input
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                placeholder="Project name"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
+              />
+            </div>
 
-        <Button onClick={handleCreateProject}>
-          Create Project
-        </Button>
-
-      </div>
-
-    </div>
-
-  </div>
-)}
-
-
-
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                onClick={() => setShowModal(false)}
+                className="h-9 rounded-lg px-4 text-sm text-[var(--muted)] transition-colors hover:text-[var(--text)]"
+              >
+                Cancel
+              </button>
+              <Button variant="primary" onClick={handleCreateProject}>
+                Create project
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

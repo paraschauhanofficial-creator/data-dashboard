@@ -8,9 +8,9 @@ export default function BackButton() {
   return (
     <button
       onClick={() => router.back()}
-      className="mb-6 text-gray-400 hover:text-[#00B7FF] transition-colors"
+      className="mb-6 text-[var(--muted)] hover:text-[var(--accent)] transition-colors"
     >
       ← Back
     </button>
   );
-}
+}

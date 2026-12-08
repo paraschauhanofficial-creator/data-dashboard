@@ -317,7 +317,7 @@ async function handleUpdateEntry() {
 
   return (
     <>
-      <div className="grid grid-cols-5 gap-4 px-6 py-4 border-b border-[#333333] items-center">
+      <div className="grid grid-cols-5 gap-4 px-6 py-4 border-b border-[var(--border)] items-center">
 
         <div>{project.project_no}</div>
 
@@ -333,21 +333,21 @@ async function handleUpdateEntry() {
 
     <button
       onClick={() => setShowModal(true)}
-      className="text-sm text-[#00B7FF] hover:text-[#33C7FF]"
+      className="text-sm text-[var(--accent)] hover:text-[var(--accent-hover)]"
     >
       + Point Cloud
     </button>
 
     <button
        onClick={() => setShowAlignmentModal(true)}
-       className="text-sm text-[#00B7FF] hover:text-[#33C7FF]"
+       className="text-sm text-[var(--accent)] hover:text-[var(--accent-hover)]"
 >
        + Alignment
     </button>
 
     <button
   onClick={() => setShowQcModal(true)}
-  className="text-sm text-[#00B7FF] hover:text-[#33C7FF]"
+  className="text-sm text-[var(--accent)] hover:text-[var(--accent-hover)]"
 >
   + QC Issues
 </button>
@@ -356,9 +356,9 @@ async function handleUpdateEntry() {
 
   <div className="ml-12 flex items-center gap-4">
 
-    <span className="text-[#333333]">|</span>
+    <span className="text-[var(--border)]">|</span>
 
-    <span className="text-sm text-gray-400">
+    <span className="text-sm text-[var(--muted)]">
   
   
   Revit{" "}
@@ -379,13 +379,13 @@ async function handleUpdateEntry() {
 
 </span>
 
-<span className="text-sm text-gray-400">
+<span className="text-sm text-[var(--muted)]">
   {project.data_entries?.length || 0} Entries
 </span>
 
     <button
       onClick={() => setExpanded(!expanded)}
-      className="text-gray-400 hover:text-[#00B7FF]"
+      className="text-[var(--muted)] hover:text-[var(--accent)]"
     >
       {expanded ? "▼" : "▶"}
     </button>
@@ -403,7 +403,7 @@ async function handleUpdateEntry() {
             : "max-h-0 opacity-0"
         }`}
       >
-        <div className="bg-[#1F1F1F] px-6 py-3 border-b border-[#333333]">
+        <div className="bg-[var(--surface-2)] px-6 py-3 border-b border-[var(--border)]">
 
           <div className="flex items-center justify-between">
 
@@ -416,7 +416,7 @@ async function handleUpdateEntry() {
       <div className="space-y-2">
 
 
-  <div className="grid grid-cols-[1.2fr_1fr_0.8fr_0.8fr_1fr_1.2fr_1fr_1fr] gap-4 text-xs uppercase tracking-wider text-gray-500 pb-2 border-b border-[#333333]">
+  <div className="grid grid-cols-[1.2fr_1fr_0.8fr_0.8fr_1fr_1.2fr_1fr_1fr] gap-4 text-xs uppercase tracking-wider text-[var(--faint)] pb-2 border-b border-[var(--border)]">
   <div>Date</div>
   <div>Type</div>
   <div>Scans</div>
@@ -439,7 +439,7 @@ async function handleUpdateEntry() {
 
   <div
     key={entry.id}
-    className="grid grid-cols-[1.2fr_1fr_0.8fr_0.8fr_1fr_1.2fr_1fr_1fr] gap-4 py-3 text-sm items-center border-b border-[#2A2A2A]"
+    className="grid grid-cols-[1.2fr_1fr_0.8fr_0.8fr_1fr_1.2fr_1fr_1fr] gap-4 py-3 text-sm items-center border-b border-[var(--surface-2)]"
   >
     <div>{entry.received_date}</div>
 
@@ -449,7 +449,7 @@ async function handleUpdateEntry() {
 
     <div>
       {entry.revit_version || (
-        <span className="text-gray-500">
+        <span className="text-[var(--faint)]">
           Pending
         </span>
       )}
@@ -457,7 +457,7 @@ async function handleUpdateEntry() {
 
     <div>
       {entry.alignment_date || (
-        <span className="text-gray-500">
+        <span className="text-[var(--faint)]">
           -
         </span>
       )}
@@ -465,7 +465,7 @@ async function handleUpdateEntry() {
 
     <div>
       {entry.qc_issues || (
-        <span className="text-gray-500">
+        <span className="text-[var(--faint)]">
           Pending
         </span>
       )}
@@ -476,7 +476,7 @@ async function handleUpdateEntry() {
 
     <div>
       {entry.qc_date || (
-        <span className="text-gray-500">
+        <span className="text-[var(--faint)]">
           -
         </span>
       )}
@@ -488,7 +488,7 @@ async function handleUpdateEntry() {
 
   <button
     onClick={() => handleEdit(entry)}
-    className="text-[#00B7FF] hover:text-[#33C7FF] text-base"
+    className="text-[var(--accent)] hover:text-[var(--accent-hover)] text-base"
     title="Edit"
   >
     ✎
@@ -518,7 +518,7 @@ async function handleUpdateEntry() {
 
   ) : (
 
-    <div className="text-sm text-gray-400">
+    <div className="text-sm text-[var(--muted)]">
       No data entries yet
     </div>
 
@@ -536,7 +536,7 @@ async function handleUpdateEntry() {
       {showModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
 
-          <div className="w-[700px] max-h-[90vh] overflow-y-auto bg-[#242424] border border-[#333333] rounded-2xl p-6">
+          <div className="w-[700px] max-h-[90vh] overflow-y-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6">
 
             <h2 className="text-xl font-semibold mb-6">
               Add Point Cloud
@@ -549,7 +549,7 @@ async function handleUpdateEntry() {
                   Date Received
                 </label>
 
-                <p className="text-xs text-gray-500 mb-2">
+                <p className="text-xs text-[var(--faint)] mb-2">
                   When this scan package was received from IVION.
                 </p>
 
@@ -557,7 +557,7 @@ async function handleUpdateEntry() {
                  type="date"
                    value={receivedDate}
                  onChange={(e) => setReceivedDate(e.target.value)}
-                 className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+                 className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
                  />
               </div>
 
@@ -566,14 +566,14 @@ async function handleUpdateEntry() {
                   Data Type
                 </label>
 
-                <p className="text-xs text-gray-500 mb-2">
+                <p className="text-xs text-[var(--faint)] mb-2">
                   Select the incoming scan source.
                 </p>
 
                 <select
                  value={dataType}
                  onChange={(e) => setDataType(e.target.value)}
-                 className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+                 className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
                 >
                   <option>VLX</option>
                   <option>MLX</option>
@@ -589,7 +589,7 @@ async function handleUpdateEntry() {
                   Scan Count
                 </label>
 
-                <p className="text-xs text-gray-500 mb-2">
+                <p className="text-xs text-[var(--faint)] mb-2">
                   Total number of scans received in this delivery.
                 </p>
 
@@ -598,7 +598,7 @@ async function handleUpdateEntry() {
                 value={scanCount}
                  onChange={(e) => setScanCount(e.target.value)}
                   placeholder="Enter scan count"
-                  className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+                  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
                 />
               </div>
 
@@ -608,14 +608,14 @@ async function handleUpdateEntry() {
 
               <button
                 onClick={() => setShowModal(false)}
-                className="px-4 py-2 text-gray-400"
+                className="px-4 py-2 text-[var(--muted)]"
               >
                 Cancel
               </button>
 
               <button
                onClick={handleSaveEntry}
-                className="px-4 py-2 text-[#00B7FF]"
+                className="px-4 py-2 text-[var(--accent)]"
               >
              Save
              </button>
@@ -629,7 +629,7 @@ async function handleUpdateEntry() {
       {showAlignmentModal && (
   <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
 
-    <div className="w-[700px] bg-[#242424] border border-[#333333] rounded-2xl p-6">
+    <div className="w-[700px] bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6">
 
       <h2 className="text-xl font-semibold mb-6">
         Add Alignment
@@ -645,7 +645,7 @@ async function handleUpdateEntry() {
           <select
             value={selectedEntryId}
             onChange={(e) => setSelectedEntryId(e.target.value)}
-            className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+            className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
           >
             <option value="">
               Select Entry
@@ -670,7 +670,7 @@ async function handleUpdateEntry() {
           <select
             value={revitVersion}
             onChange={(e) => setRevitVersion(e.target.value)}
-            className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+            className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
           >
             <option value="">Not Aligned Yet</option>
             <option>2020</option>
@@ -696,7 +696,7 @@ async function handleUpdateEntry() {
             value={alignmentRemarks}
             onChange={(e) => setAlignmentRemarks(e.target.value)}
             placeholder="Optional alignment notes..."
-            className="w-full h-24 resize-none bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+            className="w-full h-24 resize-none bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
           />
         </div>
 
@@ -706,14 +706,14 @@ async function handleUpdateEntry() {
 
         <button
           onClick={() => setShowAlignmentModal(false)}
-          className="px-4 py-2 text-gray-400"
+          className="px-4 py-2 text-[var(--muted)]"
         >
           Cancel
         </button>
 
         <button
           onClick={handleSaveAlignment}
-          className="px-4 py-2 text-[#00B7FF]"
+          className="px-4 py-2 text-[var(--accent)]"
         >
           Save
         </button>
@@ -730,7 +730,7 @@ async function handleUpdateEntry() {
 {showQcModal && (
   <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
 
-    <div className="w-[700px] bg-[#242424] border border-[#333333] rounded-2xl p-6">
+    <div className="w-[700px] bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6">
 
       <h2 className="text-xl font-semibold mb-6">
         Add QC Issues
@@ -746,7 +746,7 @@ async function handleUpdateEntry() {
           <select
             value={selectedQcEntryId}
             onChange={(e) => setSelectedQcEntryId(e.target.value)}
-            className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+            className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
           >
             <option value="">
               Select Entry
@@ -771,7 +771,7 @@ async function handleUpdateEntry() {
           <select
             value={qcIssue}
             onChange={(e) => setQcIssue(e.target.value)}
-            className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+            className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
           >
             <option value="">Not QC'd Yet</option>
             <option>None</option>
@@ -790,7 +790,7 @@ async function handleUpdateEntry() {
             value={qcRemarks}
             onChange={(e) => setQcRemarks(e.target.value)}
             placeholder="Optional QC notes..."
-            className="w-full h-24 resize-none bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+            className="w-full h-24 resize-none bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
           />
         </div>
 
@@ -800,14 +800,14 @@ async function handleUpdateEntry() {
 
         <button
           onClick={() => setShowQcModal(false)}
-          className="px-4 py-2 text-gray-400"
+          className="px-4 py-2 text-[var(--muted)]"
         >
           Cancel
         </button>
 
         <button
           onClick={handleSaveQc}
-          className="px-4 py-2 text-[#00B7FF]"
+          className="px-4 py-2 text-[var(--accent)]"
         >
           Save
         </button>
@@ -825,7 +825,7 @@ async function handleUpdateEntry() {
 {showEditModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
 
-          <div className="w-[700px] max-h-[90vh] overflow-y-auto bg-[#242424] border border-[#333333] rounded-2xl p-6">
+          <div className="w-[700px] max-h-[90vh] overflow-y-auto bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6">
 
             <h2 className="text-xl font-semibold mb-6">
               Edit Entry
@@ -838,7 +838,7 @@ async function handleUpdateEntry() {
                   Date Received
                 </label>
 
-                <p className="text-xs text-gray-500 mb-2">
+                <p className="text-xs text-[var(--faint)] mb-2">
                   When this scan package was received from IVION.
                 </p>
 
@@ -846,7 +846,7 @@ async function handleUpdateEntry() {
                  type="date"
                    value={receivedDate}
                  onChange={(e) => setReceivedDate(e.target.value)}
-                 className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+                 className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
                  />
               </div>
 
@@ -855,14 +855,14 @@ async function handleUpdateEntry() {
                   Data Type
                 </label>
 
-                <p className="text-xs text-gray-500 mb-2">
+                <p className="text-xs text-[var(--faint)] mb-2">
                   Select the incoming scan source.
                 </p>
 
                 <select
                  value={dataType}
                  onChange={(e) => setDataType(e.target.value)}
-                 className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+                 className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
                 >
                   <option>VLX</option>
                   <option>MLX</option>
@@ -878,7 +878,7 @@ async function handleUpdateEntry() {
                   Scan Count
                 </label>
 
-                <p className="text-xs text-gray-500 mb-2">
+                <p className="text-xs text-[var(--faint)] mb-2">
                   Total number of scans received in this delivery.
                 </p>
 
@@ -887,7 +887,7 @@ async function handleUpdateEntry() {
                 value={scanCount}
                  onChange={(e) => setScanCount(e.target.value)}
                   placeholder="Enter scan count"
-                  className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+                  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
                 />
               </div>
 
@@ -904,7 +904,7 @@ async function handleUpdateEntry() {
   <select
     value={revitVersion}
     onChange={(e) => setRevitVersion(e.target.value)}
-    className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+    className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
   >
     <option value="">Not Aligned Yet</option>
     <option>2020</option>
@@ -929,7 +929,7 @@ async function handleUpdateEntry() {
   <textarea
     value={alignmentRemarks}
     onChange={(e) => setAlignmentRemarks(e.target.value)}
-    className="w-full h-24 resize-none bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+    className="w-full h-24 resize-none bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
   />
 </div>
 
@@ -941,7 +941,7 @@ async function handleUpdateEntry() {
   <select
     value={qcIssue}
     onChange={(e) => setQcIssue(e.target.value)}
-    className="w-full bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+    className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
   >
     <option value="">Not QC'd Yet</option>
 <option>None</option>
@@ -959,7 +959,7 @@ async function handleUpdateEntry() {
   <textarea
     value={qcRemarks}
     onChange={(e) => setQcRemarks(e.target.value)}
-    className="w-full h-24 resize-none bg-[#1A1A1A] border border-[#333333] rounded-xl px-4 py-3"
+    className="w-full h-24 resize-none bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3"
   />
 </div>
 
@@ -972,14 +972,14 @@ async function handleUpdateEntry() {
 
               <button
                 onClick={() => setShowEditModal(false)}
-                className="px-4 py-2 text-gray-400"
+                className="px-4 py-2 text-[var(--muted)]"
               >
                 Cancel
               </button>
 
               <button
                onClick={handleUpdateEntry}
-                className="px-4 py-2 text-[#00B7FF]"
+                className="px-4 py-2 text-[var(--accent)]"
               >
              Save
              </button>
@@ -999,4 +999,4 @@ async function handleUpdateEntry() {
   
 
 
-}
+}

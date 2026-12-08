@@ -91,14 +91,14 @@ async function checkAuth() {
 
   if (authLoading) {
     return (
-      <main className="min-h-screen bg-[#1A1A1A] flex items-center justify-center text-white">
+      <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
         Loading...
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#1A1A1A] text-white px-4 md:px-8 py-6">
+    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 md:px-8 py-6">
 
       <div className="flex justify-between items-start mb-8">
 
@@ -107,7 +107,7 @@ async function checkAuth() {
       Archive
     </h1>
 
-    <p className="mt-1 text-sm text-gray-400">
+    <p className="mt-1 text-sm text-[var(--muted)]">
       Manage archived projects.
     </p>
   </div>
@@ -128,15 +128,15 @@ async function checkAuth() {
           onChange={(e) =>
             setSearchTerm(e.target.value)
           }
-          className="w-full bg-[#242424] border border-[#333333] rounded-xl px-4 py-3 text-sm outline-none focus:border-[#2ABEFF]/40"
+          className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm outline-none focus:border-[var(--accent)]/40"
         />
       </div>
 
-      <div className="bg-[#242424] border border-[#333333] rounded-2xl overflow-x-auto">
+      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-x-auto">
 
         <div className="min-w-[1000px]">
 
-          <div className="grid grid-cols-[120px_250px_1fr_150px] gap-4 px-6 py-4 border-b border-[#333333] text-xs uppercase tracking-wider text-gray-500">
+          <div className="grid grid-cols-[120px_250px_1fr_150px] gap-4 px-6 py-4 border-b border-[var(--border)] text-xs uppercase tracking-wider text-[var(--faint)]">
             <div>Project No.</div>
             <div>Client</div>
             <div>Project Name</div>
@@ -146,17 +146,17 @@ async function checkAuth() {
           {filteredProjects.map((project) => (
             <div
               key={project.id}
-              className="grid grid-cols-[120px_250px_1fr_150px] gap-4 px-6 py-4 border-b border-[#333333] text-gray-500 hover:text-gray-300 transition-colors"
+              className="grid grid-cols-[120px_250px_1fr_150px] gap-4 px-6 py-4 border-b border-[var(--border)] text-[var(--faint)] hover:text-[var(--muted)] transition-colors"
             >
-              <div className="text-gray-500">
+              <div className="text-[var(--faint)]">
               {project.project_no}
               </div>
 
-              <div className="text-gray-400">
+              <div className="text-[var(--muted)]">
               {project.client}
               </div>
 
-               <div className="text-gray-400">
+               <div className="text-[var(--muted)]">
                {project.project_name}
                </div>
 
@@ -165,7 +165,7 @@ async function checkAuth() {
                   onClick={() =>
                     handleRestoreProject(project.id)
                   }
-                  className="text-gray-400 hover:text-[#63D38B]"
+                  className="text-[var(--muted)] hover:text-[var(--green)]"
                 >
                   <RotateCcw size={18} />
                 </button>
@@ -179,4 +179,4 @@ async function checkAuth() {
 
     </main>
   );
-}
+}

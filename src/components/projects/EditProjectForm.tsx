@@ -45,19 +45,19 @@ export default function EditProjectForm({ project }: Props) {
       <input
         value={projectNo}
         onChange={(e) => setProjectNo(e.target.value)}
-        className="w-full bg-[#242424] border border-[#333333] rounded-xl px-4 py-3"
+        className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3"
       />
 
       <input
         value={client}
         onChange={(e) => setClient(e.target.value)}
-        className="w-full bg-[#242424] border border-[#333333] rounded-xl px-4 py-3"
+        className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3"
       />
 
       <input
         value={projectName}
         onChange={(e) => setProjectName(e.target.value)}
-        className="w-full bg-[#242424] border border-[#333333] rounded-xl px-4 py-3"
+        className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3"
       />
 
       <Button onClick={handleSave}>
@@ -65,4 +65,4 @@ export default function EditProjectForm({ project }: Props) {
       </Button>
     </div>
   );
-}
+}

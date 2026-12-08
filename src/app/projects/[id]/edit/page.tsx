@@ -19,14 +19,14 @@ export default async function EditProjectPage({
 
   if (error || !project) {
     return (
-      <main className="min-h-screen bg-[#1A1A1A] text-white p-8">
+      <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
         Project not found
       </main>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[#1A1A1A] text-white p-8">
+    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
       <BackButton />
 
       <h1 className="text-2xl font-semibold mb-6">
@@ -36,4 +36,4 @@ export default async function EditProjectPage({
       <EditProjectForm project={project} />
     </main>
   );
-}
+}

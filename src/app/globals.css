@@ -1,26 +1,116 @@
 @import "tailwindcss";
 
+/* ------------------------------------------------------------------
+   BIMstream operations console — design tokens
+   A calm, precise dark palette with one disciplined blue accent and
+   semantic status colours. Monospace is reserved for data (numbers, IDs).
+-------------------------------------------------------------------*/
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #0E1116;          /* app background            */
+  --surface: #161B22;     /* panels, cards             */
+  --surface-2: #1C232C;   /* raised / hover            */
+  --border: #232B36;      /* hairline border           */
+  --border-strong: #2E3847;
+
+  --text: #E6EDF3;        /* primary text              */
+  --muted: #9BA7B4;       /* secondary text            */
+  --faint: #6B7682;       /* labels, captions          */
+
+  --accent: #4C9FFF;      /* single brand accent       */
+  --accent-hover: #6FB2FF;
+  --accent-soft: rgba(76, 159, 255, 0.12);
+
+  --amber: #E0A54A;       /* pending / in-progress     */
+  --green: #4FB477;       /* ready / done              */
+  --red: #E06A6A;         /* issue / overdue / delete  */
+
+  --radius: 12px;
+}
+
+/* Light theme — applied when <html class="light"> (set by the theme toggle). */
+html.light {
+  --bg: #F6F8FB;
+  --surface: #FFFFFF;
+  --surface-2: #EEF1F6;
+  --border: #E2E7EE;
+  --border-strong: #CED6E1;
+
+  --text: #1A2230;
+  --muted: #566070;
+  --faint: #8A94A3;
+
+  --accent: #2F7DF6;
+  --accent-hover: #1E6AE0;
+  --accent-soft: rgba(47, 125, 246, 0.1);
+
+  --amber: #B9791A;
+  --green: #2E9E63;
+  --red: #D64545;
+
+  color-scheme: light;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  background: var(--bg);
+  color-scheme: dark;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Tabular, monospace numerals read as instrument data */
+.num {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Quiet, consistent scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid var(--bg);
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Visible, on-brand keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
