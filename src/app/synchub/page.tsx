@@ -7,6 +7,7 @@ import Navbar from "@/components/Navbar";
 import HeaderActions from "@/components/HeaderActions";
 import Button from "@/components/ui/Button";
 import { Plug, Check, X, RefreshCw, Copy } from "lucide-react";
+import { useSyncHubPresence } from "@/components/SyncHubStatus";
 
 type Source = { kind: string; name: string; url: string; enabled: boolean };
 type Status = {
@@ -15,7 +16,10 @@ type Status = {
   received?: number;
   inserted?: number;
   skipped?: number;
+  skippedFinished?: number;
+  archivedExisting?: number;
 };
+type FinishedMode = "skip" | "archive";
 
 function timeAgo(iso?: string) {
   if (!iso) return null;
@@ -41,11 +45,15 @@ export default function SyncHubPage() {
   const [loading, setLoading] = useState(true);
   const [sources, setSources] = useState<Source[]>([]);
   const [status, setStatus] = useState<Status>({});
+  const [finishedMode, setFinishedMode] = useState<FinishedMode>("skip");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [origin, setOrigin] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState("");
+  const [secret, setSecret] = useState("");
+  const [showSecret, setShowSecret] = useState(false);
+  const presence = useSyncHubPresence();
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -78,6 +86,8 @@ export default function SyncHubPage() {
       if (!res.ok) throw new Error(data.error || "Could not load settings");
       setSources(data.sources || []);
       setStatus(data.status || {});
+      setSecret(data.importSecret || "");
+      setFinishedMode(data.settings?.finishedProjects === "archive" ? "archive" : "skip");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load settings");
     }
@@ -97,11 +107,12 @@ export default function SyncHubPage() {
       const res = await fetch("/api/synchub/config", {
         method: "PUT",
         headers: await authHeaders(),
-        body: JSON.stringify({ sources }),
+        body: JSON.stringify({ sources, settings: { finishedProjects: finishedMode } }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save settings");
       setSources(data.sources || sources);
+      if (data.settings?.finishedProjects) setFinishedMode(data.settings.finishedProjects);
       setMessage("Saved. The extension picks this up on its next sync.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save settings");
@@ -110,11 +121,11 @@ export default function SyncHubPage() {
     }
   }
 
-  async function copyOrigin() {
+  async function copy(what: "url" | "secret", value: string) {
     try {
-      await navigator.clipboard.writeText(origin);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(value);
+      setCopied(what);
+      setTimeout(() => setCopied(""), 1500);
     } catch {}
   }
 
@@ -179,7 +190,26 @@ export default function SyncHubPage() {
                 >
                   <div className="w-36 shrink-0">
                     <div className="text-sm font-medium">{s.name}</div>
-                    <div className="num text-xs text-[var(--faint)]">{s.kind}</div>
+                    {(() => {
+                      const st = !s.enabled ? "off" : presence.sourceState(s.kind);
+                      const color =
+                        st === "in" ? "var(--green)" : st === "out" ? "var(--red)" : "var(--faint)";
+                      const text = !presence.connected
+                        ? "Extension offline"
+                        : st === "in"
+                        ? "Signed in"
+                        : st === "out"
+                        ? "Signed out"
+                        : st === "off"
+                        ? "Off"
+                        : "Not checked yet";
+                      return (
+                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
+                          {text}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <input
@@ -203,6 +233,40 @@ export default function SyncHubPage() {
                   </button>
                 </div>
               ))}
+            </div>
+
+            <div className="border-t border-[var(--border)] px-6 py-4">
+              <div className="text-sm font-medium">Finished Tijori projects</div>
+              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                Projects Tijori marks Delivered or Completed. Adding them as
+                active would show them as open tasks. &ldquo;Add to Archive&rdquo; files
+                them in the Archive, and on the next sync also moves finished
+                ones an earlier sync added, if nobody has worked on them yet.
+              </p>
+              <div className="mt-3 inline-flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1">
+                {(
+                  [
+                    ["skip", "Skip them"],
+                    ["archive", "Add to Archive"],
+                  ] as [FinishedMode, string][]
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    onClick={() => {
+                      setFinishedMode(value);
+                      setMessage("");
+                    }}
+                    aria-pressed={finishedMode === value}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                      finishedMode === value
+                        ? "bg-[var(--surface-2)] text-[var(--text)]"
+                        : "text-[var(--muted)] hover:text-[var(--text)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center justify-between gap-4 border-t border-[var(--border)] px-6 py-4">
@@ -238,6 +302,18 @@ export default function SyncHubPage() {
                     of <span className="num text-[var(--text)]">{status.received ?? 0}</span>{" "}
                     read · <span className="num">{status.skipped ?? 0}</span> already here
                   </div>
+                  {(status.archivedExisting ?? 0) > 0 && (
+                    <div className="text-xs text-[var(--faint)]">
+                      <span className="num">{status.archivedExisting}</span> finished projects
+                      moved to Archive
+                    </div>
+                  )}
+                  {(status.skippedFinished ?? 0) > 0 && (
+                    <div className="text-xs text-[var(--faint)]">
+                      <span className="num">{status.skippedFinished}</span> finished projects
+                      skipped (see setting)
+                    </div>
+                  )}
                 </div>
               ) : (
                 <p className="mt-3 text-sm text-[var(--muted)]">
@@ -250,20 +326,50 @@ export default function SyncHubPage() {
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <h2 className="text-sm font-semibold">Extension setup</h2>
               <p className="mt-1 text-xs text-[var(--muted)]">
-                In the SyncHub extension&apos;s settings, set Dashboard URL to:
+                Paste these into the SyncHub extension&apos;s Settings.
               </p>
-              <div className="mt-3 flex items-center gap-2">
+
+              <div className="mt-3 text-xs text-[var(--faint)]">Dashboard URL</div>
+              <div className="mt-1 flex items-center gap-2">
                 <code className="num min-w-0 flex-1 truncate rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs">
                   {origin}
                 </code>
                 <button
-                  onClick={copyOrigin}
-                  title="Copy"
+                  onClick={() => copy("url", origin)}
+                  title="Copy URL"
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]"
                 >
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
+                  {copied === "url" ? <Check size={14} /> : <Copy size={14} />}
                 </button>
               </div>
+
+              <div className="mt-3 text-xs text-[var(--faint)]">Import secret</div>
+              {secret ? (
+                <div className="mt-1 flex items-center gap-2">
+                  <button
+                    onClick={() => setShowSecret(!showSecret)}
+                    title={showSecret ? "Hide" : "Show"}
+                    className="num min-w-0 flex-1 truncate rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-left text-xs"
+                  >
+                    {showSecret ? secret : "•".repeat(24)}
+                  </button>
+                  <button
+                    onClick={() => copy("secret", secret)}
+                    title="Copy secret"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]"
+                  >
+                    {copied === "secret" ? <Check size={14} /> : <Copy size={14} />}
+                  </button>
+                </div>
+              ) : (
+                <p className="mt-1 text-xs text-[var(--amber)]">
+                  Not set. Add TIJORI_IMPORT_SECRET to the dashboard&apos;s environment
+                  variables.
+                </p>
+              )}
+              <p className="mt-2 text-xs text-[var(--faint)]">
+                Keep the secret private — don&apos;t paste it in chat or commit it.
+              </p>
             </div>
           </div>
         </div>

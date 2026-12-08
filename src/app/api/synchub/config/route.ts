@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import {
   authorize,
+  getPresence,
+  getSettings,
   getSources,
   getStatus,
+  saveSettings,
   saveSources,
+  type SyncSettings,
   type SyncSource,
 } from "@/lib/synchub-store";
 
@@ -18,8 +22,22 @@ export async function GET(req: Request) {
   }
 
   try {
-    const [sources, status] = await Promise.all([getSources(), getStatus()]);
-    return NextResponse.json({ sources, status });
+    const [sources, status, presence, settings] = await Promise.all([
+      getSources(),
+      getStatus(),
+      getPresence(),
+      getSettings(),
+    ]);
+    return NextResponse.json({
+      sources,
+      status,
+      presence,
+      settings,
+      now: new Date().toISOString(),
+      // Signed-in team members can copy the secret into the extension's settings.
+      // The extension itself never receives it from here.
+      ...(auth.via === "user" ? { importSecret: process.env.TIJORI_IMPORT_SECRET ?? "" } : {}),
+    });
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Could not load SyncHub settings", sources: [] },
@@ -35,19 +53,20 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "Sign in to change SyncHub settings" }, { status: 401 });
   }
 
-  let body: { sources?: SyncSource[] };
+  let body: { sources?: SyncSource[]; settings?: Partial<SyncSettings> };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  if (!Array.isArray(body.sources)) {
+  if (body.sources !== undefined && !Array.isArray(body.sources)) {
     return NextResponse.json({ error: "sources must be a list" }, { status: 400 });
   }
 
   try {
-    const sources = await saveSources(body.sources);
-    return NextResponse.json({ sources });
+    const sources = body.sources ? await saveSources(body.sources) : await getSources();
+    const settings = body.settings ? await saveSettings(body.settings) : await getSettings();
+    return NextResponse.json({ sources, settings });
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Could not save SyncHub settings" },

@@ -17,7 +17,24 @@ export type SyncStatus = {
   received?: number;
   inserted?: number;
   skipped?: number;
+  skippedFinished?: number;
+  archivedExisting?: number;
 };
+
+// What the extension reports about each source, based on your open tabs.
+export type SourceState = "in" | "out" | "unknown" | "off";
+
+export type Presence = {
+  lastSeen?: string; // last check-in from the extension (ISO time)
+  syncing?: boolean;
+  version?: string;
+  sources?: Record<string, SourceState>;
+};
+
+// What to do with Tijori projects that are already finished (Delivered etc.).
+export type FinishedMode = "skip" | "archive";
+export type SyncSettings = { finishedProjects: FinishedMode };
+export const DEFAULT_SETTINGS: SyncSettings = { finishedProjects: "skip" };
 
 export const DEFAULT_SOURCES: SyncSource[] = [
   {
@@ -111,6 +128,29 @@ export async function getStatus(): Promise<SyncStatus> {
 
 export async function saveStatus(status: SyncStatus) {
   await writeJson("status.json", status);
+}
+
+export async function getSettings(): Promise<SyncSettings> {
+  const stored = await readJson<Partial<SyncSettings>>("settings.json", {});
+  return {
+    finishedProjects: stored.finishedProjects === "archive" ? "archive" : "skip",
+  };
+}
+
+export async function saveSettings(settings: Partial<SyncSettings>) {
+  const clean: SyncSettings = {
+    finishedProjects: settings.finishedProjects === "archive" ? "archive" : "skip",
+  };
+  await writeJson("settings.json", clean);
+  return clean;
+}
+
+export async function getPresence(): Promise<Presence> {
+  return readJson<Presence>("presence.json", {});
+}
+
+export async function savePresence(presence: Presence) {
+  await writeJson("presence.json", presence);
 }
 
 // Who is calling? Either the SyncHub extension (shared secret) or a signed-in,
