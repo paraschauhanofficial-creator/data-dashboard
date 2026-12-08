@@ -1,12 +1,7 @@
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import { adminSupabase, saveStatus } from "@/lib/synchub-store";
 
-// Service-role client: server-side only, bypasses RLS. Never exposed to the browser.
-const adminSupabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { persistSession: false, autoRefreshToken: false } }
-);
+export const dynamic = "force-dynamic";
 
 type IncomingProject = {
   project_no: string;
@@ -14,14 +9,15 @@ type IncomingProject = {
   project_name?: string;
 };
 
+// Add-only import used by the SyncHub extension.
+// New project numbers are inserted; existing ones are never touched.
 export async function POST(req: Request) {
-  // Protect the endpoint with a shared secret so only our sync can call it.
   const secret = req.headers.get("x-import-secret");
   if (!process.env.TIJORI_IMPORT_SECRET || secret !== process.env.TIJORI_IMPORT_SECRET) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: { projects?: IncomingProject[] };
+  let body: { projects?: IncomingProject[]; source?: string };
   try {
     body = await req.json();
   } catch {
@@ -33,7 +29,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "No projects provided" }, { status: 400 });
   }
 
-  // Normalise + drop anything without a project number.
   const clean = incoming
     .map((p) => ({
       project_no: String(p.project_no ?? "").trim().replace(/^#/, ""),
@@ -42,20 +37,18 @@ export async function POST(req: Request) {
     }))
     .filter((p) => p.project_no.length > 0);
 
-  // Which project numbers already exist? We only ADD new ones.
-  const nos = clean.map((p) => p.project_no);
-  const { data: existingRows, error: readErr } = await adminSupabase
-    .from("projects")
-    .select("project_no")
-    .in("project_no", nos);
-
-  if (readErr) {
-    return NextResponse.json({ error: readErr.message }, { status: 500 });
+  // Look up existing numbers in chunks (keeps the request URL short).
+  const existing = new Set<string>();
+  const nos = [...new Set(clean.map((p) => p.project_no))];
+  for (let i = 0; i < nos.length; i += 200) {
+    const { data, error } = await adminSupabase
+      .from("projects")
+      .select("project_no")
+      .in("project_no", nos.slice(i, i + 200));
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    (data ?? []).forEach((r) => existing.add(r.project_no));
   }
 
-  const existing = new Set((existingRows ?? []).map((r) => r.project_no));
-
-  // Deduplicate the incoming batch itself, then keep only genuinely new ones.
   const seen = new Set<string>();
   const toInsert = clean
     .filter((p) => {
@@ -64,9 +57,7 @@ export async function POST(req: Request) {
       return true;
     })
     .map((p) => ({
-      project_no: p.project_no,
-      client: p.client,
-      project_name: p.project_name,
+      ...p,
       data_status: "Pending Alignment",
       ivion_status: "Incoming",
       bundle_saved: false,
@@ -75,18 +66,30 @@ export async function POST(req: Request) {
 
   let inserted = 0;
   if (toInsert.length > 0) {
-    const { error: insErr, count } = await adminSupabase
+    const { error, count } = await adminSupabase
       .from("projects")
       .insert(toInsert, { count: "exact" });
-    if (insErr) {
-      return NextResponse.json({ error: insErr.message, inserted: 0 }, { status: 500 });
-    }
+    if (error) return NextResponse.json({ error: error.message, inserted: 0 }, { status: 500 });
     inserted = count ?? toInsert.length;
   }
 
-  return NextResponse.json({
+  const result = {
     received: incoming.length,
     inserted,
     skipped_existing: clean.length - toInsert.length,
-  });
+  };
+
+  // Record the latest sync so the dashboard's SyncHub page can show it.
+  // A failure here must not fail the import itself.
+  try {
+    await saveStatus({
+      lastSyncAt: new Date().toISOString(),
+      source: body.source || "tijori",
+      received: result.received,
+      inserted: result.inserted,
+      skipped: result.skipped_existing,
+    });
+  } catch {}
+
+  return NextResponse.json(result);
 }

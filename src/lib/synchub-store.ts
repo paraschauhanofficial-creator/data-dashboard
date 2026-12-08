@@ -1,0 +1,141 @@
+import { createClient } from "@supabase/supabase-js";
+
+// Server-only storage for SyncHub settings and sync status.
+// Uses a private Supabase Storage bucket (created automatically), so no
+// database table or SQL setup is needed.
+
+export type SyncSource = {
+  kind: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+};
+
+export type SyncStatus = {
+  lastSyncAt?: string;
+  source?: string;
+  received?: number;
+  inserted?: number;
+  skipped?: number;
+};
+
+export const DEFAULT_SOURCES: SyncSource[] = [
+  {
+    kind: "tijori",
+    name: "Tijori",
+    url: "https://tijori.cerqa.cloud/projects",
+    enabled: true,
+  },
+  { kind: "navvis", name: "NavVis / IVION", url: "", enabled: true },
+  {
+    kind: "teams",
+    name: "Microsoft Teams",
+    url: "https://teams.microsoft.com",
+    enabled: true,
+  },
+];
+
+const BUCKET = "synchub";
+
+export const adminSupabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  { auth: { persistSession: false, autoRefreshToken: false } }
+);
+
+let bucketReady = false;
+
+async function ensureBucket() {
+  if (bucketReady) return;
+  const { error } = await adminSupabase.storage.createBucket(BUCKET, {
+    public: false,
+  });
+  // "already exists" is fine; anything else is a real problem.
+  if (error && !/exist/i.test(error.message)) throw new Error(error.message);
+  bucketReady = true;
+}
+
+async function readJson<T>(file: string, fallback: T): Promise<T> {
+  await ensureBucket();
+  const { data, error } = await adminSupabase.storage
+    .from(BUCKET)
+    .download(file, { cacheNonce: String(Date.now()) });
+  if (error || !data) return fallback; // not written yet
+  try {
+    return JSON.parse(await data.text()) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJson(file: string, value: unknown) {
+  await ensureBucket();
+  const { error } = await adminSupabase.storage
+    .from(BUCKET)
+    .upload(file, JSON.stringify(value, null, 2), {
+      upsert: true,
+      contentType: "application/json",
+    });
+  if (error) throw new Error(error.message);
+}
+
+export async function getSources(): Promise<SyncSource[]> {
+  const stored = await readJson<SyncSource[]>("sources.json", []);
+  // Merge stored values over the defaults so new source kinds always appear.
+  const byKind = new Map(DEFAULT_SOURCES.map((s) => [s.kind, { ...s }]));
+  for (const s of Array.isArray(stored) ? stored : []) {
+    if (s && typeof s.kind === "string") byKind.set(s.kind, { ...byKind.get(s.kind), ...s });
+  }
+  return [...byKind.values()];
+}
+
+export async function saveSources(sources: SyncSource[]) {
+  const clean = sources
+    .filter((s) => s && typeof s.kind === "string" && s.kind.trim())
+    .map((s) => ({
+      kind: String(s.kind).trim(),
+      name: String(s.name || s.kind).trim(),
+      url: String(s.url || "").trim(),
+      enabled: s.enabled !== false,
+    }));
+  await writeJson("sources.json", clean);
+  return clean;
+}
+
+export async function getStatus(): Promise<SyncStatus> {
+  return readJson<SyncStatus>("status.json", {});
+}
+
+export async function saveStatus(status: SyncStatus) {
+  await writeJson("status.json", status);
+}
+
+// Who is calling? Either the SyncHub extension (shared secret) or a signed-in,
+// active dashboard user (Supabase access token in the Authorization header).
+export async function authorize(
+  req: Request
+): Promise<{ ok: boolean; via?: "extension" | "user"; status?: number }> {
+  const secret = req.headers.get("x-import-secret");
+  if (
+    secret &&
+    process.env.TIJORI_IMPORT_SECRET &&
+    secret === process.env.TIJORI_IMPORT_SECRET
+  ) {
+    return { ok: true, via: "extension" };
+  }
+
+  const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  if (!token) return { ok: false, status: 401 };
+
+  const { data, error } = await adminSupabase.auth.getUser(token);
+  if (error || !data.user) return { ok: false, status: 401 };
+
+  const { data: profile } = await adminSupabase
+    .from("profiles")
+    .select("is_active")
+    .eq("id", data.user.id)
+    .single();
+  if (profile?.is_active === false) return { ok: false, status: 403 };
+
+  return { ok: true, via: "user" };
+}

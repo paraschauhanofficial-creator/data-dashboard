@@ -8,6 +8,7 @@ const tabs = [
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },
+  { href: "/synchub", label: "SyncHub" },
 ];
 
 export default function Navbar() {

@@ -1,34 +1,57 @@
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import {
+  authorize,
+  getSources,
+  getStatus,
+  saveSources,
+  type SyncSource,
+} from "@/lib/synchub-store";
 
-// Read-only config feed for the SyncHub extension.
-// Returns the enabled source URLs configured in the dashboard's SyncHub page.
-const adminSupabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { persistSession: false, autoRefreshToken: false } }
-);
+export const dynamic = "force-dynamic";
 
+// GET: the SyncHub extension (secret) or a signed-in user reads the sources
+// and the latest sync status.
 export async function GET(req: Request) {
-  const secret = req.headers.get("x-import-secret");
-  if (
-    !process.env.TIJORI_IMPORT_SECRET ||
-    secret !== process.env.TIJORI_IMPORT_SECRET
-  ) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = await authorize(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
   }
 
-  const { data, error } = await adminSupabase
-    .from("synchub_sources")
-    .select("kind,name,url,enabled")
-    .eq("enabled", true);
-
-  if (error) {
+  try {
+    const [sources, status] = await Promise.all([getSources(), getStatus()]);
+    return NextResponse.json({ sources, status });
+  } catch (e) {
     return NextResponse.json(
-      { error: error.message, sources: [] },
+      { error: e instanceof Error ? e.message : "Could not load SyncHub settings", sources: [] },
       { status: 500 }
     );
   }
+}
 
-  return NextResponse.json({ sources: data || [] });
+// PUT: a signed-in dashboard user saves the sources.
+export async function PUT(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "user") {
+    return NextResponse.json({ error: "Sign in to change SyncHub settings" }, { status: 401 });
+  }
+
+  let body: { sources?: SyncSource[] };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  if (!Array.isArray(body.sources)) {
+    return NextResponse.json({ error: "sources must be a list" }, { status: 400 });
+  }
+
+  try {
+    const sources = await saveSources(body.sources);
+    return NextResponse.json({ sources });
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Could not save SyncHub settings" },
+      { status: 500 }
+    );
+  }
 }
