@@ -1,0 +1,39 @@
+import { NextResponse } from "next/server";
+import { authorize } from "@/lib/synchub-store";
+import { saveTijori, saveTrackers } from "@/lib/timetracking";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+// SyncHub (extension only) sends what it read:
+//   { kind: "tijori", rows, details }               Production Tracker rows + drawer details
+//   { kind: "trackers", trackers, present?, scan? } summaries of Time Tracker Excel files
+export async function POST(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "extension") {
+    return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  }
+  let body: any;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  try {
+    if (body?.kind === "tijori") {
+      return NextResponse.json({ ok: true, ...(await saveTijori(body.rows, body.details)) });
+    }
+    if (body?.kind === "trackers") {
+      return NextResponse.json({
+        ok: true,
+        ...(await saveTrackers(body.trackers, body.present, body.scan)),
+      });
+    }
+    return NextResponse.json({ error: "Unknown kind" }, { status: 400 });
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Save failed" },
+      { status: 500 }
+    );
+  }
+}

@@ -9,6 +9,7 @@ const tabs = [
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },
+  { href: "/time-tracking", label: "Time Tracking" },
   { href: "/synchub", label: "SyncHub" },
 ];
 

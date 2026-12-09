@@ -77,7 +77,7 @@ async function ensureBucket() {
   bucketReady = true;
 }
 
-async function readJson<T>(file: string, fallback: T): Promise<T> {
+export async function readJson<T>(file: string, fallback: T): Promise<T> {
   await ensureBucket();
   const { data, error } = await adminSupabase.storage
     .from(BUCKET)
@@ -90,7 +90,7 @@ async function readJson<T>(file: string, fallback: T): Promise<T> {
   }
 }
 
-async function writeJson(file: string, value: unknown) {
+export async function writeJson(file: string, value: unknown) {
   await ensureBucket();
   const { error } = await adminSupabase.storage
     .from(BUCKET)

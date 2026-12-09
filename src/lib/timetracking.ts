@@ -1,0 +1,504 @@
+import { readJson, writeJson } from "@/lib/synchub-store";
+
+// Time Tracking = Tijori Production Tracker (status, team, deliverables)
+// checked against each project's "Time Tracker" Excel file in Teams/SharePoint.
+// SyncHub reads both with your signed-in browser and sends summaries here.
+// Stored as JSON in the private "synchub" Storage bucket (no SQL needed).
+
+export type TijoriRow = {
+  no: string;
+  added?: string;
+  client?: string;
+  name?: string;
+  platforms?: string[];
+  status?: string;
+  target?: string;
+  planned?: string;
+  lastProduction?: string;
+  lastDelivered?: string;
+  deliveredOf?: string;
+  pm?: string;
+  arch?: string;
+  mep?: string;
+  qc?: string;
+};
+
+export type TijoriDetail = {
+  no: string;
+  readAt?: string;
+  team?: { pm?: string[]; arch?: string[]; mep?: string[]; qc?: string[] };
+  approxArea?: string;
+  archEmdInterior?: string;
+  archEmdExterior?: string;
+  mepEmd?: string;
+  mepTier?: string;
+  deliverables?: string[];
+  deliverablesNotes?: string;
+};
+
+export type TrackerSheet = {
+  name: string;
+  title?: string | null;
+  hours: number;
+  people: Record<string, number>;
+  lastEntry?: string | null;
+  daysLogged?: number;
+  filled: boolean;
+};
+
+export type TrackerFile = {
+  path: string; // full URL of the file (unique id)
+  webUrl?: string;
+  file?: string;
+  site?: string;
+  modified?: string;
+  modifiedBy?: string;
+  areaSf?: number | null;
+  areaRaw?: string | null;
+  tier?: string | null;
+  sheets?: TrackerSheet[];
+  readAt?: string;
+  error?: string | null;
+};
+
+type TijoriStore = {
+  updatedAt?: string;
+  rows: TijoriRow[];
+  details: Record<string, TijoriDetail>;
+};
+
+type TrackerStore = {
+  updatedAt?: string;
+  lastScanAt?: string;
+  scan?: { found?: number; read?: number; failed?: number; pending?: number };
+  trackers: Record<string, TrackerFile>;
+};
+
+const TIJORI_FILE = "tt-tijori.json";
+const TRACKER_FILE = "tt-trackers.json";
+
+export async function getTijoriStore(): Promise<TijoriStore> {
+  const s = await readJson<Partial<TijoriStore>>(TIJORI_FILE, {});
+  return { updatedAt: s.updatedAt, rows: s.rows || [], details: s.details || {} };
+}
+
+export async function getTrackerStore(): Promise<TrackerStore> {
+  const s = await readJson<Partial<TrackerStore>>(TRACKER_FILE, {});
+  return { ...s, trackers: s.trackers || {} };
+}
+
+const str = (v: unknown, max = 400) =>
+  typeof v === "string" ? v.slice(0, max).trim() : undefined;
+const strList = (v: unknown, n = 40) =>
+  Array.isArray(v) ? v.map((x) => str(x, 200)).filter(Boolean).slice(0, n) as string[] : [];
+
+export async function saveTijori(rowsIn: unknown, detailsIn: unknown) {
+  const store = await getTijoriStore();
+  if (Array.isArray(rowsIn) && rowsIn.length) {
+    store.rows = rowsIn
+      .filter((r) => r && typeof r.no === "string" && r.no.trim())
+      .slice(0, 3000)
+      .map((r) => ({
+        no: String(r.no).replace(/^#/, "").trim(),
+        added: str(r.added, 40),
+        client: str(r.client, 200),
+        name: str(r.name, 300),
+        platforms: strList(r.platforms, 10),
+        status: str(r.status, 60),
+        target: str(r.target, 40),
+        planned: str(r.planned, 40),
+        lastProduction: str(r.lastProduction, 40),
+        lastDelivered: str(r.lastDelivered, 40),
+        deliveredOf: str(r.deliveredOf, 40),
+        pm: str(r.pm, 120),
+        arch: str(r.arch, 120),
+        mep: str(r.mep, 120),
+        qc: str(r.qc, 120),
+      }));
+  }
+  if (Array.isArray(detailsIn)) {
+    for (const d of detailsIn) {
+      if (!d || typeof d.no !== "string") continue;
+      const no = d.no.replace(/^#/, "").trim();
+      store.details[no] = {
+        no,
+        readAt: new Date().toISOString(),
+        team: {
+          pm: strList(d.team?.pm, 10),
+          arch: strList(d.team?.arch, 10),
+          mep: strList(d.team?.mep, 10),
+          qc: strList(d.team?.qc, 10),
+        },
+        approxArea: str(d.approxArea, 60),
+        archEmdInterior: str(d.archEmdInterior, 60),
+        archEmdExterior: str(d.archEmdExterior, 60),
+        mepEmd: str(d.mepEmd, 60),
+        mepTier: str(d.mepTier, 80),
+        deliverables: strList(d.deliverables, 60),
+        deliverablesNotes: str(d.deliverablesNotes, 3000),
+      };
+    }
+  }
+  store.updatedAt = new Date().toISOString();
+  await writeJson(TIJORI_FILE, store);
+  return { rows: store.rows.length, details: Object.keys(store.details).length };
+}
+
+function cleanSheet(s: any): TrackerSheet | null {
+  if (!s || typeof s.name !== "string") return null;
+  const people: Record<string, number> = {};
+  if (s.people && typeof s.people === "object") {
+    for (const [k, v] of Object.entries(s.people).slice(0, 80)) {
+      const n = Number(v);
+      if (k && Number.isFinite(n)) people[k.slice(0, 80)] = Math.round(n * 100) / 100;
+    }
+  }
+  const hours = Number(s.hours) || 0;
+  return {
+    name: s.name.slice(0, 80),
+    title: str(s.title, 300) ?? null,
+    hours: Math.round(hours * 100) / 100,
+    people,
+    lastEntry: str(s.lastEntry, 10) ?? null,
+    daysLogged: Number(s.daysLogged) || 0,
+    filled: hours > 0,
+  };
+}
+
+export async function saveTrackers(
+  trackersIn: unknown,
+  present: unknown,
+  scan: unknown
+) {
+  const store = await getTrackerStore();
+  if (Array.isArray(trackersIn)) {
+    for (const t of trackersIn.slice(0, 500)) {
+      if (!t || typeof t.path !== "string") continue;
+      const prev = store.trackers[t.path];
+      const sheets = Array.isArray(t.sheets)
+        ? (t.sheets.map(cleanSheet).filter(Boolean) as TrackerSheet[])
+        : prev?.sheets;
+      store.trackers[t.path] = {
+        path: t.path,
+        webUrl: str(t.webUrl, 500),
+        file: str(t.file, 300),
+        site: str(t.site, 300),
+        modified: str(t.modified, 40),
+        modifiedBy: str(t.modifiedBy, 120),
+        areaSf: typeof t.areaSf === "number" && t.areaSf > 0 ? Math.round(t.areaSf) : null,
+        areaRaw: str(t.areaRaw, 80) ?? null,
+        tier: str(t.tier, 80) ?? null,
+        sheets: t.error && prev?.sheets ? prev.sheets : sheets,
+        readAt: new Date().toISOString(),
+        error: str(t.error, 300) ?? null,
+      };
+    }
+  }
+  // After a full search, forget files that no longer exist.
+  if (Array.isArray(present) && present.length) {
+    const keep = new Set(present.filter((p) => typeof p === "string"));
+    for (const k of Object.keys(store.trackers)) if (!keep.has(k)) delete store.trackers[k];
+  }
+  if (scan && typeof scan === "object") {
+    const sc = scan as Record<string, unknown>;
+    store.scan = {
+      found: Number(sc.found) || 0,
+      read: Number(sc.read) || 0,
+      failed: Number(sc.failed) || 0,
+      pending: Number(sc.pending) || 0,
+    };
+    store.lastScanAt = new Date().toISOString();
+  }
+  store.updatedAt = new Date().toISOString();
+  await writeJson(TRACKER_FILE, store);
+  return { trackers: Object.keys(store.trackers).length };
+}
+
+// ---------------------------------------------------------------------------
+// Building the Time Tracking view
+// ---------------------------------------------------------------------------
+
+export const SHEET_KEYS = ["pc", "arch", "mep", "dwg", "pdf", "qc"] as const;
+export type SheetKey = (typeof SHEET_KEYS)[number];
+export const SHEET_LABEL: Record<SheetKey, string> = {
+  pc: "PC Align",
+  arch: "Arch",
+  mep: "MEP",
+  dwg: "DWG",
+  pdf: "PDF",
+  qc: "QC",
+};
+
+function sheetKeyOf(name: string): SheetKey | null {
+  const n = name.toLowerCase();
+  if (/alignment|\bpc\b/.test(n)) return "pc";
+  if (/arch/.test(n)) return "arch";
+  if (/mep/.test(n)) return "mep";
+  if (/dwg|cad/.test(n)) return "dwg";
+  if (/pdf/.test(n)) return "pdf";
+  if (/\bqc\b|quality/.test(n)) return "qc";
+  return null;
+}
+
+const ACTIVE = ["in production", "production done", "delivered"];
+const STALE_DAYS = 14;
+
+const assigned = (v?: string) =>
+  !!v && v !== "—" && v !== "-" && !/unassigned/i.test(v);
+
+const normNo = (s: string) => s.replace(/\./g, "-").replace(/^#/, "").trim();
+
+// Site code like "SC14" used for Edge Inference sub-projects.
+function codeOf(s?: string | null): string | null {
+  if (!s) return null;
+  const m = /\b([A-Z]{2,4})\s?-?\s?(\d{1,3})\b/.exec(s);
+  return m ? (m[1] + m[2]).toUpperCase() : null;
+}
+
+function trackerIdentity(t: TrackerFile) {
+  const seg = decodeURIComponent((t.webUrl || "").split("/").filter(Boolean).pop() || "");
+  const fromSite = /^P-(\d{3,4}(?:[.-]\d+)?)/i.exec(seg)?.[1];
+  const fromFile = /time\s*tracker\s*#?\s*(\d{3,4}(?:[.-]\d+)?)/i.exec(t.file || "")?.[1];
+  const no = fromFile ? normNo(fromFile) : fromSite ? normNo(fromSite) : null;
+  const fileBase = (t.file || "").replace(/\.xlsx?$/i, "").replace(/time\s*tracker/i, "");
+  const code =
+    codeOf(fileBase) ||
+    codeOf(/^P-\d+-.*?-(\d+)\.([A-Za-z]{2,4}\d{1,3})/.exec(seg)?.[2] || null);
+  return { no, code };
+}
+
+export type SheetView = {
+  key: SheetKey;
+  state: "ok" | "miss" | "na" | "extra";
+  hours: number;
+  people: Record<string, number>;
+  lastEntry?: string | null;
+  daysLogged?: number;
+  why?: string;
+};
+
+export type ProjectView = {
+  no: string;
+  parent?: string | null;
+  name?: string;
+  client?: string;
+  status?: string;
+  platforms?: string[];
+  team: { arch?: string; mep?: string; qc?: string; pm?: string };
+  tijoriArea?: string;
+  deliverables?: string[];
+  deliverablesNotes?: string;
+  tracker?: {
+    file?: string;
+    path: string;
+    modified?: string;
+    modifiedBy?: string;
+    areaSf?: number | null;
+    tier?: string | null;
+    error?: string | null;
+    others: number;
+    shared?: boolean;
+  } | null;
+  sheets: SheetView[];
+  totalHours: number;
+  lastEntry?: string | null;
+  evaluated: boolean; // status is one where the tracker should be filled
+  issues: string[];
+  stale: boolean;
+  complete: boolean;
+};
+
+export async function buildTimeTracking() {
+  const [tj, tr] = await Promise.all([getTijoriStore(), getTrackerStore()]);
+  const rows = tj.rows;
+  const byNo = new Map(rows.map((r) => [r.no, r]));
+
+  // Code (e.g. SC14) -> sub-project number, per parent.
+  const subByCode = new Map<string, string>();
+  for (const r of rows) {
+    const i = r.no.indexOf("-");
+    if (i < 0) continue;
+    const code = codeOf(r.name);
+    if (code) subByCode.set(r.no.slice(0, i) + ":" + code, r.no);
+  }
+
+  // Sub-projects per parent number (729 -> 729-1, 729-2).
+  const subsOf = new Map<string, string[]>();
+  for (const r of rows) {
+    const i = r.no.indexOf("-");
+    if (i < 0) continue;
+    const list = subsOf.get(r.no.slice(0, i)) || [];
+    list.push(r.no);
+    subsOf.set(r.no.slice(0, i), list);
+  }
+
+  const trackersByNo = new Map<string, TrackerFile[]>();
+  const shared = new Set<string>(); // "no|path" where one file covers several sub-projects
+  const unmatched: { file?: string; site?: string; path: string; modified?: string }[] = [];
+  for (const t of Object.values(tr.trackers)) {
+    const { no, code } = trackerIdentity(t);
+    let targets: string[] = [];
+    if (no && byNo.has(no)) targets = [no];
+    if (no && code && (!targets.length || !no.includes("-"))) {
+      const sub = subByCode.get(no.split("-")[0] + ":" + code);
+      if (sub) targets = [sub];
+    }
+    // "Time Tracker 729" when Tijori only has 729-1 and 729-2: it covers them.
+    if (!targets.length && no && !no.includes("-") && subsOf.has(no)) {
+      targets = subsOf.get(no)!;
+      if (targets.length > 1) for (const n of targets) shared.add(n + "|" + t.path);
+    }
+    if (!targets.length) {
+      unmatched.push({ file: t.file, site: t.site, path: t.path, modified: t.modified });
+      continue;
+    }
+    for (const target of targets) {
+      const list = trackersByNo.get(target) || [];
+      list.push(t);
+      trackersByNo.set(target, list);
+    }
+  }
+
+  const now = Date.now();
+  const projects: ProjectView[] = rows.map((r) => {
+    const d = tj.details[r.no];
+    const files = (trackersByNo.get(r.no) || []).sort((a, b) =>
+      (b.modified || "").localeCompare(a.modified || "")
+    );
+    const t = files[0];
+    const status = r.status || "";
+    // A parent like 769 whose sub-projects have their own trackers is judged
+    // through its sub-projects, not on its own.
+    const isParent = (subsOf.get(r.no) || []).length > 0;
+    const evaluated = ACTIVE.includes(status.toLowerCase()) && !(isParent && !t);
+
+    const team = {
+      pm: d?.team?.pm?.join(", ") || r.pm,
+      arch: d?.team?.arch?.join(", ") || (assigned(r.arch) ? r.arch : undefined),
+      mep: d?.team?.mep?.join(", ") || (assigned(r.mep) ? r.mep : undefined),
+      qc: d?.team?.qc?.join(", ") || (assigned(r.qc) ? r.qc : undefined),
+    };
+
+    const delText = ((d?.deliverables || []).join(" ") + " " + (d?.deliverablesNotes || "")).toLowerCase();
+    const no2d = /no 2d|no two[- ]d/.test(delText);
+    const why: Record<SheetKey, string | null> = {
+      pc: "Point cloud alignment is part of every project",
+      arch: team.arch
+        ? `Arch team in Tijori: ${team.arch}`
+        : assigned(d?.archEmdInterior) || assigned(d?.archEmdExterior)
+          ? "Arch EMD set in Tijori"
+          : /arch(itectural)?\s*(revit\s*)?(model|file)/.test(delText)
+            ? "Arch model in Tijori deliverables"
+            : null,
+      mep: team.mep
+        ? `MEP team in Tijori: ${team.mep}`
+        : assigned(d?.mepEmd)
+          ? "MEP EMD set in Tijori"
+          : /mep\s*(revit\s*)?(model|file)/.test(delText)
+            ? "MEP model in Tijori deliverables"
+            : null,
+      dwg: !no2d && /\bdwg\b|autocad|\bcad\b/.test(delText) ? "DWG in Tijori deliverables" : null,
+      pdf:
+        !no2d && (/\bpdf\b/.test(delText) || /2d\s*(documentation|documents|drawings|set)/.test(delText))
+          ? "PDF / 2D set in Tijori deliverables"
+          : null,
+      qc: team.qc ? `QC in Tijori: ${team.qc}` : null,
+    };
+
+    const sheets: SheetView[] = SHEET_KEYS.map((key) => {
+      const matches = (t?.sheets || []).filter((s) => sheetKeyOf(s.name) === key);
+      const people: Record<string, number> = {};
+      let hours = 0, daysLogged = 0;
+      let lastEntry: string | null = null;
+      for (const s of matches) {
+        hours += s.hours;
+        daysLogged += s.daysLogged || 0;
+        for (const [p, h] of Object.entries(s.people)) people[p] = (people[p] || 0) + h;
+        if (s.lastEntry && (!lastEntry || s.lastEntry > lastEntry)) lastEntry = s.lastEntry;
+      }
+      const expected = !!why[key];
+      const filled = hours > 0;
+      const state: SheetView["state"] = filled
+        ? expected ? "ok" : "extra"
+        : expected ? "miss" : "na";
+      return {
+        key,
+        state,
+        hours: Math.round(hours * 100) / 100,
+        people,
+        lastEntry,
+        daysLogged,
+        why: why[key] || undefined,
+      };
+    });
+
+    const totalHours = Math.round(sheets.reduce((a, s) => a + s.hours, 0) * 100) / 100;
+    const lastEntry = sheets.reduce<string | null>(
+      (a, s) => (s.lastEntry && (!a || s.lastEntry > a) ? s.lastEntry : a),
+      null
+    );
+
+    const issues: string[] = [];
+    let stale = false;
+    if (evaluated) {
+      if (!t) issues.push("Tracker missing");
+      else {
+        if (!t.areaSf) issues.push("Area SF missing");
+        const missing = sheets.filter((s) => s.state === "miss").map((s) => SHEET_LABEL[s.key]);
+        if (missing.length) issues.push(`${missing.join(", ")} entries missing`);
+        if (status.toLowerCase() === "in production" && t.modified) {
+          const days = (now - new Date(t.modified).getTime()) / 86400000;
+          if (days > STALE_DAYS) {
+            stale = true;
+            issues.push(`Not updated in ${Math.floor(days)} days`);
+          }
+        }
+      }
+    }
+
+    const i = r.no.indexOf("-");
+    return {
+      no: r.no,
+      parent: i > 0 ? r.no.slice(0, i) : null,
+      name: r.name,
+      client: r.client,
+      status,
+      platforms: r.platforms,
+      team,
+      tijoriArea: d?.approxArea && d.approxArea !== "—" ? d.approxArea : undefined,
+      deliverables: d?.deliverables,
+      deliverablesNotes: d?.deliverablesNotes,
+      tracker: t
+        ? {
+            file: t.file,
+            path: t.path,
+            modified: t.modified,
+            modifiedBy: t.modifiedBy,
+            areaSf: t.areaSf,
+            tier: t.tier,
+            error: t.error,
+            others: files.length - 1,
+            shared: shared.has(r.no + "|" + t.path),
+          }
+        : null,
+      sheets,
+      totalHours,
+      lastEntry,
+      evaluated,
+      issues,
+      stale,
+      complete: evaluated && !!t && issues.length === 0,
+    };
+  });
+
+  return {
+    tijoriUpdatedAt: tj.updatedAt,
+    trackersUpdatedAt: tr.updatedAt,
+    lastScanAt: tr.lastScanAt,
+    scan: tr.scan,
+    trackerCount: Object.keys(tr.trackers).length,
+    detailsCount: Object.keys(tj.details).length,
+    projects,
+    unmatched: unmatched.sort((a, b) => (b.modified || "").localeCompare(a.modified || "")),
+  };
+}
