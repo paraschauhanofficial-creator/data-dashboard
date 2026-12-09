@@ -24,9 +24,12 @@ export type SyncStatus = {
 // What the extension reports about each source, based on your open tabs.
 export type SourceState = "in" | "out" | "unknown" | "off";
 
+export type SyncProgress = { step: string; done: number; total: number };
+
 export type Presence = {
   lastSeen?: string; // last check-in from the extension (ISO time)
   syncing?: boolean;
+  progress?: SyncProgress | null; // what the running sync is doing
   version?: string;
   sources?: Record<string, SourceState>;
 };

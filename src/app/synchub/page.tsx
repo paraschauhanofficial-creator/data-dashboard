@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { PageShell } from "@/components/ui/Page";
+import { SyncProgressBar } from "@/components/SyncHubStatus";
 import { inputClass } from "@/components/ui/Controls";
 import Button from "@/components/ui/Button";
 import { Check, X, RefreshCw, Copy } from "lucide-react";
@@ -144,6 +145,8 @@ export default function SyncHubPage() {
       title="SyncHub"
       subtitle="Connect your sources. The SyncHub browser extension reads them and keeps the dashboard in sync."
     >
+        <SyncProgressBar />
+
         {error && (
           <div className="mb-6 flex max-w-3xl items-center justify-between gap-4 rounded-xl border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-3 text-sm text-[var(--red)]">
             <span>{error}</span>

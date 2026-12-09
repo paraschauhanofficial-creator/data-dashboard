@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { authFetch } from "@/lib/auth-fetch";
 
 type SourceState = "in" | "out" | "unknown" | "off";
+
+export type SyncProgress = { step: string; done: number; total: number };
 
 type Presence = {
   lastSeen?: string;
   syncing?: boolean;
+  progress?: SyncProgress | null;
   sources?: Record<string, SourceState>;
 };
 
@@ -34,33 +37,32 @@ export function useSyncHubPresence() {
 
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function poll() {
+      clearTimeout(timer);
+      let syncing = false;
       try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (!session) return;
-        const res = await fetch("/api/synchub/status", {
-          headers: { Authorization: `Bearer ${session.access_token}` },
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!alive) return;
-        setPresence(data.presence || {});
-        setServerNow(data.now ? new Date(data.now).getTime() : Date.now());
+        const res = await authFetch("/api/synchub/status");
+        if (res && res.ok) {
+          const data = await res.json();
+          if (!alive) return;
+          setPresence(data.presence || {});
+          setServerNow(data.now ? new Date(data.now).getTime() : Date.now());
+          syncing = data.presence?.syncing === true;
+        }
       } catch {
         // Network hiccup: keep the last known state.
       }
+      // Check more often while a sync is running, so progress moves.
+      if (alive) timer = setTimeout(poll, syncing ? 8_000 : 30_000);
     }
 
     poll();
-    const id = setInterval(poll, 30_000);
     window.addEventListener("focus", poll);
     return () => {
       alive = false;
-      clearInterval(id);
+      clearTimeout(timer);
       window.removeEventListener("focus", poll);
     };
   }, []);
@@ -72,6 +74,7 @@ export function useSyncHubPresence() {
   return {
     connected,
     syncing: connected && presence.syncing === true,
+    progress: connected && presence.syncing === true ? presence.progress ?? null : null,
     sourceState: (kind: string): SourceState =>
       connected ? presence.sources?.[kind] ?? "unknown" : "unknown",
   };
@@ -84,11 +87,14 @@ function dotColor(state: SourceState) {
 }
 
 export default function SyncHubStatus() {
-  const { connected, syncing, sourceState } = useSyncHubPresence();
+  const { connected, syncing, sourceState, progress } = useSyncHubPresence();
 
-  const label = syncing ? "Syncing…" : connected ? "Connected" : "Offline";
+  const pct = progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
+  const label = syncing ? (pct !== null ? `Syncing ${pct}%` : "Syncing…") : connected ? "Connected" : "Offline";
   const summary = syncing
-    ? "SyncHub is syncing right now"
+    ? progress
+      ? `SyncHub: ${progress.step}${progress.total ? ` (${progress.done} of ${progress.total})` : ""}`
+      : "SyncHub is syncing right now"
     : connected
     ? "SyncHub extension is connected"
     : "SyncHub extension is offline — open Chrome with the extension installed";
@@ -133,5 +139,45 @@ export default function SyncHubStatus() {
         );
       })}
     </Link>
+  );
+}
+
+// A bar showing what the running sync is doing, e.g. "Reading tracker files
+// 120 of 409". Shows nothing when SyncHub is idle.
+export function SyncProgressBar() {
+  const { syncing, progress } = useSyncHubPresence();
+  if (!syncing) return null;
+  const known = !!progress && progress.total > 0;
+  const pct = known ? Math.min(100, Math.round((progress!.done / progress!.total) * 100)) : 0;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="mb-4 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] px-4 py-3"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+        <span className="font-medium text-[var(--text)]">
+          SyncHub is syncing: {progress?.step || "starting"}
+        </span>
+        <span className="num text-xs text-[var(--muted)]">
+          {known ? `${progress!.done} of ${progress!.total} · ${pct}%` : "working…"}
+        </span>
+      </div>
+      <div
+        className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--surface-2)]"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={known ? pct : undefined}
+      >
+        <div
+          className={`h-full rounded-full bg-[var(--accent)] transition-[width] duration-700 ${known ? "" : "w-1/3 animate-pulse"}`}
+          style={known ? { width: `${Math.max(pct, 2)}%` } : undefined}
+        />
+      </div>
+      <p className="mt-1.5 text-xs text-[var(--faint)]">
+        The page updates on its own as files are read. You can keep working.
+      </p>
+    </div>
   );
 }

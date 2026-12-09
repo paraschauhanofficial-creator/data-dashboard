@@ -13,7 +13,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: { syncing?: boolean; version?: string; sources?: Record<string, string> };
+  let body: {
+    syncing?: boolean;
+    version?: string;
+    sources?: Record<string, string>;
+    progress?: { step?: unknown; done?: unknown; total?: unknown } | null;
+  };
   try {
     body = await req.json();
   } catch {
@@ -27,10 +32,21 @@ export async function POST(req: Request) {
     }
   }
 
+  const p = body.progress;
+  const progress =
+    body.syncing === true && p && typeof p.step === "string"
+      ? {
+          step: p.step.slice(0, 80),
+          done: Math.max(0, Math.floor(Number(p.done) || 0)),
+          total: Math.max(0, Math.floor(Number(p.total) || 0)),
+        }
+      : null;
+
   try {
     await savePresence({
       lastSeen: new Date().toISOString(),
       syncing: body.syncing === true,
+      progress,
       version: String(body.version ?? "").slice(0, 20),
       sources,
     });

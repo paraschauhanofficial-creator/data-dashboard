@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Modal from "@/components/ui/Modal";
-import { supabase } from "@/lib/supabase";
+import { authFetch } from "@/lib/auth-fetch";
+import { SyncProgressBar } from "@/components/SyncHubStatus";
 import { PageShell } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox, fieldClass } from "@/components/ui/Controls";
 import Name from "@/components/ui/Name";
@@ -423,18 +424,12 @@ export default function TimeTrackingPage() {
   const [showUnmatched, setShowUnmatched] = useState(false);
 
   const load = useCallback(async () => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    if (!session) {
-      router.push("/login");
-      return;
-    }
     try {
-      const res = await fetch("/api/timetracking", {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        cache: "no-store",
-      });
+      const res = await authFetch("/api/timetracking");
+      if (!res) {
+        router.push("/login");
+        return;
+      }
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
       setData(body);
@@ -989,9 +984,16 @@ export default function TimeTrackingPage() {
         </>
       }
     >
-      {error && (
+      <SyncProgressBar />
+
+      {error && !data && (
         <div className="mb-4 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-3 text-sm text-[var(--red)]">
           {error}
+        </div>
+      )}
+      {error && data && (
+        <div className="mb-4 rounded-lg border border-[var(--amber)]/30 bg-[var(--amber)]/10 px-4 py-2 text-sm text-[var(--amber)]">
+          Couldn&apos;t refresh just now ({error}). Showing the last data; it retries every minute.
         </div>
       )}
 
