@@ -684,15 +684,14 @@ export default function TimeTrackingPage() {
     setTeamsError(null);
     try {
       const { buildTeamsPost } = await import("@/lib/timetracking-teams");
-      const post = buildTeamsPost({
+      const { posts } = buildTeamsPost({
         rows: reportRows,
         filters: activeFilters,
-        dashboardUrl: `${window.location.origin}/time-tracking`,
       });
       const res = await authFetch("/api/teams-post", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ post }),
+        body: JSON.stringify({ posts }),
       });
       if (!res) throw new Error("Please sign in again.");
       const d = await res.json().catch(() => ({}));
@@ -1376,8 +1375,9 @@ export default function TimeTrackingPage() {
           <p className="text-sm text-[var(--text)]">No filters are on. The post will cover every project.</p>
         )}
         <p className="mt-3 text-sm text-[var(--muted)]">
-          Projects with something incomplete go in the post, with a tagged line for each Arch, MEP and QC manager. SyncHub
-          types it into Teams from your browser, so it appears under your name, usually within a minute.
+          Projects with something incomplete go in the post, with the Arch, MEP and QC managers tagged in their columns. A
+          long report is split into numbered posts. SyncHub types it into Teams from your browser, so it appears under your
+          name, usually within a few minutes.
         </p>
         {teamsJob && <TeamsJobStatus job={teamsJob} />}
         {teamsError && (
@@ -1396,6 +1396,7 @@ type TeamsJobView = {
   createdAt: string;
   finishedAt?: string;
   title: string;
+  parts?: number;
   channel: { team: string; channel: string };
   result?: { tagged: string[]; untagged: string[]; error?: string };
 };
@@ -1413,7 +1414,7 @@ function TeamsJobStatus({ job }: { job: TeamsJobView }) {
       : job.status === "posting"
         ? `Posting in ${job.channel.channel}…`
         : job.status === "posted"
-          ? `Posted in ${job.channel.channel} at ${timeOf(job.finishedAt)}.`
+          ? `Posted in ${job.channel.channel} at ${timeOf(job.finishedAt)}${job.parts && job.parts > 1 ? ` (${job.parts} posts)` : ""}.`
           : job.result?.error || "Posting failed.";
   return (
     <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm">

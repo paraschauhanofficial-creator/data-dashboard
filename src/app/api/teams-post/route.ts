@@ -13,25 +13,23 @@ export async function POST(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status || 401 });
 
-  let body: { post?: Partial<TeamsPost> };
+  let body: { posts?: Partial<TeamsPost>[] };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const p = body.post || {};
-  const post: TeamsPost = {
-    title: str(p.title, 200),
-    html: str(p.html, 40000),
-    footerHtml: str(p.footerHtml, 4000),
-    people: (Array.isArray(p.people) ? p.people : [])
-      .slice(0, 120)
-      .map((x) => ({ name: str(x?.name, 80).trim(), text: str(x?.text, 3000) }))
-      .filter((x) => x.name),
-    projects: Math.max(0, Math.floor(Number(p.projects) || 0)),
-    omitted: Math.max(0, Math.floor(Number(p.omitted) || 0)),
-  };
-  if (!post.title || !post.html) return NextResponse.json({ error: "The post is empty." }, { status: 400 });
+  const posts: TeamsPost[] = (Array.isArray(body.posts) ? body.posts : []).slice(0, 12).map((p) => ({
+    title: str(p?.title, 200),
+    html: str(p?.html, 40000),
+    tags: (Array.isArray(p?.tags) ? p.tags : [])
+      .slice(0, 150)
+      .map((t) => ({ token: str(t?.token, 20), name: str(t?.name, 80).trim() }))
+      .filter((t) => /^\[\[TAG\d+\]\]$/.test(t.token) && t.name),
+  }));
+  if (!posts.length || posts.some((p) => !p.title || !p.html)) {
+    return NextResponse.json({ error: "The post is empty." }, { status: 400 });
+  }
 
   const current = await getJob();
   if (current && (current.status === "queued" || current.status === "posting")) {
@@ -45,7 +43,7 @@ export async function POST(req: Request) {
     status: "queued",
     createdAt: new Date().toISOString(),
     channel: REPORT_CHANNEL,
-    post,
+    posts,
   };
   await saveJob(job);
   return NextResponse.json({ ok: true, id: job.id, channel: job.channel });
@@ -76,7 +74,8 @@ export async function GET(req: Request) {
           createdAt: job.createdAt,
           startedAt: job.startedAt,
           finishedAt: job.finishedAt,
-          title: job.post.title,
+          title: job.posts[0]?.title || "",
+          parts: job.posts.length,
           channel: job.channel,
           result: job.result,
         }

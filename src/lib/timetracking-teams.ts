@@ -1,24 +1,30 @@
-// Builds the "Time Tracker Alert" post for a Teams channel from the rows the
-// Time Tracking page is showing. SyncHub types it into Teams through the
-// user's own signed-in browser, so it is posted as that user.
+// Builds the "Time Tracker Alert" post(s) for a Teams channel from the rows
+// the Time Tracking page is showing. SyncHub types them into Teams through the
+// user's own signed-in browser, so they are posted as that user.
 import type { Row } from "@/lib/timetracking-incomplete";
 
-export type TeamsPerson = {
+// A place in the table where SyncHub types a real @tag.
+export type TeamsTag = {
+  token: string; // placeholder text in the html, replaced by the tag
   name: string; // as Tijori writes it; SyncHub looks it up in the @ picker
-  text: string; // what follows the tag on that line
 };
 
 export type TeamsPost = {
   title: string;
-  html: string; // intro, table and the "Action needed" heading
-  people: TeamsPerson[]; // one tagged line each
-  footerHtml: string;
-  projects: number; // projects in the table
-  omitted: number; // projects left out to stay under Teams' size limit
+  html: string; // intro, table and how to confirm
+  tags: TeamsTag[];
 };
 
-// Teams refuses very long messages (about 28 KB of formatted text).
-const HTML_BUDGET = 21000;
+export type TeamsReport = {
+  posts: TeamsPost[];
+  projects: number;
+};
+
+// Teams refuses very long messages (about 28 KB of formatted text). Each
+// post stays well under that, leaving room for the tags Teams adds; a longer
+// report is split into numbered posts so every project is included.
+const HTML_BUDGET = 20000;
+const TAG_ALLOWANCE = 300; // what one real tag adds to the message
 
 const SHORT: Record<string, string> = { pc: "PC", arch: "Arch", mep: "MEP", dwg: "DWG", pdf: "PDF", qc: "QC" };
 
@@ -38,7 +44,7 @@ function needsAction(r: Row) {
   return r.evaluated && !r.pendingRead && !r.complete && r.issues.length > 0;
 }
 
-// The missing items in a few words, for the table and the tagged lines.
+// The missing items in a few words.
 function missingShort(r: Row): string {
   if (!r.tracker) return "No tracker file";
   if (r.issues.includes("Tracker could not be read")) return "Tracker could not be opened";
@@ -51,11 +57,6 @@ function missingShort(r: Row): string {
     parts.push(i);
   }
   return parts.join("; ") || "Check tracker";
-}
-
-function hoursShort(r: Row): string {
-  const got = r.sheets.filter((s) => s.hours > 0).map((s) => `${SHORT[s.key]} ${Math.round(s.hours * 10) / 10}`);
-  return got.length ? got.join(" / ") : "None";
 }
 
 // "Junaid/Hamid", "Gurunadh Reddy, Adil Khan" → separate people.
@@ -80,17 +81,15 @@ const fmtDate = (d: Date) =>
 export function buildTeamsPost({
   rows,
   filters,
-  dashboardUrl,
   now = new Date(),
 }: {
   rows: Row[];
   filters: [string, string][];
-  dashboardUrl: string;
   now?: Date;
-}): TeamsPost {
+}): TeamsReport {
   const todo = rows.filter(needsAction);
   const day = now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
-  const title = `Time Tracker Alert: ${todo.length} project${todo.length === 1 ? "" : "s"} need${todo.length === 1 ? "s" : ""} updates (${day})`;
+  const baseTitle = `Time Tracker Alert: ${todo.length} project${todo.length === 1 ? "" : "s"} need${todo.length === 1 ? "s" : ""} updates (${day})`;
 
   const intro =
     `<p>Hi all, the time trackers below are incomplete as of <strong>${esc(fmtDate(now))} IST</strong>. ` +
@@ -98,76 +97,84 @@ export function buildTeamsPost({
     `<p><strong>Report:</strong> ${todo.length} of ${rows.length} project${rows.length === 1 ? "" : "s"} need updates` +
     (filters.length ? `. <strong>Filters:</strong> ${esc(filters.map(([k, v]) => `${k}: ${v}`).join("; "))}` : "") +
     `</p>`;
-
   const head =
     `<figure class="table"><table><thead><tr>` +
-    ["Proj #", "Project", "Arch manager", "MEP manager", "QC", "Area SF", "Hours logged", "Incomplete"]
-      .map((h) => `<th>${h}</th>`)
-      .join("") +
+    ["Proj #", "Project", "Arch manager", "MEP manager", "QC", "Area SF", "Incomplete"].map((h) => `<th>${h}</th>`).join("") +
     `</tr></thead><tbody>`;
   const tail = `</tbody></table></figure>`;
+  const footer =
+    `<p><strong>How to confirm:</strong> when a project's missing entries are filled in, reply in this thread with the ` +
+    `project number and name, for example "517-1 Sumner Tunnel Vent Buildings – done". ` +
+    `If something does not apply to a project, reply in this thread with the project and what does not apply.</p>`;
 
-  const rowHtml = (r: Row) => {
-    const no = r.tracker?.path
-      ? `<a href="${esc(safeUrl(r.tracker.path) + "?web=1")}">${esc(r.no)}</a>`
-      : esc(r.no);
-    const project = [r.client, r.name].filter(Boolean).join(" – ");
-    const cell = (v?: string) => esc(v || (r.teamKnown ? "Not assigned" : "–"));
-    return (
-      `<tr><td>${no}</td><td>${esc(project)}</td><td>${cell(r.team.arch)}</td><td>${cell(r.team.mep)}</td>` +
-      `<td>${cell(r.team.qc)}</td><td>${r.tracker?.areaSf ? r.tracker.areaSf.toLocaleString("en-US") : "Missing"}</td>` +
-      `<td>${esc(r.tracker ? hoursShort(r) : "–")}</td><td>${esc(missingShort(r))}</td></tr>`
-    );
+  if (!todo.length) {
+    return {
+      posts: [{ title: baseTitle, html: intro + `<p>All trackers in this report are complete.</p>`, tags: [] }],
+      projects: 0,
+    };
+  }
+
+  // Split the projects into posts that fit; in each post a person is tagged
+  // the first time they appear (one tag is one notification) and written in
+  // bold after that.
+  type Draft = { body: string; tags: TeamsTag[]; tagged: Set<string> };
+  const drafts: Draft[] = [];
+  let cur: Draft = { body: "", tags: [], tagged: new Set() };
+  let n = 0;
+
+  const cellFor = (d: Draft, v: string | undefined, teamKnown: boolean, newTags: TeamsTag[], newNames: Set<string>) => {
+    const people = splitPeople(v);
+    if (!people.length) return esc(v || (teamKnown ? "Not assigned" : "–"));
+    return people
+      .map((name) => {
+        const key = name.toLowerCase();
+        if (d.tagged.has(key) || newNames.has(key)) return `<strong>@${esc(name)}</strong>`;
+        newNames.add(key);
+        const token = `[[TAG${++n}]]`;
+        newTags.push({ token, name });
+        return token;
+      })
+      .join(", ");
   };
 
-  // Who has to act, with their projects.
-  const byPerson = new Map<string, { name: string; roles: Set<string>; items: string[] }>();
   for (const r of todo) {
-    const label = r.no;
-    for (const [role, v] of [["Arch", r.team.arch], ["MEP", r.team.mep], ["QC", r.team.qc]] as const) {
-      for (const n of splitPeople(v)) {
-        const key = n.toLowerCase();
-        const p = byPerson.get(key) || { name: n, roles: new Set<string>(), items: [] };
-        p.roles.add(role);
-        if (!p.items.includes(label)) p.items.push(label);
-        byPerson.set(key, p);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const newTags: TeamsTag[] = [];
+      const newNames = new Set<string>();
+      const no = r.tracker?.path
+        ? `<a href="${esc(safeUrl(r.tracker.path) + "?web=1")}">${esc(r.no)}</a>`
+        : esc(r.no);
+      const project = [r.client, r.name].filter(Boolean).join(" – ");
+      const row =
+        `<tr><td>${no}</td><td>${esc(project)}</td>` +
+        `<td>${cellFor(cur, r.team.arch, r.teamKnown, newTags, newNames)}</td>` +
+        `<td>${cellFor(cur, r.team.mep, r.teamKnown, newTags, newNames)}</td>` +
+        `<td>${cellFor(cur, r.team.qc, r.teamKnown, newTags, newNames)}</td>` +
+        `<td>${r.tracker?.areaSf ? r.tracker.areaSf.toLocaleString("en-US") : "Missing"}</td>` +
+        `<td>${esc(missingShort(r))}</td></tr>`;
+      const size = (d: Draft, extraBody: string, extraTags: number) =>
+        intro.length + head.length + tail.length + footer.length + 200 +
+        d.body.length + extraBody.length + (d.tags.length + extraTags) * TAG_ALLOWANCE;
+      if (cur.body && size(cur, row, newTags.length) > HTML_BUDGET && attempt === 0) {
+        // Full: start the next post and build this row again for it (people
+        // already tagged in the earlier post are tagged again in the new one).
+        drafts.push(cur);
+        cur = { body: "", tags: [], tagged: new Set() };
+        continue;
       }
+      cur.body += row;
+      cur.tags.push(...newTags);
+      newNames.forEach((k) => cur.tagged.add(k));
+      break;
     }
   }
-  const people: TeamsPerson[] = [...byPerson.values()]
-    .map((p) => ({
-      name: p.name,
-      text: ` (${[...p.roles].join(", ")}): ${p.items.length} project${p.items.length === 1 ? "" : "s"}, ${p.items.join(", ")}`,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  drafts.push(cur);
 
-  const footerHtml =
-    `<p>&nbsp;</p><p><strong>How to confirm:</strong> when a project's missing entries are filled in, reply in this thread with the ` +
-    `project number and name, for example "517-1 Sumner Tunnel Vent Buildings – done". ` +
-    `If something does not apply to a project, reply in this thread with the project and what does not apply.</p>` +
-    `<p>Full list with filters: <a href="${esc(dashboardUrl)}">Time Tracking dashboard</a></p>`;
-
-  // Fit the table under Teams' size limit; anything left over is counted.
-  const fixed =
-    intro.length + head.length + tail.length + footerHtml.length + 200 +
-    people.reduce((a, p) => a + p.name.length * 3 + p.text.length + 60, 0);
-  let body = "";
-  let shown = 0;
-  for (const r of todo) {
-    const h = rowHtml(r);
-    if (fixed + body.length + h.length > HTML_BUDGET) break;
-    body += h;
-    shown++;
-  }
-  const omitted = todo.length - shown;
-  const more = omitted
-    ? `<p><em>${omitted} more project${omitted === 1 ? "" : "s"} did not fit in one post; see the dashboard for the full list.</em></p>`
-    : "";
-
-  const html =
-    intro +
-    (todo.length ? head + body + tail + more + `<p><strong>Action needed</strong></p>` : `<p>All trackers in this report are complete.</p>`);
-
-  return { title, html, people: todo.length ? people : [], footerHtml, projects: shown, omitted };
+  const total = drafts.length;
+  const posts = drafts.map((d, i) => ({
+    title: total > 1 ? `${baseTitle} (${i + 1}/${total})` : baseTitle,
+    html: (i === 0 ? intro : `<p>Continued: part ${i + 1} of ${total}.</p>`) + head + d.body + tail + footer,
+    tags: d.tags,
+  }));
+  return { posts, projects: todo.length };
 }
-

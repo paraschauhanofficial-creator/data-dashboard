@@ -21,7 +21,7 @@ export type TeamsJob = {
   startedAt?: string;
   finishedAt?: string;
   channel: TeamsChannel;
-  post: TeamsPost;
+  posts: TeamsPost[]; // one, or several numbered posts for a long report
   result?: { tagged: string[]; untagged: string[]; error?: string };
 };
 
