@@ -333,7 +333,7 @@ function trackerIdentity(t: TrackerFile) {
 
 export type SheetView = {
   key: SheetKey;
-  state: "ok" | "miss" | "na" | "extra";
+  state: "ok" | "miss" | "na" | "extra" | "absent";
   hours: number;
   people: Record<string, number>;
   lastEntry?: string | null;
@@ -568,9 +568,13 @@ export async function buildTimeTracking() {
       }
       const expected = !!why[key];
       const filled = hours > 0;
+      // Older trackers were made before some sheets (e.g. PC Alignment)
+      // were added to the template: a sheet that isn't in the file can't be
+      // "empty", so it isn't counted as missing.
+      const absent = !!t && !!t.sheets && t.sheets.length > 0 && matches.length === 0;
       const state: SheetView["state"] = filled
         ? expected ? "ok" : "extra"
-        : expected ? "miss" : "na";
+        : absent ? "absent" : expected ? "miss" : "na";
       return {
         key,
         state,

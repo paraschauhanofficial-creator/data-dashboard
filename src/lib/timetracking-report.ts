@@ -18,7 +18,7 @@ type Row = {
     areaSf?: number | null;
     teamState?: string;
   } | null;
-  sheets: { key: SheetKey; state: "ok" | "miss" | "na" | "extra"; hours: number }[];
+  sheets: { key: SheetKey; state: "ok" | "miss" | "na" | "extra" | "absent"; hours: number }[];
   totalHours: number;
   lastEntry?: string | null;
   evaluated: boolean;
@@ -108,6 +108,8 @@ export async function buildTimeTrackingReport({
           ? s.hours
           : s.state === "miss"
             ? "Missing"
+            : s.state === "absent"
+              ? "No sheet"
             : r.teamKnown
               ? "Not needed"
               : "";

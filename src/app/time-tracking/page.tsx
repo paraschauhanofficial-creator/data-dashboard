@@ -15,7 +15,7 @@ import Card from "@/components/ui/Card";
 type SheetKey = "pc" | "arch" | "mep" | "dwg" | "pdf" | "qc";
 type SheetView = {
   key: SheetKey;
-  state: "ok" | "miss" | "na" | "extra";
+  state: "ok" | "miss" | "na" | "extra" | "absent";
   hours: number;
   people: Record<string, number>;
   lastEntry?: string | null;
@@ -244,14 +244,18 @@ function SheetChips({ sheets, known = true, fluid }: { sheets: SheetView[]; know
             ? `${hrs(s.hours)} h`
             : s.state === "miss"
               ? "empty"
-              : known
+              : s.state === "absent"
+                ? "no sheet"
+                : known
                 ? "not needed"
                 : "no hours";
         const tip =
           `${LONG[s.key]}: ` +
           (s.hours > 0 ? `${hrs(s.hours)} h logged` : "no hours logged") +
           (s.lastEntry ? `, last entry ${fmtDate(s.lastEntry)}` : "") +
-          (s.why
+          (s.state === "absent"
+            ? "\nThis tracker has no such sheet (older template), so it isn't counted as missing"
+            : s.why
             ? `\nNeeded because: ${s.why}`
             : known
               ? "\nNot needed for this project per Tijori"
