@@ -43,6 +43,7 @@ type ProjectView = {
   totalHours: number;
   lastEntry?: string | null;
   evaluated: boolean;
+  pendingRead?: boolean;
   issues: string[];
   stale: boolean;
   complete: boolean;
@@ -403,6 +404,8 @@ export default function TimeTrackingPage() {
               </>
             ) : waiting ? (
               <span className="text-xs text-[var(--muted)]">No tracker yet</span>
+            ) : p.pendingRead ? (
+              <span className="text-xs text-[var(--muted)]">Reading trackers…</span>
             ) : (
               <span className="text-xs text-[var(--red)]">No tracker found</span>
             )}
@@ -410,6 +413,8 @@ export default function TimeTrackingPage() {
           <td className="whitespace-nowrap px-3 py-2.5 text-right">
             {t?.areaSf ? (
               <span className="num">{num(t.areaSf)}</span>
+            ) : p.pendingRead ? (
+              <span className="text-xs text-[var(--muted)]">—</span>
             ) : t || p.evaluated ? (
               <span
                 className={`text-xs ${p.evaluated ? "text-[var(--red)]" : "text-[var(--muted)]"}`}
@@ -428,7 +433,9 @@ export default function TimeTrackingPage() {
               <span className="text-xs text-[var(--muted)]">
                 {waiting
                   ? "Tracker expected once production starts"
-                  : "Searched Teams, archived Teams and OneDrive"}
+                  : p.pendingRead
+                    ? "SyncHub is still reading tracker files"
+                    : "Searched Teams, archived Teams and OneDrive"}
               </span>
             )}
           </td>

@@ -303,6 +303,7 @@ export type ProjectView = {
   totalHours: number;
   lastEntry?: string | null;
   evaluated: boolean; // status is one where the tracker should be filled
+  pendingRead?: boolean; // no tracker matched yet, but trackers are still being read
   issues: string[];
   stale: boolean;
   complete: boolean;
@@ -360,6 +361,9 @@ export async function buildTimeTracking() {
   }
 
   const now = Date.now();
+  // Until SyncHub has finished its first full read, a missing tracker may
+  // simply not be read yet, so it isn't reported as missing.
+  const trackersReady = !!tr.lastScanAt && !(tr.scan?.pending && tr.scan.pending > 0);
   const projects: ProjectView[] = rows.map((r) => {
     const d = tj.details[r.no];
     const files = (trackersByNo.get(r.no) || []).sort((a, b) =>
@@ -441,7 +445,9 @@ export async function buildTimeTracking() {
     const issues: string[] = [];
     let stale = false;
     if (evaluated) {
-      if (!t) issues.push("Tracker missing");
+      if (!t) {
+        if (trackersReady) issues.push("Tracker missing");
+      }
       else {
         if (!t.areaSf) issues.push("Area SF missing");
         const missing = sheets.filter((s) => s.state === "miss").map((s) => SHEET_LABEL[s.key]);
@@ -488,6 +494,7 @@ export async function buildTimeTracking() {
       issues,
       stale,
       complete: evaluated && !!t && issues.length === 0,
+      pendingRead: !t && !trackersReady,
     };
   });
 
@@ -497,6 +504,7 @@ export async function buildTimeTracking() {
     lastScanAt: tr.lastScanAt,
     scan: tr.scan,
     trackerCount: Object.keys(tr.trackers).length,
+    trackersReady,
     detailsCount: Object.keys(tj.details).length,
     projects,
     unmatched: unmatched.sort((a, b) => (b.modified || "").localeCompare(a.modified || "")),
