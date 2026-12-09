@@ -144,6 +144,7 @@ function splitPeople(v?: string) {
 function issueKind(i: string) {
   if (/entries missing$/.test(i)) return "Entries missing";
   if (/^Not updated/.test(i)) return "Not updated in 14+ days";
+  if (/^Tijori still says/.test(i)) return "Tijori status out of date";
   return i;
 }
 
@@ -405,7 +406,11 @@ export default function TimeTrackingPage() {
   const router = useRouter();
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState("All");
+  // Several statuses can be picked at once (e.g. In Production + Production Done).
+  // Empty = all statuses.
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const toggleStatus = (k: string) =>
+    setStatuses((cur) => (k === "All" ? [] : cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
   const [onlyIssues, setOnlyIssues] = useState(false);
   const [source, setSource] = useState<Source>("all");
   const [reportOpen, setReportOpen] = useState(false);
@@ -446,7 +451,7 @@ export default function TimeTrackingPage() {
   }, [load]);
 
   // Any filter change starts the list from the top again.
-  const filterKey = [status, onlyIssues, source, client, person, issue, updated, category, sort, search].join("|");
+  const filterKey = [statuses.join(","), onlyIssues, source, client, person, issue, updated, category, sort, search].join("|");
   const limit = more.key === filterKey ? more.n : PAGE;
 
   const now = data ? new Date(data.now).getTime() : 0;
@@ -502,8 +507,8 @@ export default function TimeTrackingPage() {
   );
 
   const matches = useCallback(
-    (p: ProjectView) => (status === "All" || p.status === status) && matchesExceptStatus(p),
-    [status, matchesExceptStatus]
+    (p: ProjectView) => (statuses.length === 0 || statuses.includes(p.status || "—")) && matchesExceptStatus(p),
+    [statuses, matchesExceptStatus]
   );
 
   const statusChips = useMemo(() => {
@@ -575,7 +580,7 @@ export default function TimeTrackingPage() {
   }, [projects]);
 
   const filtering =
-    status !== "All" || onlyIssues || source !== "all" || !!client || !!person || !!issue || !!updated || !!category || search.trim() !== "";
+    statuses.length > 0 || onlyIssues || source !== "all" || !!client || !!person || !!issue || !!updated || !!category || search.trim() !== "";
 
   const visibleAll = groups
     .map(({ p, kids }) => {
@@ -592,7 +597,7 @@ export default function TimeTrackingPage() {
 
   // The filters that are on, in words, for the report dialog and the file.
   const activeFilters: [string, string][] = [
-    status !== "All" ? ["Status", status] : null,
+    statuses.length ? ["Status", statuses.join(" + ")] : null,
     onlyIssues ? ["Only with issues", "Yes"] : null,
     source !== "all" ? ["Where", SOURCE_FILTER_LABEL[source]] : null,
     client ? ["Client", client] : null,
@@ -637,7 +642,7 @@ export default function TimeTrackingPage() {
   }
 
   function clearFilters() {
-    setStatus("All");
+    setStatuses([]);
     setOnlyIssues(false);
     setSource("all");
     setClient("");
@@ -678,6 +683,9 @@ export default function TimeTrackingPage() {
           </td>
           <td className="px-3 py-2.5">
             <StatusPill status={p.status} />
+            {p.issues.some((i) => i.startsWith("Tijori still says")) && (
+              <div className="mt-1 text-[11px] text-[var(--amber)]">Hours already logged</div>
+            )}
             {statusesDisagree(p.status, p.projectStatus) && (
               <div className="mt-1 text-[11px] text-[var(--faint)]">Projects page: {p.projectStatus}</div>
             )}
@@ -1024,7 +1032,12 @@ export default function TimeTrackingPage() {
           <div className="mb-3">
             <ChipRow>
               {[["All", statusChips.all] as const, ...statusChips.list].map(([k, n]) => (
-                <Chip key={k} active={status === k} onClick={() => setStatus(k)} count={n}>
+                <Chip
+                  key={k}
+                  active={k === "All" ? statuses.length === 0 : statuses.includes(k)}
+                  onClick={() => toggleStatus(k)}
+                  count={n}
+                >
                   {k}
                 </Chip>
               ))}

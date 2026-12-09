@@ -588,9 +588,17 @@ export async function buildTimeTracking() {
       null
     );
 
+    // Tijori sometimes still says "Awaiting Data" after work has started.
+    // If the tracker already has hours, check it like a project in production
+    // and say that Tijori's status is out of date.
+    const loggedWhileWaiting =
+      !evaluated && !!t && totalHours > 0 && /awaiting data|on hold/i.test(status);
+    const checked = evaluated || loggedWhileWaiting;
+
     const issues: string[] = [];
     let stale = false;
-    if (evaluated) {
+    if (loggedWhileWaiting) issues.push(`Tijori still says ${status}, but hours are logged`);
+    if (checked) {
       if (!t) {
         if (trackersReady) issues.push("Tracker missing");
       } else if (t.error && !(t.sheets && t.sheets.length)) {
@@ -645,10 +653,10 @@ export async function buildTimeTracking() {
       sheets,
       totalHours,
       lastEntry,
-      evaluated,
+      evaluated: checked,
       issues,
       stale,
-      complete: evaluated && !!t && issues.length === 0,
+      complete: checked && !!t && issues.length === 0,
       pendingRead: !t && !trackersReady,
     };
   });
