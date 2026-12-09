@@ -65,6 +65,7 @@ type Payload = {
   lastScanAt?: string;
   scan?: { found?: number; read?: number; failed?: number; pending?: number };
   trackerCount: number;
+  teamsReadAt?: string;
   projects: ProjectView[];
   unmatched: { file?: string; site?: string; path: string; modified?: string }[];
   now: string;
@@ -1042,9 +1043,9 @@ export default function TimeTrackingPage() {
                 <option value="archive">Production Tracker archive</option>
                 <option value="projects">Not in Production Tracker</option>
               </optgroup>
-              <optgroup label="Tracker location in Teams">
-                <option value="team-active">Active teams</option>
-                <option value="team-archived">Archived teams</option>
+              <optgroup label={data?.teamsReadAt ? "Tracker location in Teams" : "Tracker location (waiting for SyncHub's Teams list)"}>
+                <option value="team-active" disabled={!data?.teamsReadAt}>Active teams</option>
+                <option value="team-archived" disabled={!data?.teamsReadAt}>Archived teams</option>
                 <option value="onedrive">OneDrive</option>
               </optgroup>
             </select>
@@ -1122,7 +1123,9 @@ export default function TimeTrackingPage() {
                 {visible.length === 0 && (
                   <tr>
                     <td colSpan={9} className="px-4 py-8 text-center text-sm text-[var(--muted)]">
-                      No projects match this filter.
+                      {(source === "team-active" || source === "team-archived") && !data?.teamsReadAt
+                        ? "SyncHub hasn't read your Teams list yet. Click “Read Teams list” in the SyncHub extension."
+                        : "No projects match this filter."}
                     </td>
                   </tr>
                 )}
