@@ -447,8 +447,9 @@ export async function buildTimeTracking() {
     if (evaluated) {
       if (!t) {
         if (trackersReady) issues.push("Tracker missing");
-      }
-      else {
+      } else if (t.error && !(t.sheets && t.sheets.length)) {
+        issues.push("Tracker could not be read");
+      } else {
         if (!t.areaSf) issues.push("Area SF missing");
         const missing = sheets.filter((s) => s.state === "miss").map((s) => SHEET_LABEL[s.key]);
         if (missing.length) issues.push(`${missing.join(", ")} entries missing`);
