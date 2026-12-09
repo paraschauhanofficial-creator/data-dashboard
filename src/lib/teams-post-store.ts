@@ -7,11 +7,11 @@ import type { TeamsPost } from "@/lib/timetracking-teams";
 
 export type TeamsChannel = { team: string; channel: string };
 
-// The channel the report goes to. For now the test channel; switch to the
-// managers' channel once the post is final.
+// The channel the report goes to: the managers' channel, where they can be
+// tagged.
 export const REPORT_CHANNEL: TeamsChannel = {
-  team: "BIMstream Projects",
-  channel: "Digital Delivery Formats",
+  team: "BIMstream - India",
+  channel: "BIMstream Managers- Internal Discussions",
 };
 
 export type TeamsJob = {
