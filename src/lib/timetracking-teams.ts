@@ -20,11 +20,9 @@ export type TeamsReport = {
   projects: number;
 };
 
-// Teams refuses very long messages (about 28 KB of formatted text). Each
-// post stays well under that, leaving room for the tags Teams adds; a longer
-// report is split into numbered posts so every project is included.
-const HTML_BUDGET = 20000;
-const TAG_ALLOWANCE = 300; // what one real tag adds to the message
+// Teams refuses messages over about 28 KB; each post stays under this.
+const HTML_BUDGET = 24000;
+const TAG_ALLOWANCE = 150; // what one real tag adds, with room to spare
 
 const SHORT: Record<string, string> = { pc: "PC", arch: "Arch", mep: "MEP", dwg: "DWG", pdf: "PDF", qc: "QC" };
 
@@ -59,6 +57,11 @@ function missingShort(r: Row): string {
   return parts.join("; ") || "Check tracker";
 }
 
+// A manager is tagged only when their own sheet is missing entries: Arch
+// manager for the Architecture sheet, MEP manager for MEP, QC for QC.
+const missing = (r: Row, key: "arch" | "mep" | "qc") =>
+  !!r.tracker && r.sheets.some((s) => s.key === key && s.state === "miss");
+
 // "Junaid/Hamid", "Gurunadh Reddy, Adil Khan" → separate people.
 export function splitPeople(v?: string): string[] {
   if (!v) return [];
@@ -92,20 +95,20 @@ export function buildTeamsPost({
   const baseTitle = `Time Tracker Alert: ${todo.length} project${todo.length === 1 ? "" : "s"} need${todo.length === 1 ? "s" : ""} updates (${day})`;
 
   const intro =
-    `<p>Hi all, the time trackers below are incomplete as of <strong>${esc(fmtDate(now))} IST</strong>. ` +
+    `<p>Hi all, these time trackers are incomplete as of <strong>${esc(fmtDate(now))} IST</strong>. ` +
     `Please fill in the missing man-hours and Area SF.</p>` +
-    `<p><strong>Report:</strong> ${todo.length} of ${rows.length} project${rows.length === 1 ? "" : "s"} need updates` +
+    `<p><strong>Report:</strong> ${todo.length} of ${rows.length} project${rows.length === 1 ? "" : "s"}` +
     (filters.length ? `. <strong>Filters:</strong> ${esc(filters.map(([k, v]) => `${k}: ${v}`).join("; "))}` : "") +
     `</p>`;
   const head =
     `<figure class="table"><table><thead><tr>` +
-    ["Proj #", "Project", "Arch manager", "MEP manager", "QC", "Area SF", "Incomplete"].map((h) => `<th>${h}</th>`).join("") +
+    ["Proj #", "Project", "Arch manager", "MEP manager", "QC", "Incomplete"].map((h) => `<th>${h}</th>`).join("") +
     `</tr></thead><tbody>`;
   const tail = `</tbody></table></figure>`;
   const footer =
-    `<p><strong>How to confirm:</strong> when a project's missing entries are filled in, reply in this thread with the ` +
-    `project number and name, for example "517-1 Sumner Tunnel Vent Buildings – done". ` +
-    `If something does not apply to a project, reply in this thread with the project and what does not apply.</p>`;
+    `<p><strong>How to confirm:</strong> once a project is filled in, reply in this thread with its number and name ` +
+    `(e.g. "517-1 Sumner Tunnel Vent Buildings – done"). If something does not apply to a project, reply here with ` +
+    `the project and what does not apply.</p>`;
 
   if (!todo.length) {
     return {
@@ -114,61 +117,90 @@ export function buildTeamsPost({
     };
   }
 
-  // Split the projects into posts that fit; in each post a person is tagged
-  // the first time they appear (one tag is one notification) and written in
-  // bold after that.
+  // How compact the table is. The post is built as fully as it fits in ONE
+  // post: first with tracker links, then without links, then with long
+  // project names shortened. Only if even that is too long (well over 100
+  // projects) is it split into numbered posts.
+  type Style = { links: boolean; nameMax: number };
+  const STYLES: Style[] = [
+    { links: true, nameMax: 999 },
+    { links: false, nameMax: 999 },
+    { links: false, nameMax: 45 },
+  ];
   type Draft = { body: string; tags: TeamsTag[]; tagged: Set<string> };
-  const drafts: Draft[] = [];
-  let cur: Draft = { body: "", tags: [], tagged: new Set() };
-  let n = 0;
+  const fixed = intro.length + head.length + tail.length + footer.length + 200;
+  const sizeOf = (d: Draft) => fixed + d.body.length + d.tags.length * TAG_ALLOWANCE;
 
-  const cellFor = (d: Draft, v: string | undefined, teamKnown: boolean, newTags: TeamsTag[], newNames: Set<string>) => {
-    const people = splitPeople(v);
-    if (!people.length) return esc(v || (teamKnown ? "Not assigned" : "–"));
-    return people
-      .map((name) => {
-        const key = name.toLowerCase();
-        if (d.tagged.has(key) || newNames.has(key)) return `<strong>@${esc(name)}</strong>`;
-        newNames.add(key);
-        const token = `[[TAG${++n}]]`;
-        newTags.push({ token, name });
-        return token;
-      })
-      .join(", ");
+  const build = (style: Style, split: boolean): Draft[] => {
+    let n = 0;
+    const drafts: Draft[] = [];
+    let cur: Draft = { body: "", tags: [], tagged: new Set() };
+    // In each post a person is tagged the first time they appear (one tag is
+    // one notification); after that their name is plain text.
+    const cellFor = (
+      d: Draft,
+      v: string | undefined,
+      teamKnown: boolean,
+      needed: boolean, // their sheet has missing entries: tag them
+      newTags: TeamsTag[],
+      newNames: Set<string>
+    ) => {
+      const people = splitPeople(v);
+      if (!people.length) return esc(v || (teamKnown ? "Not assigned" : "–"));
+      if (!needed) return esc(people.join(", "));
+      return people
+        .map((name) => {
+          const key = name.toLowerCase();
+          if (d.tagged.has(key) || newNames.has(key)) return esc(name);
+          newNames.add(key);
+          const token = `[[TAG${++n}]]`;
+          newTags.push({ token, name });
+          return token;
+        })
+        .join(", ");
+    };
+    for (const r of todo) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const newTags: TeamsTag[] = [];
+        const newNames = new Set<string>();
+        const no =
+          style.links && r.tracker?.path
+            ? `<a href="${esc(safeUrl(r.tracker.path) + "?web=1")}">${esc(r.no)}</a>`
+            : esc(r.no);
+        let project = [r.client, r.name].filter(Boolean).join(" – ");
+        if (project.length > style.nameMax) project = project.slice(0, style.nameMax - 1).trimEnd() + "…";
+        const row =
+          `<tr><td>${no}</td><td>${esc(project)}</td>` +
+          `<td>${cellFor(cur, r.team.arch, r.teamKnown, missing(r, "arch"), newTags, newNames)}</td>` +
+          `<td>${cellFor(cur, r.team.mep, r.teamKnown, missing(r, "mep"), newTags, newNames)}</td>` +
+          `<td>${cellFor(cur, r.team.qc, r.teamKnown, missing(r, "qc"), newTags, newNames)}</td>` +
+          `<td>${esc(missingShort(r))}</td></tr>`;
+        const next: Draft = { body: cur.body + row, tags: [...cur.tags, ...newTags], tagged: cur.tagged };
+        if (split && cur.body && sizeOf(next) > HTML_BUDGET && attempt === 0) {
+          // Full: start the next post and build this row again for it.
+          drafts.push(cur);
+          cur = { body: "", tags: [], tagged: new Set() };
+          continue;
+        }
+        cur.body += row;
+        cur.tags.push(...newTags);
+        newNames.forEach((k) => cur.tagged.add(k));
+        break;
+      }
+    }
+    drafts.push(cur);
+    return drafts;
   };
 
-  for (const r of todo) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const newTags: TeamsTag[] = [];
-      const newNames = new Set<string>();
-      const no = r.tracker?.path
-        ? `<a href="${esc(safeUrl(r.tracker.path) + "?web=1")}">${esc(r.no)}</a>`
-        : esc(r.no);
-      const project = [r.client, r.name].filter(Boolean).join(" – ");
-      const row =
-        `<tr><td>${no}</td><td>${esc(project)}</td>` +
-        `<td>${cellFor(cur, r.team.arch, r.teamKnown, newTags, newNames)}</td>` +
-        `<td>${cellFor(cur, r.team.mep, r.teamKnown, newTags, newNames)}</td>` +
-        `<td>${cellFor(cur, r.team.qc, r.teamKnown, newTags, newNames)}</td>` +
-        `<td>${r.tracker?.areaSf ? r.tracker.areaSf.toLocaleString("en-US") : "Missing"}</td>` +
-        `<td>${esc(missingShort(r))}</td></tr>`;
-      const size = (d: Draft, extraBody: string, extraTags: number) =>
-        intro.length + head.length + tail.length + footer.length + 200 +
-        d.body.length + extraBody.length + (d.tags.length + extraTags) * TAG_ALLOWANCE;
-      if (cur.body && size(cur, row, newTags.length) > HTML_BUDGET && attempt === 0) {
-        // Full: start the next post and build this row again for it (people
-        // already tagged in the earlier post are tagged again in the new one).
-        drafts.push(cur);
-        cur = { body: "", tags: [], tagged: new Set() };
-        continue;
-      }
-      cur.body += row;
-      cur.tags.push(...newTags);
-      newNames.forEach((k) => cur.tagged.add(k));
+  let drafts: Draft[] | null = null;
+  for (const style of STYLES) {
+    const one = build(style, false);
+    if (sizeOf(one[0]) <= HTML_BUDGET) {
+      drafts = one;
       break;
     }
   }
-  drafts.push(cur);
+  if (!drafts) drafts = build(STYLES[STYLES.length - 1], true);
 
   const total = drafts.length;
   const posts = drafts.map((d, i) => ({
