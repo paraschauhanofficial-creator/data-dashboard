@@ -114,3 +114,35 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---- shared layout helpers ------------------------------------------- */
+/* Horizontal strips (tabs, chips) scroll on small screens without a bar. */
+.scroll-x {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.scroll-x::-webkit-scrollbar {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@layer components {
+/* Long project / client names wrap onto at most two lines, never overflow. */
+  .name-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 767px) {
+    .name-2 {
+      -webkit-line-clamp: 3;
+    }
+  }
+}

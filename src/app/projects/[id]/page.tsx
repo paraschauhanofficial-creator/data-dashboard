@@ -1,4 +1,8 @@
+import Link from "next/link";
+import { Pencil } from "lucide-react";
 import BackButton from "@/components/BackButton";
+import { PageShell, Panel, EmptyState } from "@/components/ui/Page";
+import Pill, { dataTone, ivionView } from "@/components/ui/Pill";
 import { createClient } from "@/lib/supabase-server";
 
 export default async function ProjectDetailsPage({
@@ -7,79 +11,60 @@ export default async function ProjectDetailsPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-
   const supabase = await createClient();
-
-  const { data: project, error } = await supabase
-    .from("projects")
-    .select("*")
-    .eq("id", id)
-    .single();
+  const { data: project, error } = await supabase.from("projects").select("*").eq("id", id).single();
 
   if (error || !project) {
     return (
-      <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
+      <PageShell title="Project">
         <BackButton />
-
-        <div className="mt-6">
-          Project not found
-        </div>
-      </main>
+        <Panel>
+          <EmptyState title="Project not found">It may have been removed or archived.</EmptyState>
+        </Panel>
+      </PageShell>
     );
   }
 
+  const iv = ivionView(project.ivion_status, project.bundle_saved);
+  const rows: [string, React.ReactNode][] = [
+    ["Project number", <span key="n" className="num">#{project.project_no}</span>],
+    ["Client", project.client || "—"],
+    ["Project name", project.project_name || "—"],
+    ["Data status", <Pill key="d" tone={dataTone(project.data_status)}>{project.data_status || "—"}</Pill>],
+    ["IVION status", <Pill key="i" tone={iv.tone}>{iv.label}</Pill>],
+    [
+      "Created",
+      project.created_at
+        ? new Date(project.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+        : "—",
+    ],
+  ];
+
   return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
-
+    <PageShell
+      title={project.project_name || `Project ${project.project_no}`}
+      subtitle={`#${project.project_no} · ${project.client || ""}`}
+      action={
+        <Link
+          href={`/projects/${project.id}/edit`}
+          className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border)] px-4 text-sm font-medium text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+        >
+          <Pencil size={15} />
+          Edit
+        </Link>
+      }
+    >
       <BackButton />
-
-      <h1 className="text-2xl font-semibold mt-6 mb-6">
-        Project Details
-      </h1>
-
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 max-w-3xl">
-
-        <div className="space-y-6">
-
-          <div>
-            <p className="text-sm text-[var(--muted)]">
-              Project Number
-            </p>
-            <p>{project.project_no}</p>
-          </div>
-
-          <div>
-            <p className="text-sm text-[var(--muted)]">
-              Client
-            </p>
-            <p>{project.client}</p>
-          </div>
-
-          <div>
-            <p className="text-sm text-[var(--muted)]">
-              Project Name
-            </p>
-            <p>{project.project_name}</p>
-          </div>
-
-          <div>
-            <p className="text-sm text-[var(--muted)]">
-              Data Status
-            </p>
-            <p>{project.data_status}</p>
-          </div>
-
-          <div>
-            <p className="text-sm text-[var(--muted)]">
-              IVION Status
-            </p>
-            <p>{project.ivion_status}</p>
-          </div>
-
-        </div>
-
-      </div>
-
-    </main>
+      <Panel className="max-w-3xl">
+        <dl className="divide-y divide-[var(--border)]">
+          {rows.map(([label, value]) => (
+            <div key={label} className="grid grid-cols-1 gap-1 px-4 py-3 sm:grid-cols-[160px_minmax(0,1fr)] sm:gap-4 md:px-5">
+              <dt className="text-sm text-[var(--muted)]">{label}</dt>
+              <dd className="min-w-0 text-sm [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Panel>
+    </PageShell>
   );
-}
+}

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Navbar from "@/components/Navbar";
-import HeaderActions from "@/components/HeaderActions";
+import { PageShell, PageLoading, Panel, EmptyState } from "@/components/ui/Page";
+import { SearchBox } from "@/components/ui/Controls";
+import Name from "@/components/ui/Name";
 import { supabase } from "@/lib/supabase";
 import { RotateCcw } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -89,94 +90,50 @@ async function checkAuth() {
         .includes(searchTerm.toLowerCase())
   );
 
-  if (authLoading) {
-    return (
-      <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
-        Loading...
-      </main>
-    );
-  }
+  if (authLoading) return <PageLoading />;
+
 
   return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 md:px-8 py-6">
-
-      <div className="flex justify-between items-start mb-8">
-
-  <div>
-    <h1 className="text-2xl font-semibold tracking-wide">
-      Archive
-    </h1>
-
-    <p className="mt-1 text-sm text-[var(--muted)]">
-      Manage archived projects.
-    </p>
-  </div>
-
-  <HeaderActions hideArchive />
-
-</div>
-
-      <div className="mb-8">
-        <Navbar />
+    <PageShell title="Archive" subtitle="Archived projects. Restore one to bring it back to the active lists." hideArchive>
+      <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center">
+        <SearchBox value={searchTerm} onChange={setSearchTerm} placeholder="Search number, client or name" />
+        <span className="text-sm text-[var(--faint)] md:ml-auto">
+          {filteredProjects.length} archived project{filteredProjects.length === 1 ? "" : "s"}
+        </span>
       </div>
 
-      <div className="mb-6">
-        <input
-          type="text"
-          placeholder="Search project number, client, or project name..."
-          value={searchTerm}
-          onChange={(e) =>
-            setSearchTerm(e.target.value)
-          }
-          className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm outline-none focus:border-[var(--accent)]/40"
-        />
-      </div>
-
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-x-auto">
-
-        <div className="min-w-[1000px]">
-
-          <div className="grid grid-cols-[120px_250px_1fr_150px] gap-4 px-6 py-4 border-b border-[var(--border)] text-xs uppercase tracking-wider text-[var(--faint)]">
-            <div>Project No.</div>
-            <div>Client</div>
-            <div>Project Name</div>
-            <div>Actions</div>
-          </div>
-
+      <Panel className="overflow-hidden">
+        <div className="hidden grid-cols-[110px_minmax(0,1fr)_110px] gap-4 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-[11.5px] text-[var(--faint)] md:grid">
+          <div>Proj #</div>
+          <div>Project</div>
+          <div className="text-right">Restore</div>
+        </div>
+        <div className="md:max-h-[72vh] md:overflow-y-auto">
           {filteredProjects.map((project) => (
             <div
               key={project.id}
-              className="grid grid-cols-[120px_250px_1fr_150px] gap-4 px-6 py-4 border-b border-[var(--border)] text-[var(--faint)] hover:text-[var(--muted)] transition-colors"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--border)] px-4 py-3 md:grid-cols-[110px_minmax(0,1fr)_110px] md:gap-4"
             >
-              <div className="text-[var(--faint)]">
-              {project.project_no}
+              <div className="num hidden text-sm font-semibold text-[var(--muted)] md:block">#{project.project_no}</div>
+              <div className="min-w-0">
+                <span className="num text-sm font-semibold text-[var(--muted)] md:hidden">#{project.project_no}</span>
+                <Name text={project.project_name} className="text-[var(--muted)]" />
+                <Name text={project.client} className="mt-0.5 text-xs text-[var(--faint)]" />
               </div>
-
-              <div className="text-[var(--muted)]">
-              {project.client}
-              </div>
-
-               <div className="text-[var(--muted)]">
-               {project.project_name}
-               </div>
-
-              <div>
+              <div className="flex justify-end">
                 <button
-                  onClick={() =>
-                    handleRestoreProject(project.id)
-                  }
-                  className="text-[var(--muted)] hover:text-[var(--green)]"
+                  onClick={() => handleRestoreProject(project.id)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] px-2.5 text-xs text-[var(--muted)] hover:border-[var(--green)]/50 hover:text-[var(--green)]"
                 >
-                  <RotateCcw size={18} />
+                  <RotateCcw size={14} />
+                  Restore
                 </button>
               </div>
             </div>
           ))}
-
+          {filteredProjects.length === 0 && <EmptyState title="Nothing archived matches" />}
         </div>
-
-      </div>
-
-    </main>
+      </Panel>
+    </PageShell>
   );
-}
+}

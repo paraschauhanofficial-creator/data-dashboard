@@ -102,8 +102,12 @@ export default function LoginPage() {
       </div>
 
       {/* Right: sign-in */}
-      <div className="flex w-full items-center justify-center px-6 lg:w-1/2">
-        <div className="w-full max-w-sm">
+      <div className="flex w-full items-center justify-center px-5 lg:w-1/2">
+        <div className="w-full max-w-sm py-10">
+          <div className="mb-8 flex items-center gap-2.5 lg:hidden">
+            <div className="h-7 w-7 rounded-md bg-[var(--accent)]" />
+            <span className="text-sm font-semibold tracking-tight">BIMstream · Data Console</span>
+          </div>
           <h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2>
           <p className="mt-1.5 text-sm text-[var(--muted)]">
             Sign in to continue.
@@ -125,7 +129,7 @@ export default function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@bimstream.com"
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none transition-colors focus:border-[var(--accent)]"
+                className="h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 text-base outline-none transition-colors focus:border-[var(--accent)] sm:h-10 sm:text-sm"
               />
             </div>
 
@@ -138,7 +142,7 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm outline-none transition-colors focus:border-[var(--accent)]"
+                className="h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 text-base outline-none transition-colors focus:border-[var(--accent)] sm:h-10 sm:text-sm"
               />
             </div>
 

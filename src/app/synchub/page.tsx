@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import Navbar from "@/components/Navbar";
-import HeaderActions from "@/components/HeaderActions";
+import { PageShell } from "@/components/ui/Page";
+import { inputClass } from "@/components/ui/Controls";
 import Button from "@/components/ui/Button";
-import { Plug, Check, X, RefreshCw, Copy } from "lucide-react";
+import { Check, X, RefreshCw, Copy } from "lucide-react";
 import { useSyncHubPresence } from "@/components/SyncHubStatus";
 
 type Source = { kind: string; name: string; url: string; enabled: boolean };
@@ -140,26 +140,10 @@ export default function SyncHubPage() {
   const last = timeAgo(status.lastSyncAt);
 
   return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <div className="mx-auto max-w-[1400px] px-4 py-6 md:px-8">
-        <div className="mb-6 flex items-start justify-between">
-          <div>
-            <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-              <Plug size={18} className="text-[var(--accent)]" />
-              SyncHub
-            </h1>
-            <p className="mt-1 text-sm text-[var(--muted)]">
-              Connect your sources. The SyncHub browser extension reads them and
-              keeps the dashboard in sync.
-            </p>
-          </div>
-          <HeaderActions />
-        </div>
-
-        <div className="mb-8">
-          <Navbar />
-        </div>
-
+    <PageShell
+      title="SyncHub"
+      subtitle="Connect your sources. The SyncHub browser extension reads them and keeps the dashboard in sync."
+    >
         {error && (
           <div className="mb-6 flex max-w-3xl items-center justify-between gap-4 rounded-xl border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-3 text-sm text-[var(--red)]">
             <span>{error}</span>
@@ -172,13 +156,13 @@ export default function SyncHubPage() {
           </div>
         )}
 
-        <div className="grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           {/* Sources */}
           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] lg:col-span-2">
-            <div className="border-b border-[var(--border)] px-6 py-4">
+            <div className="border-b border-[var(--border)] px-4 py-4 md:px-6">
               <h2 className="text-sm font-semibold">Connected sources</h2>
               <p className="mt-0.5 text-xs text-[var(--muted)]">
-                Tijori is read today. NavVis and Teams readers are coming next.
+                Tijori projects and Production Tracker, and the Time Tracker files in Teams, are read today. IVION shows its sign-in state.
               </p>
             </div>
 
@@ -186,7 +170,7 @@ export default function SyncHubPage() {
               {sources.map((s) => (
                 <div
                   key={s.kind}
-                  className="flex flex-col gap-3 px-6 py-4 md:flex-row md:items-center"
+                  className="flex flex-col gap-3 px-4 py-4 md:flex-row md:items-center md:px-6"
                 >
                   <div className="w-36 shrink-0">
                     <div className="text-sm font-medium">{s.name}</div>
@@ -216,7 +200,7 @@ export default function SyncHubPage() {
                     value={s.url}
                     onChange={(e) => update(s.kind, { url: e.target.value })}
                     placeholder="https://…"
-                    className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                    className={`${inputClass} min-w-0 flex-1`}
                   />
 
                   <button
@@ -235,7 +219,7 @@ export default function SyncHubPage() {
               ))}
             </div>
 
-            <div className="border-t border-[var(--border)] px-6 py-4">
+            <div className="border-t border-[var(--border)] px-4 py-4 md:px-6">
               <div className="text-sm font-medium">Finished Tijori projects</div>
               <p className="mt-0.5 text-xs text-[var(--muted)]">
                 Projects Tijori marks Delivered or Completed. Adding them as
@@ -269,7 +253,7 @@ export default function SyncHubPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-4 border-t border-[var(--border)] px-6 py-4">
+            <div className="flex items-center justify-between gap-4 border-t border-[var(--border)] px-4 py-4 md:px-6">
               <span className="text-xs text-[var(--muted)]">{message}</span>
               <Button variant="primary" onClick={save} disabled={saving}>
                 {saving ? "Saving…" : "Save changes"}
@@ -373,7 +357,6 @@ export default function SyncHubPage() {
             </div>
           </div>
         </div>
-      </div>
-    </main>
+    </PageShell>
   );
 }

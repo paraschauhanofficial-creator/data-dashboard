@@ -2,10 +2,13 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet } from "lucide-react";
+import Button from "@/components/ui/Button";
+import Modal from "@/components/ui/Modal";
 import { supabase } from "@/lib/supabase";
-import Navbar from "@/components/Navbar";
-import HeaderActions from "@/components/HeaderActions";
+import { PageShell } from "@/components/ui/Page";
+import { Chip, ChipRow, SearchBox, fieldClass } from "@/components/ui/Controls";
+import Name from "@/components/ui/Name";
 import Card from "@/components/ui/Card";
 
 type SheetKey = "pc" | "arch" | "mep" | "dwg" | "pdf" | "qc";
@@ -45,6 +48,7 @@ type ProjectView = {
     error?: string | null;
     others: number;
     shared?: boolean;
+    teamState?: "active" | "archived" | "onedrive" | "unknown";
   } | null;
   sheets: SheetView[];
   totalHours: number;
@@ -84,6 +88,37 @@ const LONG: Record<SheetKey, string> = {
 };
 
 const PAGE = 150;
+
+type Source = "all" | "active" | "archive" | "projects" | "team-active" | "team-archived" | "onedrive";
+const SOURCE_FILTER_LABEL: Record<Source, string> = {
+  all: "All Tijori projects",
+  active: "Production Tracker (active)",
+  archive: "Production Tracker archive",
+  projects: "Not in Production Tracker",
+  "team-active": "Tracker in an active team",
+  "team-archived": "Tracker in an archived team",
+  onedrive: "Tracker in OneDrive",
+};
+const TEAM_STATE_LABEL: Record<string, string> = {
+  active: "Active team",
+  archived: "Archived team",
+  onedrive: "OneDrive",
+  unknown: "Not checked yet",
+};
+const UPDATED_LABEL: Record<string, string> = {
+  "7": "Updated in the last 7 days",
+  "30": "Updated in the last 30 days",
+  older: "Not updated for 30+ days",
+  none: "No tracker",
+};
+const SORT_LABEL: Record<string, string> = {
+  added: "Newest added",
+  no: "Project number",
+  updated: "Tracker updated",
+  hours: "Most man-hours",
+  area: "Largest area",
+  issues: "Most issues",
+};
 const STATUS_ORDER = [
   "Awaiting Data",
   "In Production",
@@ -116,6 +151,22 @@ function statusesDisagree(a?: string, b?: string) {
   if (!a || !b || a === b) return false;
   const done = ["production done", "completed", "delivered"];
   return !(done.includes(a.toLowerCase()) && done.includes(b.toLowerCase()));
+}
+
+// One tracker file can cover several sub-projects (e.g. 729-1 and 729-2):
+// count each file's hours and area once, never per project.
+function onceByFile(list: ProjectView[]) {
+  const seen = new Set<string>();
+  return list.filter((p) => {
+    if (!p.tracker) return false;
+    if (seen.has(p.tracker.path)) return false;
+    seen.add(p.tracker.path);
+    return true;
+  });
+}
+
+function hoursOnce(list: ProjectView[]) {
+  return onceByFile(list).reduce((a, p) => a + p.totalHours, 0);
 }
 
 function projNum(no: string) {
@@ -175,9 +226,9 @@ function StatusPill({ status }: { status?: string }) {
   );
 }
 
-function SheetChips({ sheets, known = true }: { sheets: SheetView[]; known?: boolean }) {
+function SheetChips({ sheets, known = true, fluid }: { sheets: SheetView[]; known?: boolean; fluid?: boolean }) {
   return (
-    <div className="flex gap-1">
+    <div className={fluid ? "grid grid-cols-6 gap-1" : "flex gap-1"}>
       {sheets.map((s) => {
         const cls =
           s.state === "ok" || s.state === "extra"
@@ -206,10 +257,10 @@ function SheetChips({ sheets, known = true }: { sheets: SheetView[]; known?: boo
           <span
             key={s.key}
             title={tip}
-            className={`w-[62px] rounded-[5px] border py-1 text-center text-[11px] leading-tight ${cls}`}
+            className={`${fluid ? "min-w-0" : "w-[62px]"} rounded-[5px] border py-1 text-center text-[11px] leading-tight ${cls}`}
           >
             {LABEL[s.key]}
-            <span className="block text-[10.5px]">{sub}</span>
+            <span className="block truncate px-0.5 text-[10.5px]">{sub}</span>
           </span>
         );
       })}
@@ -230,7 +281,7 @@ function teamLine(p: ProjectView) {
   const m = p.team.mep ? `MEP ${p.team.mep}` : "MEP —";
   return (
     <div className="text-xs leading-relaxed text-[var(--muted)]">
-      <div className="max-w-[230px] truncate" title={`${a} · ${m}`}>
+      <div className="name-2 max-w-[260px]" title={`${a} · ${m}`}>
         {a} · {m}
       </div>
       <div className="text-[var(--faint)]">QC {p.team.qc || "—"}</div>
@@ -354,7 +405,10 @@ export default function TimeTrackingPage() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("All");
   const [onlyIssues, setOnlyIssues] = useState(false);
-  const [source, setSource] = useState<"all" | "active" | "archive" | "projects">("all");
+  const [source, setSource] = useState<Source>("all");
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [client, setClient] = useState("");
   const [person, setPerson] = useState("");
   const [issue, setIssue] = useState("");
@@ -424,7 +478,10 @@ export default function TimeTrackingPage() {
   const matchesExceptStatus = useCallback(
     (p: ProjectView) => {
       if (onlyIssues && p.issues.length === 0) return false;
-      if (source !== "all" && p.source !== source) return false;
+      if (source === "team-active" || source === "team-archived" || source === "onedrive") {
+        const want = source === "onedrive" ? "onedrive" : source === "team-active" ? "active" : "archived";
+        if (p.tracker?.teamState !== want) return false;
+      } else if (source !== "all" && p.source !== source) return false;
       if (client && p.client !== client) return false;
       if (category && p.category !== category) return false;
       if (person) {
@@ -478,7 +535,7 @@ export default function TimeTrackingPage() {
       missing: shown.filter((p) => p.evaluated && p.sheets.some((s) => s.state === "miss")).length,
       area: shown.filter((p) => p.issues.includes("Area SF missing")).length,
       noTracker: shown.filter((p) => p.issues.includes("Tracker missing")).length,
-      hours: shown.reduce((a, p) => a + p.totalHours, 0),
+      hours: hoursOnce(shown),
     }),
     [shown]
   );
@@ -537,6 +594,52 @@ export default function TimeTrackingPage() {
   visibleAll.sort((a, b) => a.key - b.key || projNum(b.p.no) - projNum(a.p.no));
   const visible = visibleAll.slice(0, limit);
 
+  // The filters that are on, in words, for the report dialog and the file.
+  const activeFilters: [string, string][] = [
+    status !== "All" ? ["Status", status] : null,
+    onlyIssues ? ["Only with issues", "Yes"] : null,
+    source !== "all" ? ["Where", SOURCE_FILTER_LABEL[source]] : null,
+    client ? ["Client", client] : null,
+    person ? ["Team member", person] : null,
+    issue ? ["Issue", issue] : null,
+    updated ? ["Tracker updated", UPDATED_LABEL[updated]] : null,
+    category ? ["Category", category] : null,
+    search.trim() ? ["Search", search.trim()] : null,
+  ].filter(Boolean) as [string, string][];
+
+  // Rows for the report: every project the page shows, in the page's order.
+  const reportRows = visibleAll.flatMap(({ p, kids, shownKids }) =>
+    kids.length ? [...(matches(p) ? [p] : []), ...shownKids] : [p]
+  );
+
+  async function generateReport() {
+    setReportBusy(true);
+    setReportError(null);
+    try {
+      const { buildTimeTrackingReport } = await import("@/lib/timetracking-report");
+      const blob = await buildTimeTrackingReport({
+        rows: reportRows,
+        filters: activeFilters,
+        sort: SORT_LABEL[sort] || sort,
+        teamStateLabel: TEAM_STATE_LABEL,
+      });
+      const day = new Date().toISOString().slice(0, 10);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Time Tracking report ${day}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setReportOpen(false);
+    } catch (e) {
+      setReportError(e instanceof Error ? e.message : "The report could not be created.");
+    } finally {
+      setReportBusy(false);
+    }
+  }
+
   function clearFilters() {
     setStatus("All");
     setOnlyIssues(false);
@@ -571,9 +674,7 @@ export default function TimeTrackingPage() {
               ) : (
                 <ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />
               )}
-              <span className="max-w-[260px] truncate" title={p.name}>
-                {p.name}
-              </span>
+              <Name text={p.name} className="max-w-[300px]" />
             </div>
             <div className="pl-5 text-xs text-[var(--muted)]">
               {[!child ? p.client : null, p.added ? `added ${p.added}` : null].filter(Boolean).join(" · ")}
@@ -663,8 +764,8 @@ export default function TimeTrackingPage() {
     const done = kids.filter((k) => k.complete).length;
     const evaluated = kids.filter((k) => k.evaluated).length;
     const gaps = kids.filter((k) => k.issues.length).length;
-    const mh = all.reduce((a, k) => a + k.totalHours, 0);
-    const area = all.reduce((a, k) => a + (k.tracker?.areaSf || 0), 0);
+    const mh = hoursOnce(all);
+    const area = onceByFile(all).reduce((a, k) => a + (k.tracker?.areaSf || 0), 0);
     const latest = all
       .map((k) => k.tracker?.modified)
       .filter(Boolean)
@@ -684,7 +785,7 @@ export default function TimeTrackingPage() {
               ) : (
                 <ChevronRight size={14} className="text-[var(--faint)]" />
               )}
-              <span className="max-w-[260px] truncate">{p.name}</span>
+              <Name text={p.name} className="max-w-[260px]" />
               <span className="whitespace-nowrap text-xs text-[var(--muted)]">· {kids.length} sub-projects</span>
             </div>
             <div className="pl-5 text-xs text-[var(--muted)]">{p.client}</div>
@@ -730,26 +831,163 @@ export default function TimeTrackingPage() {
     );
   }
 
+  // ---- phone layout: one card per project ------------------------------
+  function Stat({ label, value, sub, tone }: { label: string; value: React.ReactNode; sub?: string; tone?: "red" | "amber" }) {
+    const color = tone === "red" ? "text-[var(--red)]" : tone === "amber" ? "text-[var(--amber)]" : "";
+    return (
+      <div className="min-w-0 rounded-md bg-[var(--bg)] px-2.5 py-2">
+        <div className="text-[11px] text-[var(--faint)]">{label}</div>
+        <div className={`num truncate text-sm ${color}`}>{value}</div>
+        {sub && <div className="truncate text-[11px] text-[var(--muted)]">{sub}</div>}
+      </div>
+    );
+  }
+
+  function MobileCard({ p, child }: { p: ProjectView; child?: boolean }) {
+    const isOpen = !!open[p.no];
+    const t = p.tracker;
+    const waiting = !p.evaluated;
+    return (
+      <div className={`border-b border-[var(--border)] px-4 py-3 ${child ? "bg-[var(--bg)]/40 pl-7" : ""}`}>
+        <button
+          onClick={() => setOpen((o) => ({ ...o, [p.no]: !o[p.no] }))}
+          aria-expanded={isOpen}
+          className="block w-full text-left"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="num text-sm font-semibold">{child ? p.no : `#${p.no}`}</span>
+                <StatusPill status={p.status} />
+              </div>
+              <Name text={p.name} className="mt-1 font-medium" />
+              <div className="mt-0.5 text-xs text-[var(--muted)]">
+                {[!child ? p.client : null, p.added ? `added ${p.added}` : null].filter(Boolean).join(" · ")}
+              </div>
+            </div>
+            {isOpen ? (
+              <ChevronDown size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
+            ) : (
+              <ChevronRight size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <Stat
+              label="Tracker updated"
+              value={t ? fmtDate(t.modified) : p.pendingRead ? "Reading…" : waiting ? "Not yet" : "Not found"}
+              sub={t ? ago(t.modified, now) : undefined}
+              tone={!t && !waiting && !p.pendingRead ? "red" : p.stale ? "amber" : undefined}
+            />
+            <Stat
+              label="Area SF"
+              value={t?.areaSf ? num(t.areaSf) : t || p.evaluated ? "missing" : "—"}
+              tone={!t?.areaSf && p.evaluated && !p.pendingRead ? "red" : undefined}
+            />
+            <Stat label="Total MH" value={p.totalHours > 0 ? num(Math.round(p.totalHours)) : "—"} />
+          </div>
+
+          {t && (
+            <div className="mt-3">
+              <SheetChips sheets={p.sheets} known={p.teamKnown} fluid />
+            </div>
+          )}
+
+          {p.issues.length > 0 ? (
+            <ul className="mt-2.5 space-y-0.5 text-xs text-[var(--red)]">
+              {p.issues.map((i) => (
+                <li key={i}>{i}</li>
+              ))}
+            </ul>
+          ) : p.complete ? (
+            <div className="mt-2.5 text-xs text-[var(--green)]">Complete</div>
+          ) : null}
+        </button>
+
+        {isOpen && (
+          <div className="mt-3 space-y-3">
+            <div className="text-xs leading-relaxed">{teamLine(p)}</div>
+            <Details p={p} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function MobileGroup({ p, kids, shownKids }: { p: ProjectView; kids: ProjectView[]; shownKids: ProjectView[] }) {
+    const isOpen = filtering || !!groupOpen[p.no];
+    const all = [p, ...kids];
+    const done = kids.filter((k) => k.complete).length;
+    const evaluated = kids.filter((k) => k.evaluated).length;
+    const gaps = kids.filter((k) => k.issues.length).length;
+    return (
+      <div className="border-b border-[var(--border)]">
+        <button
+          onClick={() => setGroupOpen((g) => ({ ...g, [p.no]: !g[p.no] }))}
+          aria-expanded={isOpen}
+          className="block w-full px-4 py-3 text-left"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="num text-sm font-semibold">#{p.no}</span>
+                <StatusPill status={p.status} />
+              </div>
+              <Name text={p.name} className="mt-1 font-medium" />
+              <div className="mt-0.5 text-xs text-[var(--accent)]">{kids.length} sub-projects</div>
+            </div>
+            {isOpen ? (
+              <ChevronDown size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
+            ) : (
+              <ChevronRight size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
+            )}
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <Stat label="Complete" value={`${done} of ${evaluated}`} />
+            <Stat label="Area SF" value={num(onceByFile(all).reduce((a, k) => a + (k.tracker?.areaSf || 0), 0)) || "—"} />
+            <Stat label="Total MH" value={num(Math.round(hoursOnce(all)))} />
+          </div>
+          {gaps > 0 ? (
+            <div className="mt-2.5 text-xs text-[var(--red)]">
+              {gaps} sub-project{gaps > 1 ? "s" : ""} with gaps
+            </div>
+          ) : (
+            <div className="mt-2.5 text-xs text-[var(--green)]">Complete</div>
+          )}
+        </button>
+        {isOpen && (
+          <div className="border-t border-[var(--border)]">
+            {p.tracker && <MobileCard p={p} child />}
+            {shownKids.map((k) => (
+              <MobileCard key={k.no} p={k} child />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const noData = data && projects.length === 0;
 
   return (
-    <main className="min-h-screen bg-[var(--bg)] px-4 py-6 text-[var(--text)] md:px-8">
-      <div className="mb-8 flex items-start justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-wide">Time Tracking</h1>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            Every Tijori project, with its Production Tracker team and status, checked against its time tracker in Teams.
-            {data?.trackersUpdatedAt && ` Trackers last read ${ago(data.trackersUpdatedAt, now)}`}
-            {data?.tijoriUpdatedAt && `, Tijori ${ago(data.tijoriUpdatedAt, now)}.`}
-          </p>
-        </div>
-        <HeaderActions />
-      </div>
-
-      <div className="mb-8">
-        <Navbar />
-      </div>
-
+    <PageShell
+      title="Time Tracking"
+      action={
+        data && projects.length > 0 ? (
+          <Button variant="primary" onClick={() => setReportOpen(true)}>
+            <FileSpreadsheet size={16} />
+            Generate report
+          </Button>
+        ) : undefined
+      }
+      subtitle={
+        <>
+          Every Tijori project, with its Production Tracker team and status, checked against its time tracker in Teams.
+          {data?.trackersUpdatedAt && ` Trackers last read ${ago(data.trackersUpdatedAt, now)}`}
+          {data?.tijoriUpdatedAt && `, Tijori ${ago(data.tijoriUpdatedAt, now)}.`}
+        </>
+      }
+    >
       {error && (
         <div className="mb-4 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-3 text-sm text-[var(--red)]">
           {error}
@@ -771,73 +1009,64 @@ export default function TimeTrackingPage() {
       {data && projects.length > 0 && (
         <>
           <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
+            <div className="col-span-2 md:col-span-1">
             <Card title="Projects shown" value={kpi.total} accent="blue" hint={`${num(Math.round(kpi.hours))} man-hours logged`} />
+            </div>
             <Card title="Trackers complete" value={kpi.complete} accent="green" />
             <Card title="Entries missing" value={kpi.missing} accent="red" />
             <Card title="Area SF missing" value={kpi.area} accent="amber" />
             <Card title="No tracker found" value={kpi.noTracker} accent="neutral" />
           </div>
 
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            {[["All", statusChips.all] as const, ...statusChips.list].map(([k, n]) => (
-              <button
-                key={k}
-                onClick={() => setStatus(k)}
-                className={`rounded-full border px-3 py-1.5 text-sm ${
-                  status === k
-                    ? "border-[var(--accent)] text-[var(--text)]"
-                    : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                {k}
-                <span className="num ml-1.5 text-[var(--faint)]">{n}</span>
-              </button>
-            ))}
-            <button
-              onClick={() => setOnlyIssues((v) => !v)}
-              aria-pressed={onlyIssues}
-              className={`rounded-full border px-3 py-1.5 text-sm ${
-                onlyIssues
-                  ? "border-[var(--red)] bg-[var(--red)]/10 text-[var(--red)]"
-                  : "border-[var(--red)]/40 bg-[var(--surface)] text-[var(--red)]"
-              }`}
-            >
-              Only with issues
-            </button>
+          <div className="mb-3">
+            <ChipRow>
+              {[["All", statusChips.all] as const, ...statusChips.list].map(([k, n]) => (
+                <Chip key={k} active={status === k} onClick={() => setStatus(k)} count={n}>
+                  {k}
+                </Chip>
+              ))}
+              <Chip active={onlyIssues} onClick={() => setOnlyIssues((v) => !v)} tone="red">
+                Only with issues
+              </Chip>
+            </ChipRow>
           </div>
 
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search project, client, person"
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 w-full md:w-64"
-            />
-            <select value={source} onChange={(e) => setSource(e.target.value as typeof source)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50" aria-label="Where the project is in Tijori">
+          <div className="mb-4 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
+            <div className="col-span-2 md:w-64">
+              <SearchBox value={search} onChange={setSearch} placeholder="Search project, client, person" className="md:w-64" />
+            </div>
+            <select value={source} onChange={(e) => setSource(e.target.value as Source)} className={`${fieldClass} min-w-0`} aria-label="Where the project is">
               <option value="all">All Tijori projects</option>
-              <option value="active">Production Tracker (active)</option>
-              <option value="archive">Production Tracker archive</option>
-              <option value="projects">Not in Production Tracker</option>
+              <optgroup label="In Tijori">
+                <option value="active">Production Tracker (active)</option>
+                <option value="archive">Production Tracker archive</option>
+                <option value="projects">Not in Production Tracker</option>
+              </optgroup>
+              <optgroup label="Tracker location in Teams">
+                <option value="team-active">Active teams</option>
+                <option value="team-archived">Archived teams</option>
+                <option value="onedrive">OneDrive</option>
+              </optgroup>
             </select>
-            <select value={client} onChange={(e) => setClient(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 max-w-[200px]" aria-label="Client">
+            <select value={client} onChange={(e) => setClient(e.target.value)} className={`${fieldClass} min-w-0 md:max-w-[200px]`} aria-label="Client">
               <option value="">All clients</option>
               {options.clients.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
-            <select value={person} onChange={(e) => setPerson(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 max-w-[180px]" aria-label="Team member">
+            <select value={person} onChange={(e) => setPerson(e.target.value)} className={`${fieldClass} min-w-0 md:max-w-[180px]`} aria-label="Team member">
               <option value="">Anyone on the team</option>
               {options.people.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
-            <select value={issue} onChange={(e) => setIssue(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50" aria-label="Issue">
+            <select value={issue} onChange={(e) => setIssue(e.target.value)} className={`${fieldClass} min-w-0`} aria-label="Issue">
               <option value="">Any issue</option>
               {options.issues.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
-            <select value={updated} onChange={(e) => setUpdated(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50" aria-label="Tracker last updated">
+            <select value={updated} onChange={(e) => setUpdated(e.target.value)} className={`${fieldClass} min-w-0`} aria-label="Tracker last updated">
               <option value="">Tracker updated: any time</option>
               <option value="7">Updated in the last 7 days</option>
               <option value="30">Updated in the last 30 days</option>
@@ -845,14 +1074,14 @@ export default function TimeTrackingPage() {
               <option value="none">No tracker</option>
             </select>
             {options.categories.length > 0 && (
-              <select value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 max-w-[170px]" aria-label="Category">
+              <select value={category} onChange={(e) => setCategory(e.target.value)} className={`${fieldClass} min-w-0 md:max-w-[170px]`} aria-label="Category">
                 <option value="">All categories</option>
                 {options.categories.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
             )}
-            <select value={sort} onChange={(e) => setSort(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 ml-auto" aria-label="Sort">
+            <select value={sort} onChange={(e) => setSort(e.target.value)} className={`${fieldClass} min-w-0 md:ml-auto`} aria-label="Sort">
               <option value="added">Sort: newest added</option>
               <option value="no">Sort: project number</option>
               <option value="updated">Sort: tracker updated</option>
@@ -861,13 +1090,13 @@ export default function TimeTrackingPage() {
               <option value="issues">Sort: most issues</option>
             </select>
             {filtering && (
-              <button onClick={clearFilters} className="px-2 py-2 text-sm text-[var(--accent)] hover:underline">
+              <button onClick={clearFilters} className="col-span-2 h-10 px-2 text-sm text-[var(--accent)] hover:underline md:col-span-1">
                 Clear filters
               </button>
             )}
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+          <div className="hidden overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] lg:block">
             <table className="w-full min-w-[1360px] border-collapse text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)] bg-[var(--surface-2)] text-left text-[11.5px] font-medium text-[var(--faint)]">
@@ -899,6 +1128,19 @@ export default function TimeTrackingPage() {
                 )}
               </tbody>
             </table>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] lg:hidden">
+            {visible.map(({ p, kids, shownKids }) =>
+              kids.length ? (
+                <MobileGroup key={p.no} p={p} kids={kids} shownKids={shownKids} />
+              ) : (
+                <MobileCard key={p.no} p={p} />
+              )
+            )}
+            {visible.length === 0 && (
+              <div className="px-4 py-10 text-center text-sm text-[var(--muted)]">No projects match this filter.</div>
+            )}
           </div>
 
           {visibleAll.length > visible.length && (
@@ -958,6 +1200,50 @@ export default function TimeTrackingPage() {
           )}
         </>
       )}
-    </main>
+
+      <Modal
+        open={reportOpen}
+        onClose={() => !reportBusy && setReportOpen(false)}
+        title="Generate report"
+        subtitle="An Excel file of the projects this page is showing."
+        footer={
+          <>
+            <Button onClick={() => setReportOpen(false)} disabled={reportBusy}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={generateReport} disabled={reportBusy || reportRows.length === 0}>
+              {reportBusy ? "Generating…" : "Generate report"}
+            </Button>
+          </>
+        }
+      >
+        {activeFilters.length > 0 ? (
+          <>
+            <p className="text-sm text-[var(--text)]">
+              These filters are on. Do you want the report with the current filters?
+            </p>
+            <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg)]">
+              {activeFilters.map(([k, v]) => (
+                <li key={k} className="flex items-start justify-between gap-4 px-3 py-2 text-sm">
+                  <span className="shrink-0 text-[var(--muted)]">{k}</span>
+                  <span className="text-right [overflow-wrap:anywhere]">{v}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="text-sm text-[var(--text)]">No filters are on. The report will include every project.</p>
+        )}
+        <p className="mt-3 text-sm text-[var(--muted)]">
+          <span className="num text-[var(--text)]">{reportRows.length}</span> project
+          {reportRows.length === 1 ? "" : "s"} · sorted by {(SORT_LABEL[sort] || sort).toLowerCase()}
+        </p>
+        {reportError && (
+          <p role="alert" className="mt-3 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-3 py-2 text-sm text-[var(--red)]">
+            {reportError}
+          </p>
+        )}
+      </Modal>
+    </PageShell>
   );
 }

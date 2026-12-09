@@ -85,6 +85,7 @@ type TijoriStore = {
 
 type TrackerStore = {
   updatedAt?: string;
+  activeTeams?: { names: string[]; readAt: string }; // from the Teams list
   lastScanAt?: string;
   scan?: { found?: number; read?: number; failed?: number; pending?: number };
   trackers: Record<string, TrackerFile>;
@@ -266,6 +267,17 @@ export async function saveTrackers(
   return { trackers: Object.keys(store.trackers).length };
 }
 
+export async function saveTeams(namesIn: unknown) {
+  if (!Array.isArray(namesIn) || namesIn.length === 0) return { teams: 0 };
+  const store = await getTrackerStore();
+  store.activeTeams = {
+    names: namesIn.map((n) => str(n, 200)).filter(Boolean).slice(0, 2000) as string[],
+    readAt: new Date().toISOString(),
+  };
+  await writeJson(TRACKER_FILE, store);
+  return { teams: store.activeTeams.names.length };
+}
+
 // ---------------------------------------------------------------------------
 // Building the Time Tracking view
 // ---------------------------------------------------------------------------
@@ -357,6 +369,7 @@ export type ProjectView = {
     error?: string | null;
     others: number;
     shared?: boolean;
+    teamState: TeamState;
   } | null;
   sheets: SheetView[];
   totalHours: number;
@@ -367,6 +380,29 @@ export type ProjectView = {
   stale: boolean;
   complete: boolean;
 };
+
+export type TeamState = "active" | "archived" | "onedrive" | "unknown";
+
+const squash = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// Is the tracker in an active team, an archived team, or someone's OneDrive?
+// A team site's address starts with the team name (channel sites add the
+// channel name after it), so "P-796- Nelson- 12 Oak Park Dr" matches
+// /sites/P-796-Nelson-12OakParkDr-ModelingandQC.
+function teamStateOf(t: TrackerFile, active: string[] | null): TeamState {
+  const url = t.webUrl || t.path || "";
+  if (/-my\.sharepoint\.com/i.test(url) || /\/personal\//i.test(url)) return "onedrive";
+  if (!active) return "unknown";
+  const seg = squash(decodeURIComponent((url.split("/sites/")[1] || "").split("/")[0] || ""));
+  const title = squash(t.site || "");
+  if (!seg && !title) return "unknown";
+  for (const name of active) {
+    const n = squash(name);
+    if (n.length < 4) continue;
+    if (seg.startsWith(n) || title.startsWith(n)) return "active";
+  }
+  return "archived";
+}
 
 export async function buildTimeTracking() {
   const [tj, tr] = await Promise.all([getTijoriStore(), getTrackerStore()]);
@@ -464,6 +500,7 @@ export async function buildTimeTracking() {
   }
 
   const now = Date.now();
+  const activeTeams = tr.activeTeams?.names?.length ? tr.activeTeams.names : null;
   // Until SyncHub has finished its first full read, a missing tracker may
   // simply not be read yet, so it isn't reported as missing.
   const trackersReady = !!tr.lastScanAt && !(tr.scan?.pending && tr.scan.pending > 0);
@@ -602,6 +639,7 @@ export async function buildTimeTracking() {
             error: t.error,
             others: files.length - 1,
             shared: shared.has(r.no + "|" + t.path),
+            teamState: teamStateOf(t, activeTeams),
           }
         : null,
       sheets,
@@ -622,6 +660,7 @@ export async function buildTimeTracking() {
     lastScanAt: tr.lastScanAt,
     scan: tr.scan,
     trackerCount: Object.keys(tr.trackers).length,
+    teamsReadAt: tr.activeTeams?.readAt,
     trackersReady,
     detailsCount: Object.keys(tj.details).length,
     projects,

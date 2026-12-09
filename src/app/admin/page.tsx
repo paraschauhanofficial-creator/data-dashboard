@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Navbar from "@/components/Navbar";
-import HeaderActions from "@/components/HeaderActions";
+import { PageShell, PageLoading, Panel } from "@/components/ui/Page";
+import { inputClass } from "@/components/ui/Controls";
+import Modal from "@/components/ui/Modal";
+import Name from "@/components/ui/Name";
+import Button from "@/components/ui/Button";
 import { supabase } from "@/lib/supabase";
-import { Check, X } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 type Profile = {
@@ -212,216 +215,119 @@ async function createUser() {
 
 
 
-if (authLoading) {
+  if (authLoading) return <PageLoading />;
+
+  const isAdmin = currentUser?.role === "admin";
+
   return (
-    <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
-      Loading...
-    </main>
-  );
-}
-
-
-  
-  return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 md:px-8 py-6">
-      
-      <div className="flex justify-between items-start mb-8">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-wide">
-            Admin Panel
-          </h1>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            Manage users and permissions.
-          </p>
-        </div>
-        <HeaderActions />
-      </div>
-
-      <div className="mb-8">
-        <Navbar />
-      </div>
-
+    <PageShell
+      title="Admin panel"
+      subtitle="Manage users and their permissions."
+      action={
+        isAdmin ? (
+          <Button variant="primary" onClick={() => setShowCreateModal(true)}>
+            <Plus size={16} />
+            Add user
+          </Button>
+        ) : undefined
+      }
+    >
       {success && (
-        <div className={`mb-6 p-4 rounded-lg ${
-          success.startsWith("error") 
-            ? "bg-red-500/10 border border-red-500/20 text-red-400"
-            : "bg-green-500/10 border border-green-500/20 text-green-400"
-        }`}>
+        <div
+          role="status"
+          className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
+            success.startsWith("error")
+              ? "border-[var(--red)]/30 bg-[var(--red)]/10 text-[var(--red)]"
+              : "border-[var(--green)]/30 bg-[var(--green)]/10 text-[var(--green)]"
+          }`}
+        >
           {success}
         </div>
       )}
 
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-hidden">
-        
-        <div className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between">
-  <h2 className="font-semibold text-lg">
-    Users
-  </h2>
-
-  <button
-    onClick={() => setShowCreateModal(true)}
-    className="px-4 py-2 bg-[var(--accent)] text-black rounded-lg font-medium hover:opacity-90 transition"
-  >
-    + Add User
-  </button>
-</div>
+      <Panel className="overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+          <h2 className="text-sm font-semibold">Users</h2>
+          <span className="text-sm text-[var(--faint)]">{users.length}</span>
+        </div>
 
         {loading ? (
-          <div className="p-6">
-            Loading...
-          </div>
+          <div className="px-4 py-6 text-sm text-[var(--muted)]">Loading…</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="text-left border-b border-[var(--border)] text-[var(--muted)] text-sm">
-                  <th className="px-6 py-4">Email</th>
-                  <th className="px-6 py-4">Role</th>
-                  <th className="px-6 py-4">Status</th>
-                  <th className="px-6 py-4">Actions</th>
-                </tr>
-              </thead>
-
-              <tbody>
-                {users.map((user) => (
-                  <tr
-                    key={user.id}
-                    className="border-b border-[var(--surface-2)] hover:bg-[var(--surface-2)]/50 transition"
+          <>
+            <div className="hidden grid-cols-[minmax(0,1fr)_140px_130px_130px] gap-4 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-[11.5px] text-[var(--faint)] md:grid">
+              <div>User</div>
+              <div>Role</div>
+              <div>Status</div>
+              <div className="text-right">Access</div>
+            </div>
+            {users.map((user) => {
+              const busy = updating === user.id;
+              return (
+                <div
+                  key={user.id}
+                  className="grid grid-cols-2 items-center gap-3 border-b border-[var(--border)] px-4 py-3 md:grid-cols-[minmax(0,1fr)_140px_130px_130px] md:gap-4"
+                >
+                  <div className="col-span-2 min-w-0 md:col-span-1">
+                    {user.full_name && <Name text={user.full_name} className="font-medium" />}
+                    <span className="block break-all text-sm text-[var(--muted)]">{user.email}</span>
+                  </div>
+                  <select
+                    value={user.role}
+                    onChange={(e) => updateUserRole(user.id, e.target.value)}
+                    disabled={!isAdmin || busy}
+                    aria-label={`Role for ${user.email}`}
+                    className="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-sm text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <td className="px-6 py-4">
-                      {user.email}
-                    </td>
-
-                    <td className="px-6 py-4">
-                      <select
-                        value={user.role}
-                        onChange={(e) => updateUserRole(user.id, e.target.value)}
-                        disabled={currentUser?.role !== "admin" || updating === user.id}
-                        className="bg-[var(--bg)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm cursor-pointer hover:border-[var(--accent)] transition disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        <option value="staff">Staff</option>
-                        <option value="admin">Admin</option>
-                      </select>
-                    </td>
-
-                    <td className="px-6 py-4">
-                      <button
-                        onClick={() => toggleUserStatus(user.id, user.is_active)}
-                        disabled={currentUser?.role !== "admin" || updating === user.id}
-                        className={`px-3 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 ${
-                          user.is_active
-                            ? "bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20"
-                            : "bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20"
-                        } disabled:opacity-50 disabled:cursor-not-allowed`}
-                      >
-                        {user.is_active ? (
-                          <>
-                            <Check size={14} />
-                            Active
-                          </>
-                        ) : (
-                          <>
-                            <X size={14} />
-                            Inactive
-                          </>
-                        )}
-                      </button>
-                    </td>
-
-                    <td className="px-6 py-4">
-                      {updating === user.id ? (
-                        <span className="text-[var(--faint)] text-sm">Updating...</span>
-                      ) : currentUser?.role !== "admin" ? (
-                        <span className="text-[var(--faint)] text-sm">No permission</span>
-                      ) : (
-                        <span className="text-green-400 text-sm">Can edit</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    <option value="staff">Staff</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  <button
+                    onClick={() => toggleUserStatus(user.id, user.is_active)}
+                    disabled={!isAdmin || busy}
+                    className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
+                      user.is_active
+                        ? "border-[var(--green)]/30 bg-[var(--green)]/10 text-[var(--green)]"
+                        : "border-[var(--red)]/30 bg-[var(--red)]/10 text-[var(--red)]"
+                    }`}
+                  >
+                    {user.is_active ? <Check size={14} /> : <X size={14} />}
+                    {user.is_active ? "Active" : "Inactive"}
+                  </button>
+                  <div className="text-right text-xs text-[var(--faint)]">
+                    {busy ? "Updating…" : isAdmin ? "Can edit" : "View only"}
+                  </div>
+                </div>
+              );
+            })}
+          </>
         )}
+      </Panel>
 
-      </div>
-
-
-
-    {showCreateModal && (
-  <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-    <div className="w-full max-w-md bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6">
-
-      <h2 className="text-xl font-semibold mb-6">
-        Create User
-      </h2>
-
-      <div className="space-y-4">
-
-        <input
-  value={newName}
-  onChange={(e) => setNewName(e.target.value)}
-  placeholder="Full Name"
-  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
-/>
-
-        <input
-  value={newEmail}
-  onChange={(e) => setNewEmail(e.target.value)}
-  placeholder="Email Address"
-  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
-/>
-
-        
-
-        <input
-  type="password"
-  value={newPassword}
-  onChange={(e) => setNewPassword(e.target.value)}
-  placeholder="Temporary Password"
-  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
-/>
-
-<select
-  value={newRole}
-  onChange={(e) => setNewRole(e.target.value)}
-  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-lg px-4 py-3"
->
-  <option value="staff">Staff</option>
-  <option value="admin">Admin</option>
-</select>
-
-      </div>
-
-      <div className="flex justify-end gap-3 mt-6">
-
-        <button
-          onClick={() => setShowCreateModal(false)}
-          className="px-4 py-2 border border-[var(--border)] rounded-lg"
-        >
-          Cancel
-        </button>
-
-        <button
-  onClick={createUser}
-  disabled={creatingUser}
-  className="px-4 py-2 bg-[var(--accent)] text-black rounded-lg font-medium disabled:opacity-50"
->
-  {creatingUser ? "Creating..." : "Create User"}
-</button>
-
-      </div>
-
-    </div>
-  </div>
-  
-)}
-
-
-
-
-
-
-    </main>
+      <Modal
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title="Create user"
+        subtitle="They sign in with this email and the temporary password."
+        footer={
+          <>
+            <Button onClick={() => setShowCreateModal(false)}>Cancel</Button>
+            <Button variant="primary" onClick={createUser} disabled={creatingUser}>
+              {creatingUser ? "Creating…" : "Create user"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Full name" className={inputClass} />
+          <input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="Email address" type="email" className={inputClass} />
+          <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Temporary password" className={inputClass} />
+          <select value={newRole} onChange={(e) => setNewRole(e.target.value)} className={inputClass} aria-label="Role">
+            <option value="staff">Staff</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+      </Modal>
+    </PageShell>
   );
-}
+}

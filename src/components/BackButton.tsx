@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 
 export default function BackButton() {
   const router = useRouter();
@@ -8,9 +9,10 @@ export default function BackButton() {
   return (
     <button
       onClick={() => router.back()}
-      className="mb-6 text-[var(--muted)] hover:text-[var(--accent)] transition-colors"
+      className="mb-4 inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-sm text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
     >
-      ← Back
+      <ArrowLeft size={15} />
+      Back
     </button>
   );
-}
+}

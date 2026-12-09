@@ -22,7 +22,7 @@ export default function Card({
   hint,
 }: CardProps) {
   return (
-    <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+    <div className="relative h-full overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 md:p-5">
       {/* status accent strip */}
       <span
         aria-hidden

@@ -22,8 +22,11 @@ export default function Navbar() {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <nav className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1">
+    <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+      <nav
+        aria-label="Sections"
+        className="scroll-x flex max-w-full items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1"
+      >
         {tabs.map((tab) => {
           const active = isActive(tab.href);
           return (
@@ -31,7 +34,7 @@ export default function Navbar() {
               key={tab.href}
               href={tab.href}
               aria-current={active ? "page" : undefined}
-              className={`rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors ${
+              className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors md:px-3.5 ${
                 active
                   ? "bg-[var(--surface-2)] text-[var(--text)]"
                   : "text-[var(--muted)] hover:text-[var(--text)]"

@@ -1,10 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
-import Navbar from "@/components/Navbar";
-import HeaderActions from "@/components/HeaderActions";
+import { PageShell, PageLoading, Panel, EmptyState } from "@/components/ui/Page";
+import { SearchBox, Select, inputClass } from "@/components/ui/Controls";
+import Pill, { dataTone, ivionView } from "@/components/ui/Pill";
+import Modal from "@/components/ui/Modal";
+import Name from "@/components/ui/Name";
 import { supabase } from "@/lib/supabase";
 
 
@@ -16,6 +19,7 @@ import {
   ChevronRight,
   ChevronDown,
   Layers,
+  Plus,
 } from "lucide-react";
 
 // A Tijori sub-project is numbered like "769-1", "769-2".
@@ -271,312 +275,241 @@ for (const entry of topLevel) {
 }
 
 
-  if (authLoading) {
-  return (
-    <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
-      Loading...
-    </main>
-  );
-}
+  if (authLoading) return <PageLoading />;
 
+  const fmtCreated = (d?: string) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
 
-// One data/project row (used for standalone projects and for sub-projects).
-const ProjectRow = ({ project, isChild }: { project: any; isChild?: boolean }) => (
-  <div
-    className={`min-w-[1000px] grid grid-cols-8 gap-4 px-6 py-4 items-center border-b border-[var(--border)] hover:bg-[var(--surface-2)] transition-all ${
-      isChild ? "bg-[var(--surface-2)] border-l-2 border-l-[var(--accent)]/40" : ""
-    }`}
-  >
-    <div className={`font-medium ${isChild ? "pl-6 text-[var(--muted)]" : ""}`}>
-      {project.project_no}
-    </div>
-
-    <div className="text-[var(--muted)]">{project.client}</div>
-
-    <div className="col-span-2">{project.project_name}</div>
-
-    <div className="text-[var(--muted)]">
-      {project.created_at
-        ? new Date(project.created_at).toLocaleDateString("en-GB")
-        : "—"}
-    </div>
-
-    <div>
-      <span
-        className={`px-2 py-1 rounded-md text-xs border ${
-          project.data_status === "Ready for Handover"
-            ? "border-[var(--green)] text-[var(--green)]"
-            : project.data_status === "Pending Alignment"
-            ? "border-[var(--red)] text-[var(--red)]"
-            : project.data_status === "Pending QC"
-            ? "border-[var(--amber)] text-[var(--amber)]"
-            : "border-[var(--amber)] text-[var(--amber)]"
-        }`}
-      >
-        {project.data_status}
-      </span>
-    </div>
-
-    <div>
-      <span
-        className={`px-2 py-1 rounded-md text-xs border ${
-          project.ivion_status === "Pending"
-            ? "border-[var(--red)] text-[var(--red)]"
-            : project.ivion_status === "Incoming" ||
-              project.ivion_status === "Processed"
-            ? "border-[var(--amber)] text-[var(--amber)]"
-            : project.ivion_status === "Aligned" && project.bundle_saved
-            ? "border-[var(--green)] text-[var(--green)]"
-            : "border-[var(--amber)] text-[var(--amber)]"
-        }`}
-      >
-        {project.ivion_status === "Incoming" ||
-        project.ivion_status === "Processed"
-          ? "Aligning"
-          : project.ivion_status === "Aligned" && project.bundle_saved
-          ? "Ready for Deletion"
-          : project.ivion_status}
-      </span>
-    </div>
-
-    <div className="flex items-center gap-4">
+  const Actions = ({ project }: { project: any }) => (
+    <div className="flex items-center justify-end gap-1">
       <button
         onClick={() => router.push(`/projects/${project.id}`)}
-        className="text-[var(--muted)] hover:text-[var(--accent)]"
+        title="View"
+        aria-label={`View ${project.project_no}`}
+        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)]"
       >
         <Eye size={16} />
       </button>
-
       <button
         onClick={() => router.push(`/projects/${project.id}/edit`)}
-        className="text-[var(--muted)] hover:text-[var(--amber)]"
+        title="Edit"
+        aria-label={`Edit ${project.project_no}`}
+        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--amber)]"
       >
         <Pencil size={16} />
       </button>
-
       <button
         onClick={() => handleArchiveProject(project.id)}
-        className="text-[var(--muted)] hover:text-[var(--red)]"
+        title="Archive"
+        aria-label={`Archive ${project.project_no}`}
+        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--red)]"
       >
         <Archive size={16} />
       </button>
     </div>
-  </div>
-);
+  );
 
+  const Statuses = ({ project }: { project: any }) => {
+    const iv = ivionView(project.ivion_status, project.bundle_saved);
+    return (
+      <>
+        <Pill tone={dataTone(project.data_status)}>{project.data_status || "—"}</Pill>
+        <Pill tone={iv.tone}>{iv.label}</Pill>
+      </>
+    );
+  };
 
+  // Desktop row
+  const Row = ({ project, isChild }: { project: any; isChild?: boolean }) => {
+    const iv = ivionView(project.ivion_status, project.bundle_saved);
+    return (
+      <tr className={`border-b border-[var(--border)] hover:bg-[var(--surface-2)] ${isChild ? "bg-[var(--bg)]/40" : ""}`}>
+        <td className={`num whitespace-nowrap px-4 py-3 font-semibold ${isChild ? "pl-10 font-medium text-[var(--muted)]" : ""}`}>
+          {isChild ? project.project_no : `#${project.project_no}`}
+        </td>
+        <td className="min-w-0 px-4 py-3">
+          <Name text={project.project_name} className="font-medium" />
+          {!isChild && <Name text={project.client} className="mt-0.5 text-xs text-[var(--muted)]" />}
+        </td>
+        <td className="whitespace-nowrap px-4 py-3 text-[var(--muted)]">{fmtCreated(project.created_at)}</td>
+        <td className="px-4 py-3">
+          <Pill tone={dataTone(project.data_status)}>{project.data_status || "—"}</Pill>
+        </td>
+        <td className="px-4 py-3">
+          <Pill tone={iv.tone}>{iv.label}</Pill>
+        </td>
+        <td className="px-4 py-3">
+          <Actions project={project} />
+        </td>
+      </tr>
+    );
+  };
 
+  // Phone card
+  const CardItem = ({ project, isChild }: { project: any; isChild?: boolean }) => (
+    <div className={`border-b border-[var(--border)] px-4 py-3 ${isChild ? "bg-[var(--bg)]/40 pl-8" : ""}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="num text-sm font-semibold">{isChild ? project.project_no : `#${project.project_no}`}</div>
+          <Name text={project.project_name} className="mt-0.5 font-medium" />
+          {!isChild && <Name text={project.client} className="mt-0.5 text-xs text-[var(--muted)]" />}
+        </div>
+        <Actions project={project} />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <Statuses project={project} />
+        <span className="ml-auto text-xs text-[var(--faint)]">{fmtCreated(project.created_at)}</span>
+      </div>
+    </div>
+  );
+
+  const groupLabel = (entry: any) =>
+    entry.parent.project_name || (entry.parent.synthesized ? "Project group" : "");
 
   return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-    <div className="mx-auto max-w-[1400px] px-4 py-6 md:px-8">
-
-      {/* Page Header */}
-
-      <div className="flex justify-between items-start mb-6">
-
-  <div>
-    <h1 className="text-2xl font-semibold tracking-wide">
-      Projects
-    </h1>
-
-    <p className="mt-1 text-sm text-[var(--muted)]">
-      Manage active projects.
-    </p>
-  </div>
-
-  <HeaderActions />
-
-</div>
-
-      {/* Navigation */}
-
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
-        <Navbar />
-
+    <PageShell
+      title="Projects"
+      subtitle="Active projects with their data and IVION status."
+      action={
         <Button variant="primary" onClick={() => setShowModal(true)}>
+          <Plus size={16} />
           Add project
         </Button>
+      }
+    >
+      <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center">
+        <SearchBox value={searchTerm} onChange={setSearchTerm} placeholder="Search number, client or name" />
+        <div className="grid grid-cols-2 gap-2 md:flex">
+          <Select value={statusFilter} onChange={setStatusFilter} label="Data status">
+            <option value="all">All data statuses</option>
+            <option value="Pending Alignment">Pending Alignment</option>
+            <option value="Pending QC">Pending QC</option>
+            <option value="Ready for Handover">Ready for Handover</option>
+            <option value="Missing Scan">Missing Scan</option>
+            <option value="Missing Area">Missing Area</option>
+            <option value="Data Slips">Data Slips</option>
+          </Select>
+          <Select value={sortBy} onChange={setSortBy} label="Sort">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="az">Name A–Z</option>
+            <option value="za">Name Z–A</option>
+            <option value="projectAsc">Number ascending</option>
+            <option value="projectDesc">Number descending</option>
+          </Select>
+        </div>
+        <span className="text-sm text-[var(--faint)] md:ml-auto">
+          {filteredProjects.length} project{filteredProjects.length === 1 ? "" : "s"}
+        </span>
       </div>
 
-
-
-
-     <div className="mb-6 flex flex-col md:flex-row gap-4">
-
-  <input
-    type="text"
-    placeholder="Search project number, client, or project name..."
-    value={searchTerm}
-    onChange={(e) => setSearchTerm(e.target.value)}
-    className="flex-1 bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm outline-none focus:border-[var(--accent)]/40"
-  />
-
-  <select
-    value={sortBy}
-    onChange={(e) => setSortBy(e.target.value)}
-    className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm"
-  >
-    <option value="newest">Newest First</option>
-    <option value="oldest">Oldest First</option>
-    <option value="az">Project Name A-Z</option>
-    <option value="za">Project Name Z-A</option>
-    <option value="projectAsc">Project No Asc</option>
-    <option value="projectDesc">Project No Desc</option>
-  </select>
-
-  <select
-    value={statusFilter}
-    onChange={(e) => setStatusFilter(e.target.value)}
-    className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm"
-  >
-    <option value="all">All Statuses</option>
-    <option value="Pending Alignment">Pending Alignment</option>
-    <option value="Pending QC">Pending QC</option>
-    <option value="Ready for Handover">Ready for Handover</option>
-    <option value="Missing Scan">Missing Scan</option>
-    <option value="Missing Area">Missing Area</option>
-    <option value="Data Slips">Data Slips</option>
-  </select>
-
-</div>
-
-
-
-
-      {/* Projects Table */}
-
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-x-auto overflow-y-auto max-h-[70vh]">
-
-        {/* Table Header */}
-
-        <div className="sticky top-0 z-20 min-w-[1000px] grid grid-cols-8 gap-4 px-6 py-4 border-b border-[var(--border)] bg-[var(--surface)] text-xs uppercase tracking-wider text-[var(--faint)]">
-
-          <div>Project No.</div>
-          <div>Client</div>
-          <div className="col-span-2">Project Name</div>
-          <div>Created</div>
-          <div>Data Status</div>
-          <div>IVION Status</div>
-          <div>Actions</div>
-
+      <Panel className="overflow-hidden">
+        {/* Desktop table */}
+        <div className="hidden max-h-[70vh] overflow-auto md:block">
+          <table className="w-full table-fixed border-collapse text-sm">
+            <colgroup>
+              <col className="w-[110px]" />
+              <col />
+              <col className="w-[130px]" />
+              <col className="w-[170px]" />
+              <col className="w-[160px]" />
+              <col className="w-[120px]" />
+            </colgroup>
+            <thead className="sticky top-0 z-10 bg-[var(--surface-2)]">
+              <tr className="text-left text-[11.5px] text-[var(--faint)]">
+                <th className="px-4 py-2.5 font-medium">Proj #</th>
+                <th className="px-4 py-2.5 font-medium">Project</th>
+                <th className="px-4 py-2.5 font-medium">Created</th>
+                <th className="px-4 py-2.5 font-medium">Data status</th>
+                <th className="px-4 py-2.5 font-medium">IVION status</th>
+                <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {topLevel.map((entry, index) => {
+                if (entry.type === "single") return <Row key={`s-${index}`} project={entry.project} />;
+                const isOpen = !!expanded[entry.key];
+                return (
+                  <Fragment key={`g-${entry.key}`}>
+                    <tr
+                      onClick={() => toggleGroup(entry.key)}
+                      className="cursor-pointer border-b border-[var(--border)] hover:bg-[var(--surface-2)]"
+                    >
+                      <td className="num whitespace-nowrap px-4 py-3 font-semibold">
+                        <span className="inline-flex items-center gap-1.5">
+                          {isOpen ? <ChevronDown size={14} className="text-[var(--accent)]" /> : <ChevronRight size={14} className="text-[var(--accent)]" />}
+                          #{entry.parent.project_no}
+                        </span>
+                      </td>
+                      <td className="min-w-0 px-4 py-3">
+                        <Name text={groupLabel(entry)} className="font-medium" />
+                        <Name text={entry.parent.client} className="mt-0.5 text-xs text-[var(--muted)]" />
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-[var(--muted)]">{fmtCreated(entry.parent.created_at)}</td>
+                      <td colSpan={2} className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1.5 text-xs text-[var(--accent)]">
+                          <Layers size={14} />
+                          {entry.children.length} sub-project{entry.children.length === 1 ? "" : "s"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs text-[var(--faint)]">{isOpen ? "Hide" : "Show"}</td>
+                    </tr>
+                    {isOpen && entry.children.map((child: any, ci: number) => <Row key={`c-${entry.key}-${ci}`} project={child} isChild />)}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          {topLevel.length === 0 && <EmptyState title="No projects match">Change the search or filters.</EmptyState>}
         </div>
 
-        {/* Rows: standalone projects and expandable parent groups */}
+        {/* Phone list */}
+        <div className="md:hidden">
+          {topLevel.map((entry, index) => {
+            if (entry.type === "single") return <CardItem key={`m-${index}`} project={entry.project} />;
+            const isOpen = !!expanded[entry.key];
+            return (
+              <div key={`mg-${entry.key}`}>
+                <button
+                  onClick={() => toggleGroup(entry.key)}
+                  className="flex w-full items-start gap-2 border-b border-[var(--border)] px-4 py-3 text-left"
+                >
+                  {isOpen ? <ChevronDown size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" /> : <ChevronRight size={16} className="mt-0.5 shrink-0 text-[var(--accent)]" />}
+                  <span className="min-w-0 flex-1">
+                    <span className="num block text-sm font-semibold">#{entry.parent.project_no}</span>
+                    <Name text={groupLabel(entry)} className="mt-0.5 font-medium" />
+                    <span className="mt-1 block text-xs text-[var(--accent)]">
+                      {entry.children.length} sub-project{entry.children.length === 1 ? "" : "s"}
+                    </span>
+                  </span>
+                </button>
+                {isOpen && entry.children.map((child: any, ci: number) => <CardItem key={`mc-${entry.key}-${ci}`} project={child} isChild />)}
+              </div>
+            );
+          })}
+          {topLevel.length === 0 && <EmptyState title="No projects match">Change the search or filters.</EmptyState>}
+        </div>
+      </Panel>
 
-        {topLevel.map((entry, index) => {
-          if (entry.type === "single") {
-            return <ProjectRow key={`s-${index}`} project={entry.project} />;
-          }
-
-          const isOpen = !!expanded[entry.key];
-
-          return (
-            <div key={`g-${entry.key}`}>
-              {/* Parent group header */}
-              <button
-                onClick={() => toggleGroup(entry.key)}
-                className="w-full text-left min-w-[1000px] grid grid-cols-8 gap-4 px-6 py-4 items-center border-b border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-2)] transition-all"
-              >
-                <div className="font-semibold flex items-center gap-2">
-                  {isOpen ? (
-                    <ChevronDown size={16} className="text-[var(--accent)]" />
-                  ) : (
-                    <ChevronRight size={16} className="text-[var(--accent)]" />
-                  )}
-                  {entry.parent.project_no}
-                </div>
-
-                <div className="text-[var(--muted)]">{entry.parent.client}</div>
-
-                <div className="col-span-2 text-[var(--text)]">
-                  {entry.parent.project_name ||
-                    (entry.parent.synthesized ? "Project group" : "")}
-                </div>
-
-                <div className="text-[var(--muted)]">
-                  {entry.parent.created_at
-                    ? new Date(entry.parent.created_at).toLocaleDateString("en-GB")
-                    : "—"}
-                </div>
-
-                <div className="col-span-2 flex items-center gap-2 text-xs text-[var(--accent)]">
-                  <Layers size={14} />
-                  {entry.children.length} sub-project
-                  {entry.children.length === 1 ? "" : "s"}
-                </div>
-
-                <div className="text-xs text-[var(--faint)]">
-                  {isOpen ? "Hide" : "Show"}
-                </div>
-              </button>
-
-              {/* Sub-project rows */}
-              {isOpen &&
-                entry.children.map((child: any, ci: number) => (
-                  <ProjectRow key={`c-${entry.key}-${ci}`} project={child} isChild />
-                ))}
-            </div>
-          );
-        })}
-
-      </div>
-
-       {showModal && (
-  <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
-
-    <div className="w-[95%] max-w-[500px] bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6">
-
-      <h2 className="text-xl font-semibold mb-6">
-        Add Project
-      </h2>
-
-      <div className="space-y-4">
-
-        <input
-          value={projectNo}
-          onChange={(e) => setProjectNo(e.target.value)}
-          placeholder="Project Number"
-          className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3 outline-none"
-        />
-
-        <input
-         value={client}
-           onChange={(e) => setClient(e.target.value)}
-           placeholder="Client Name"
-          className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3 outline-none"
-        />
-
-        <input
-           value={projectName}
-           onChange={(e) => setProjectName(e.target.value)}
-           placeholder="Project Name"
-          className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-4 py-3 outline-none"
-        />
-
-      </div>
-
-      <div className="flex justify-end gap-3 mt-6">
-
-        <button
-          onClick={() => setShowModal(false)}
-          className="px-4 py-2 text-[var(--muted)]"
-        >
-          Cancel
-        </button>
-
-        <Button variant="primary" onClick={handleCreateProject}>
-         Create project
-         </Button>
-
-      </div>
-
-    </div>
-
-  </div>
-)}
-
-    </div>
-    </main>
+      <Modal
+        open={showModal}
+        onClose={() => setShowModal(false)}
+        title="Add project"
+        subtitle="Create a new project in the pipeline."
+        footer={
+          <>
+            <Button onClick={() => setShowModal(false)}>Cancel</Button>
+            <Button variant="primary" onClick={handleCreateProject}>
+              Create project
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <input value={projectNo} onChange={(e) => setProjectNo(e.target.value)} placeholder="Project number" className={inputClass} />
+          <input value={client} onChange={(e) => setClient(e.target.value)} placeholder="Client name" className={inputClass} />
+          <input value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="Project name" className={inputClass} />
+        </div>
+      </Modal>
+    </PageShell>
   );
 }

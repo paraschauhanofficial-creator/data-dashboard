@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
-import { saveProjects, saveTijori, saveTrackers } from "@/lib/timetracking";
+import { saveProjects, saveTeams, saveTijori, saveTrackers } from "@/lib/timetracking";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -8,6 +8,7 @@ export const maxDuration = 30;
 // SyncHub (extension only) sends what it read:
 //   { kind: "tijori", rows, archiveRows, details }  Production Tracker (Active + Archive) + drawers
 //   { kind: "projects", projects }                  every project on the Tijori Projects page
+//   { kind: "teams", names }                        active teams from the Teams list
 //   { kind: "trackers", trackers, present?, scan? } summaries of Time Tracker Excel files
 export async function POST(req: Request) {
   const auth = await authorize(req);
@@ -26,6 +27,9 @@ export async function POST(req: Request) {
         ok: true,
         ...(await saveTijori(body.rows, body.details, body.archiveRows)),
       });
+    }
+    if (body?.kind === "teams") {
+      return NextResponse.json({ ok: true, ...(await saveTeams(body.names)) });
     }
     if (body?.kind === "projects") {
       return NextResponse.json({ ok: true, ...(await saveProjects(body.projects)) });

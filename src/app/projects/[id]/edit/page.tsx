@@ -1,6 +1,7 @@
 import EditProjectForm from "@/components/projects/EditProjectForm";
-import { createClient } from "@/lib/supabase-server";
 import BackButton from "@/components/BackButton";
+import { PageShell, Panel, EmptyState } from "@/components/ui/Page";
+import { createClient } from "@/lib/supabase-server";
 
 export default async function EditProjectPage({
   params,
@@ -8,32 +9,26 @@ export default async function EditProjectPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-
   const supabase = await createClient();
-
-  const { data: project, error } = await supabase
-    .from("projects")
-    .select("*")
-    .eq("id", id)
-    .single();
+  const { data: project, error } = await supabase.from("projects").select("*").eq("id", id).single();
 
   if (error || !project) {
     return (
-      <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
-        Project not found
-      </main>
+      <PageShell title="Edit project">
+        <BackButton />
+        <Panel>
+          <EmptyState title="Project not found" />
+        </Panel>
+      </PageShell>
     );
   }
 
   return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] p-8">
+    <PageShell title="Edit project" subtitle={`#${project.project_no} · ${project.project_name || ""}`}>
       <BackButton />
-
-      <h1 className="text-2xl font-semibold mb-6">
-        Edit Project
-      </h1>
-
-      <EditProjectForm project={project} />
-    </main>
+      <Panel className="max-w-2xl p-4 md:p-5">
+        <EditProjectForm project={project} />
+      </Panel>
+    </PageShell>
   );
-}
+}

@@ -97,7 +97,7 @@ export default function SyncHubStatus() {
     <Link
       href="/synchub"
       title={summary}
-      className="inline-flex items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm transition-colors hover:border-[var(--border-strong)]"
+      className="scroll-x inline-flex max-w-full items-center gap-3 self-start whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm transition-colors hover:border-[var(--border-strong)] sm:self-auto"
     >
       <span className="flex items-center gap-1.5">
         <span

@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Navbar from "@/components/Navbar";
-import HeaderActions from "@/components/HeaderActions";
+import { PageShell, PageLoading, Panel, EmptyState } from "@/components/ui/Page";
+import { SearchBox, Select } from "@/components/ui/Controls";
 import { supabase } from "@/lib/supabase";
 import DataProjectRow from "@/components/data/DataProjectRow";
 import { useRouter } from "next/navigation";
@@ -112,98 +112,49 @@ async function checkAuth() {
   });
 
 
-if (authLoading) {
+if (authLoading) return <PageLoading />;
+
   return (
-    <main className="min-h-screen bg-[var(--bg)] flex items-center justify-center text-[var(--text)]">
-      Loading...
-    </main>
+    <PageShell title="Data" subtitle="Point clouds, Revit alignment and scan QC for each project.">
+      <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center">
+        <SearchBox value={searchTerm} onChange={setSearchTerm} placeholder="Search number, client or name" />
+        <div className="grid grid-cols-2 gap-2 md:flex">
+          <Select value={statusFilter} onChange={setStatusFilter} label="Data status">
+            <option value="all">All data statuses</option>
+            <option value="Pending Alignment">Pending Alignment</option>
+            <option value="Pending QC">Pending QC</option>
+            <option value="Ready for Handover">Ready for Handover</option>
+            <option value="Missing Scan">Missing Scan</option>
+            <option value="Missing Area">Missing Area</option>
+            <option value="Data Slips">Data Slips</option>
+          </Select>
+          <Select value={sortBy} onChange={setSortBy} label="Sort">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="az">Name A–Z</option>
+            <option value="za">Name Z–A</option>
+            <option value="projectAsc">Number ascending</option>
+            <option value="projectDesc">Number descending</option>
+          </Select>
+        </div>
+        <span className="text-sm text-[var(--faint)] md:ml-auto">
+          {filteredProjects.length} project{filteredProjects.length === 1 ? "" : "s"}
+        </span>
+      </div>
+
+      <Panel className="overflow-hidden">
+        <div className="hidden grid-cols-[110px_minmax(0,1fr)_auto] gap-4 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-[11.5px] text-[var(--faint)] md:grid">
+          <div>Proj #</div>
+          <div>Project</div>
+          <div className="text-right">Data entries</div>
+        </div>
+        <div className="md:max-h-[72vh] md:overflow-y-auto">
+          {filteredProjects.map((project) => (
+            <DataProjectRow key={project.id} project={project} />
+          ))}
+          {filteredProjects.length === 0 && <EmptyState title="No projects match">Change the search or filters.</EmptyState>}
+        </div>
+      </Panel>
+    </PageShell>
   );
 }
-
-  return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 md:px-8 py-6">
-      <div className="flex justify-between items-start mb-8">
-
-  <div>
-    <h1 className="text-2xl font-semibold tracking-wide">
-      Data
-    </h1>
-
-    <p className="mt-1 text-sm text-[var(--muted)]">
-      Data workflow management.
-    </p>
-  </div>
-
-  <HeaderActions />
-
-</div>
-
-      <div className="mb-8">
-        <Navbar />
-      </div>
-
-      <div className="mb-6 flex flex-col md:flex-row gap-4">
-
-  <input
-    type="text"
-    placeholder="Search project number, client, or project name..."
-    value={searchTerm}
-    onChange={(e) => setSearchTerm(e.target.value)}
-    className="flex-1 bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm outline-none focus:border-[var(--accent)]/40"
-  />
-
-  <select
-    value={sortBy}
-    onChange={(e) => setSortBy(e.target.value)}
-    className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm"
-  >
-    <option value="newest">Newest First</option>
-    <option value="oldest">Oldest First</option>
-    <option value="az">Project Name A-Z</option>
-    <option value="za">Project Name Z-A</option>
-    <option value="projectAsc">Project No Asc</option>
-    <option value="projectDesc">Project No Desc</option>
-  </select>
-
-  <select
-    value={statusFilter}
-    onChange={(e) => setStatusFilter(e.target.value)}
-    className="bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-sm"
-  >
-    <option value="all">All Statuses</option>
-    <option value="Pending Alignment">Pending Alignment</option>
-    <option value="Pending QC">Pending QC</option>
-    <option value="Ready for Handover">Ready for Handover</option>
-    <option value="Missing Scan">Missing Scan</option>
-    <option value="Missing Area">Missing Area</option>
-    <option value="Data Slips">Data Slips</option>
-  </select>
-
-</div>
-
-
-
-
-
-      <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-x-auto overflow-y-auto max-h-[70vh]">
-        <div className="min-w-[1000px]">
-
-          <div className="sticky top-0 z-20 grid grid-cols-5 gap-4 px-6 py-4 border-b border-[var(--border)] bg-[var(--surface)] text-xs uppercase tracking-wider text-[var(--faint)]">
-            <div>Project No.</div>
-            <div>Client</div>
-            <div className="col-span-2">Project Name</div>
-            <div>Data Entries</div>
-          </div>
-
-          {filteredProjects.map((project) => (
-            <DataProjectRow
-              key={project.id}
-              project={project}
-            />
-          ))}
-
-        </div>
-      </div>
-    </main>
-  );
-}
