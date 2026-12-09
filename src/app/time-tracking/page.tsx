@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet, Send } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Modal from "@/components/ui/Modal";
 import { authFetch } from "@/lib/auth-fetch";
@@ -420,6 +420,13 @@ export default function TimeTrackingPage() {
   const [reportOpen, setReportOpen] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
+  // "Share report on Teams": the post is queued here and typed into Teams by
+  // SyncHub through your own signed-in browser.
+  const [teamsOpen, setTeamsOpen] = useState(false);
+  const [teamsBusy, setTeamsBusy] = useState(false);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
+  const [teamsJob, setTeamsJob] = useState<TeamsJobView | null>(null);
+  const [teamsChannel, setTeamsChannel] = useState<{ team: string; channel: string } | null>(null);
   const [client, setClient] = useState("");
   const [person, setPerson] = useState("");
   const [issue, setIssue] = useState("");
@@ -642,6 +649,59 @@ export default function TimeTrackingPage() {
       setReportError(e instanceof Error ? e.message : "The report could not be created.");
     } finally {
       setReportBusy(false);
+    }
+  }
+
+  const loadTeamsJob = useCallback(async () => {
+    try {
+      const res = await authFetch("/api/teams-post");
+      if (res && res.ok) {
+        const d = await res.json();
+        setTeamsJob(d.job || null);
+        setTeamsChannel(d.channel || null);
+        return d.job as TeamsJobView | null;
+      }
+    } catch {
+      // keep the last known state
+    }
+    return null;
+  }, []);
+
+  // While a post is on its way, check on it every few seconds.
+  const teamsPending = teamsJob?.status === "queued" || teamsJob?.status === "posting";
+  useEffect(() => {
+    if (!teamsOpen && !teamsPending) return;
+    const first = setTimeout(loadTeamsJob, 0);
+    const t = teamsPending ? setInterval(loadTeamsJob, 5000) : undefined;
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [teamsOpen, teamsPending, loadTeamsJob]);
+
+  async function shareOnTeams() {
+    setTeamsBusy(true);
+    setTeamsError(null);
+    try {
+      const { buildTeamsPost } = await import("@/lib/timetracking-teams");
+      const post = buildTeamsPost({
+        rows: reportRows,
+        filters: activeFilters,
+        dashboardUrl: `${window.location.origin}/time-tracking`,
+      });
+      const res = await authFetch("/api/teams-post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ post }),
+      });
+      if (!res) throw new Error("Please sign in again.");
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "The post could not be queued.");
+      await loadTeamsJob();
+    } catch (e) {
+      setTeamsError(e instanceof Error ? e.message : "The post could not be queued.");
+    } finally {
+      setTeamsBusy(false);
     }
   }
 
@@ -982,10 +1042,16 @@ export default function TimeTrackingPage() {
       title="Time Tracking"
       action={
         data && projects.length > 0 ? (
-          <Button variant="primary" onClick={() => setReportOpen(true)}>
-            <FileSpreadsheet size={16} />
-            Generate report
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => { setTeamsError(null); setTeamsOpen(true); }}>
+              <Send size={16} />
+              Share report on Teams
+            </Button>
+            <Button variant="primary" onClick={() => setReportOpen(true)}>
+              <FileSpreadsheet size={16} />
+              Generate report
+            </Button>
+          </div>
         ) : undefined
       }
       subtitle={
@@ -1266,6 +1332,111 @@ export default function TimeTrackingPage() {
           </p>
         )}
       </Modal>
+
+      <Modal
+        open={teamsOpen}
+        onClose={() => !teamsBusy && setTeamsOpen(false)}
+        title="Share report on Teams"
+        subtitle={
+          teamsChannel
+            ? `Posts a Time Tracker Alert in ${teamsChannel.channel} (${teamsChannel.team}) and tags the managers.`
+            : "Posts a Time Tracker Alert in the Teams channel and tags the managers."
+        }
+        footer={
+          <>
+            <Button onClick={() => setTeamsOpen(false)} disabled={teamsBusy}>
+              {teamsPending || teamsJob?.status === "posted" ? "Close" : "Cancel"}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={shareOnTeams}
+              disabled={teamsBusy || teamsPending || reportRows.length === 0}
+            >
+              <Send size={16} />
+              {teamsBusy ? "Preparing…" : teamsPending ? "Posting…" : "Post to Teams"}
+            </Button>
+          </>
+        }
+      >
+        {activeFilters.length > 0 ? (
+          <>
+            <p className="text-sm text-[var(--text)]">
+              These filters are on. Do you want to post the report with the current filters?
+            </p>
+            <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg)]">
+              {activeFilters.map(([k, v]) => (
+                <li key={k} className="flex items-start justify-between gap-4 px-3 py-2 text-sm">
+                  <span className="shrink-0 text-[var(--muted)]">{k}</span>
+                  <span className="text-right [overflow-wrap:anywhere]">{v}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="text-sm text-[var(--text)]">No filters are on. The post will cover every project.</p>
+        )}
+        <p className="mt-3 text-sm text-[var(--muted)]">
+          Projects with something incomplete go in the post, with a tagged line for each Arch, MEP and QC manager. SyncHub
+          types it into Teams from your browser, so it appears under your name, usually within a minute.
+        </p>
+        {teamsJob && <TeamsJobStatus job={teamsJob} />}
+        {teamsError && (
+          <p role="alert" className="mt-3 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-3 py-2 text-sm text-[var(--red)]">
+            {teamsError}
+          </p>
+        )}
+      </Modal>
     </PageShell>
+  );
+}
+
+type TeamsJobView = {
+  id: string;
+  status: "queued" | "posting" | "posted" | "failed";
+  createdAt: string;
+  finishedAt?: string;
+  title: string;
+  channel: { team: string; channel: string };
+  result?: { tagged: string[]; untagged: string[]; error?: string };
+};
+
+const timeOf = (iso?: string) =>
+  iso ? new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+
+// How the last Teams post went.
+function TeamsJobStatus({ job }: { job: TeamsJobView }) {
+  const tone =
+    job.status === "posted" ? "var(--green)" : job.status === "failed" ? "var(--red)" : "var(--accent)";
+  const text =
+    job.status === "queued"
+      ? "Waiting for SyncHub to pick it up (it checks in about once a minute)…"
+      : job.status === "posting"
+        ? `Posting in ${job.channel.channel}…`
+        : job.status === "posted"
+          ? `Posted in ${job.channel.channel} at ${timeOf(job.finishedAt)}.`
+          : job.result?.error || "Posting failed.";
+  return (
+    <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm">
+      <p className="text-xs text-[var(--muted)]">Last post · {timeOf(job.createdAt)}</p>
+      <p className="mt-0.5 [overflow-wrap:anywhere]">{job.title}</p>
+      <p className="mt-1" style={{ color: tone }}>
+        {text}
+      </p>
+      {job.status === "posted" && job.result && (
+        <>
+          {job.result.tagged.length > 0 && (
+            <p className="mt-1 text-[var(--muted)]">
+              Tagged: <span className="text-[var(--text)]">{job.result.tagged.join(", ")}</span>
+            </p>
+          )}
+          {job.result.untagged.length > 0 && (
+            <p className="mt-1 text-[var(--muted)]">
+              Not found in the channel, written as plain names:{" "}
+              <span className="text-[var(--amber)]">{job.result.untagged.join(", ")}</span>
+            </p>
+          )}
+        </>
+      )}
+    </div>
   );
 }

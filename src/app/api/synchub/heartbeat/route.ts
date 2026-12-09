@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorize, savePresence, type SourceState } from "@/lib/synchub-store";
+import { getJob } from "@/lib/teams-post-store";
 
 export const dynamic = "force-dynamic";
 
@@ -57,5 +58,7 @@ export async function POST(req: Request) {
     );
   }
 
-  return NextResponse.json({ ok: true });
+  // Tell SyncHub when a Teams post is waiting for it.
+  const job = await getJob().catch(() => null);
+  return NextResponse.json({ ok: true, teamsPost: job?.status === "queued" });
 }
