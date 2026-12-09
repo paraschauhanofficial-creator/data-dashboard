@@ -43,7 +43,12 @@ export const DEFAULT_SOURCES: SyncSource[] = [
     url: "https://tijori.cerqa.cloud/projects",
     enabled: true,
   },
-  { kind: "navvis", name: "NavVis / IVION", url: "", enabled: true },
+  {
+    kind: "navvis",
+    name: "NavVis / IVION",
+    url: "https://bimstream.iv.navvis.com/",
+    enabled: true,
+  },
   {
     kind: "teams",
     name: "Microsoft Teams",
@@ -102,6 +107,11 @@ export async function getSources(): Promise<SyncSource[]> {
   const byKind = new Map(DEFAULT_SOURCES.map((s) => [s.kind, { ...s }]));
   for (const s of Array.isArray(stored) ? stored : []) {
     if (s && typeof s.kind === "string") byKind.set(s.kind, { ...byKind.get(s.kind), ...s });
+  }
+  // Never serve a blank URL when we know a sensible default.
+  for (const d of DEFAULT_SOURCES) {
+    const cur = byKind.get(d.kind);
+    if (cur && !cur.url && d.url) cur.url = d.url;
   }
   // Microsoft moved Teams to teams.cloud.microsoft; upgrade the old address.
   const teams = byKind.get("teams");
