@@ -24,6 +24,13 @@ type ProjectView = {
   name?: string;
   client?: string;
   status?: string;
+  projectStatus?: string;
+  source: "active" | "archive" | "projects";
+  teamKnown: boolean;
+  category?: string;
+  added?: string;
+  target?: string;
+  deliveredOn?: string;
   team: { arch?: string; mep?: string; qc?: string; pm?: string };
   tijoriArea?: string;
   deliverables?: string[];
@@ -76,7 +83,57 @@ const LONG: Record<SheetKey, string> = {
   qc: "QC",
 };
 
-const FILTERS = ["All", "Awaiting Data", "In Production", "Production Done"] as const;
+const PAGE = 150;
+const STATUS_ORDER = [
+  "Awaiting Data",
+  "In Production",
+  "Production Done",
+  "Overdue",
+  "Completed",
+  "Delivered",
+  "On Hold",
+  "Cancelled",
+  "Archived",
+];
+
+function splitPeople(v?: string) {
+  return (v || "")
+    .split(/[,/]/)
+    .map((x) => x.trim())
+    .filter((x) => x && x !== "—");
+}
+
+// "PC Align, QC entries missing" -> "Entries missing"; others as they are.
+function issueKind(i: string) {
+  if (/entries missing$/.test(i)) return "Entries missing";
+  if (/^Not updated/.test(i)) return "Not updated in 14+ days";
+  return i;
+}
+
+// Production Tracker "Production Done" and Projects page "Completed" mean the
+// same thing; only show the second status when the two really differ.
+function statusesDisagree(a?: string, b?: string) {
+  if (!a || !b || a === b) return false;
+  const done = ["production done", "completed", "delivered"];
+  return !(done.includes(a.toLowerCase()) && done.includes(b.toLowerCase()));
+}
+
+function projNum(no: string) {
+  const [a, b] = no.split("-");
+  return (parseInt(a, 10) || 0) * 1000 + (parseInt(b || "0", 10) || 0);
+}
+
+function dateNum(d?: string) {
+  if (!d) return 0;
+  const t = Date.parse(d);
+  return isNaN(t) ? 0 : t;
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  active: "Production Tracker",
+  archive: "Production Tracker archive",
+  projects: "Projects page only",
+};
 
 function fmtDate(iso?: string | null) {
   if (!iso) return "";
@@ -118,7 +175,7 @@ function StatusPill({ status }: { status?: string }) {
   );
 }
 
-function SheetChips({ sheets }: { sheets: SheetView[] }) {
+function SheetChips({ sheets, known = true }: { sheets: SheetView[]; known?: boolean }) {
   return (
     <div className="flex gap-1">
       {sheets.map((s) => {
@@ -133,12 +190,18 @@ function SheetChips({ sheets }: { sheets: SheetView[] }) {
             ? `${hrs(s.hours)} h`
             : s.state === "miss"
               ? "empty"
-              : "not needed";
+              : known
+                ? "not needed"
+                : "no hours";
         const tip =
           `${LONG[s.key]}: ` +
           (s.hours > 0 ? `${hrs(s.hours)} h logged` : "no hours logged") +
           (s.lastEntry ? `, last entry ${fmtDate(s.lastEntry)}` : "") +
-          (s.why ? `\nNeeded because: ${s.why}` : "\nNot needed for this project per Tijori");
+          (s.why
+            ? `\nNeeded because: ${s.why}`
+            : known
+              ? "\nNot needed for this project per Tijori"
+              : "\nNo team on record in Tijori, so this sheet isn't judged");
         return (
           <span
             key={s.key}
@@ -155,6 +218,14 @@ function SheetChips({ sheets }: { sheets: SheetView[] }) {
 }
 
 function teamLine(p: ProjectView) {
+  if (!p.teamKnown) {
+    return (
+      <div className="text-xs leading-relaxed text-[var(--faint)]">
+        Not in the Production Tracker
+        <div>{SOURCE_LABEL[p.source]}</div>
+      </div>
+    );
+  }
   const a = p.team.arch ? `Arch ${p.team.arch}` : "Arch —";
   const m = p.team.mep ? `MEP ${p.team.mep}` : "MEP —";
   return (
@@ -215,6 +286,20 @@ function Details({ p }: { p: ProjectView }) {
           <span>Approx. area</span>
           <span className="num">{p.tijoriArea || "—"}</span>
         </div>
+        {p.category && (
+          <div className="flex justify-between">
+            <span>Category</span>
+            <span>{p.category}</span>
+          </div>
+        )}
+        {(p.target || p.deliveredOn) && (
+          <div className="flex justify-between">
+            <span>Target / delivered</span>
+            <span className="num">
+              {p.target || "—"} / {p.deliveredOn || "—"}
+            </span>
+          </div>
+        )}
         {p.deliverables && p.deliverables.length > 0 && (
           <div className="mt-1.5">Deliverables: {p.deliverables.join(", ")}</div>
         )}
@@ -267,8 +352,17 @@ export default function TimeTrackingPage() {
   const router = useRouter();
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<(typeof FILTERS)[number] | "issues">("All");
+  const [status, setStatus] = useState("All");
+  const [onlyIssues, setOnlyIssues] = useState(false);
+  const [source, setSource] = useState<"all" | "active" | "archive" | "projects">("all");
+  const [client, setClient] = useState("");
+  const [person, setPerson] = useState("");
+  const [issue, setIssue] = useState("");
+  const [updated, setUpdated] = useState("");
+  const [category, setCategory] = useState("");
+  const [sort, setSort] = useState("added");
   const [search, setSearch] = useState("");
+  const [more, setMore] = useState({ key: "", n: PAGE });
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const [showUnmatched, setShowUnmatched] = useState(false);
@@ -301,39 +395,113 @@ export default function TimeTrackingPage() {
     return () => clearInterval(id);
   }, [load]);
 
-  const now = data ? new Date(data.now).getTime() : Date.now();
-  const projects = data?.projects || [];
+  // Any filter change starts the list from the top again.
+  const filterKey = [status, onlyIssues, source, client, person, issue, updated, category, sort, search].join("|");
+  const limit = more.key === filterKey ? more.n : PAGE;
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { All: projects.length, issues: 0 };
+  const now = data ? new Date(data.now).getTime() : 0;
+  const projects = useMemo(() => data?.projects || [], [data]);
+
+  // Options for the dropdowns, from the data itself.
+  const options = useMemo(() => {
+    const clients = new Set<string>();
+    const people = new Set<string>();
+    const categories = new Set<string>();
+    const issues = new Set<string>();
     for (const p of projects) {
-      c[p.status || ""] = (c[p.status || ""] || 0) + 1;
-      if (p.issues.length) c.issues++;
+      if (p.client) clients.add(p.client);
+      if (p.category) categories.add(p.category);
+      for (const v of [p.team.arch, p.team.mep, p.team.qc, p.team.pm]) {
+        for (const n of splitPeople(v)) people.add(n);
+      }
+      for (const i of p.issues) issues.add(issueKind(i));
     }
-    return c;
+    const sorted = (x: Set<string>) => [...x].sort((a, b) => a.localeCompare(b));
+    return { clients: sorted(clients), people: sorted(people), categories: sorted(categories), issues: sorted(issues) };
   }, [projects]);
 
-  const kpi = useMemo(
-    () => ({
-      complete: projects.filter((p) => p.complete).length,
-      missing: projects.filter((p) => p.evaluated && p.sheets.some((s) => s.state === "miss")).length,
-      area: projects.filter((p) => p.issues.includes("Area SF missing")).length,
-      noTracker: projects.filter((p) => p.issues.includes("Tracker missing")).length,
-    }),
-    [projects]
-  );
-
-  const matches = useCallback(
+  // Everything except the status chip, so each chip can show its own count.
+  const matchesExceptStatus = useCallback(
     (p: ProjectView) => {
-      if (filter === "issues" && p.issues.length === 0) return false;
-      if (filter !== "All" && filter !== "issues" && p.status !== filter) return false;
+      if (onlyIssues && p.issues.length === 0) return false;
+      if (source !== "all" && p.source !== source) return false;
+      if (client && p.client !== client) return false;
+      if (category && p.category !== category) return false;
+      if (person) {
+        const all = [p.team.arch, p.team.mep, p.team.qc, p.team.pm].flatMap(splitPeople);
+        if (!all.includes(person)) return false;
+      }
+      if (issue && !p.issues.some((i) => issueKind(i) === issue)) return false;
+      if (updated) {
+        const m = p.tracker?.modified ? (now - new Date(p.tracker.modified).getTime()) / 86400000 : null;
+        if (updated === "none" && p.tracker) return false;
+        if (updated === "7" && (m === null || m > 7)) return false;
+        if (updated === "30" && (m === null || m > 30)) return false;
+        if (updated === "older" && (m === null || m <= 30)) return false;
+      }
       const q = search.trim().toLowerCase();
       if (!q) return true;
-      return [p.no, p.name, p.client, p.team.arch, p.team.mep, p.team.qc, p.team.pm, p.tracker?.file]
+      return [p.no, p.name, p.client, p.category, p.team.arch, p.team.mep, p.team.qc, p.team.pm, p.tracker?.file]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     },
-    [filter, search]
+    [onlyIssues, source, client, category, person, issue, updated, search, now]
+  );
+
+  const matches = useCallback(
+    (p: ProjectView) => (status === "All" || p.status === status) && matchesExceptStatus(p),
+    [status, matchesExceptStatus]
+  );
+
+  const statusChips = useMemo(() => {
+    const c: Record<string, number> = {};
+    let all = 0;
+    for (const p of projects) {
+      if (!matchesExceptStatus(p)) continue;
+      all++;
+      const k = p.status || "—";
+      c[k] = (c[k] || 0) + 1;
+    }
+    const keys = Object.keys(c).sort((a, b) => {
+      const ia = STATUS_ORDER.indexOf(a), ib = STATUS_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    return { all, list: keys.map((k) => [k, c[k]] as const) };
+  }, [projects, matchesExceptStatus]);
+
+  const shown = useMemo(() => projects.filter(matches), [projects, matches]);
+
+  const kpi = useMemo(
+    () => ({
+      total: shown.length,
+      complete: shown.filter((p) => p.complete).length,
+      missing: shown.filter((p) => p.evaluated && p.sheets.some((s) => s.state === "miss")).length,
+      area: shown.filter((p) => p.issues.includes("Area SF missing")).length,
+      noTracker: shown.filter((p) => p.issues.includes("Tracker missing")).length,
+      hours: shown.reduce((a, p) => a + p.totalHours, 0),
+    }),
+    [shown]
+  );
+
+  const sortKey = useCallback(
+    (p: ProjectView): number => {
+      switch (sort) {
+        case "no":
+          return -projNum(p.no);
+        case "updated":
+          return -(p.tracker?.modified ? new Date(p.tracker.modified).getTime() : 0);
+        case "hours":
+          return -p.totalHours;
+        case "area":
+          return -(p.tracker?.areaSf || 0);
+        case "issues":
+          return -p.issues.length;
+        case "added":
+        default:
+          return -(dateNum(p.added) || projNum(p.no) / 1e6);
+      }
+    },
+    [sort]
   );
 
   // Parents with their sub-projects (769 → 769-1, 769-2 …).
@@ -353,16 +521,33 @@ export default function TimeTrackingPage() {
     return top.map((p) => ({ p, kids: kids.get(p.no) || [] }));
   }, [projects]);
 
-  const filtering = filter !== "All" || search.trim() !== "";
+  const filtering =
+    status !== "All" || onlyIssues || source !== "all" || !!client || !!person || !!issue || !!updated || !!category || search.trim() !== "";
 
-  const visible = groups
+  const visibleAll = groups
     .map(({ p, kids }) => {
       const shownKids = kids.filter(matches);
       const selfMatch = matches(p);
       if (!selfMatch && shownKids.length === 0) return null;
-      return { p, kids, shownKids: filtering ? shownKids : kids };
+      // A group sorts by its best member.
+      const key = Math.min(sortKey(p), ...shownKids.map(sortKey));
+      return { p, kids, shownKids: filtering ? shownKids : kids, key };
     })
-    .filter(Boolean) as { p: ProjectView; kids: ProjectView[]; shownKids: ProjectView[] }[];
+    .filter(Boolean) as { p: ProjectView; kids: ProjectView[]; shownKids: ProjectView[]; key: number }[];
+  visibleAll.sort((a, b) => a.key - b.key || projNum(b.p.no) - projNum(a.p.no));
+  const visible = visibleAll.slice(0, limit);
+
+  function clearFilters() {
+    setStatus("All");
+    setOnlyIssues(false);
+    setSource("all");
+    setClient("");
+    setPerson("");
+    setIssue("");
+    setUpdated("");
+    setCategory("");
+    setSearch("");
+  }
 
   function Row({ p, child }: { p: ProjectView; child?: boolean }) {
     const isOpen = !!open[p.no];
@@ -390,10 +575,15 @@ export default function TimeTrackingPage() {
                 {p.name}
               </span>
             </div>
-            {!child && <div className="pl-5 text-xs text-[var(--muted)]">{p.client}</div>}
+            <div className="pl-5 text-xs text-[var(--muted)]">
+              {[!child ? p.client : null, p.added ? `added ${p.added}` : null].filter(Boolean).join(" · ")}
+            </div>
           </td>
           <td className="px-3 py-2.5">
             <StatusPill status={p.status} />
+            {statusesDisagree(p.status, p.projectStatus) && (
+              <div className="mt-1 text-[11px] text-[var(--faint)]">Projects page: {p.projectStatus}</div>
+            )}
           </td>
           <td className="px-3 py-2.5">{teamLine(p)}</td>
           <td className="whitespace-nowrap px-3 py-2.5">
@@ -428,7 +618,7 @@ export default function TimeTrackingPage() {
           </td>
           <td className="px-3 py-2.5">
             {t ? (
-              <SheetChips sheets={p.sheets} />
+              <SheetChips sheets={p.sheets} known={p.teamKnown} />
             ) : (
               <span className="text-xs text-[var(--muted)]">
                 {waiting
@@ -548,7 +738,7 @@ export default function TimeTrackingPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-wide">Time Tracking</h1>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Tijori Production Tracker status checked against each project&apos;s time tracker in Teams.
+            Every Tijori project, with its Production Tracker team and status, checked against its time tracker in Teams.
             {data?.trackersUpdatedAt && ` Trackers last read ${ago(data.trackersUpdatedAt, now)}`}
             {data?.tijoriUpdatedAt && `, Tijori ${ago(data.tijoriUpdatedAt, now)}.`}
           </p>
@@ -581,7 +771,7 @@ export default function TimeTrackingPage() {
       {data && projects.length > 0 && (
         <>
           <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
-            <Card title="Projects in Tijori tracker" value={projects.length} accent="blue" />
+            <Card title="Projects shown" value={kpi.total} accent="blue" hint={`${num(Math.round(kpi.hours))} man-hours logged`} />
             <Card title="Trackers complete" value={kpi.complete} accent="green" />
             <Card title="Entries missing" value={kpi.missing} accent="red" />
             <Card title="Area SF missing" value={kpi.area} accent="amber" />
@@ -589,37 +779,92 @@ export default function TimeTrackingPage() {
           </div>
 
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {FILTERS.map((f) => (
+            {[["All", statusChips.all] as const, ...statusChips.list].map(([k, n]) => (
               <button
-                key={f}
-                onClick={() => setFilter(f)}
+                key={k}
+                onClick={() => setStatus(k)}
                 className={`rounded-full border px-3 py-1.5 text-sm ${
-                  filter === f
+                  status === k
                     ? "border-[var(--accent)] text-[var(--text)]"
                     : "border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--text)]"
                 }`}
               >
-                {f}
-                <span className="num ml-1.5 text-[var(--faint)]">{counts[f] || 0}</span>
+                {k}
+                <span className="num ml-1.5 text-[var(--faint)]">{n}</span>
               </button>
             ))}
             <button
-              onClick={() => setFilter(filter === "issues" ? "All" : "issues")}
+              onClick={() => setOnlyIssues((v) => !v)}
+              aria-pressed={onlyIssues}
               className={`rounded-full border px-3 py-1.5 text-sm ${
-                filter === "issues"
+                onlyIssues
                   ? "border-[var(--red)] bg-[var(--red)]/10 text-[var(--red)]"
                   : "border-[var(--red)]/40 bg-[var(--surface)] text-[var(--red)]"
               }`}
             >
               Only with issues
-              <span className="num ml-1.5 opacity-70">{counts.issues}</span>
             </button>
+          </div>
+
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search project, client, person"
-              className="ml-auto w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]/50 md:w-72"
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 w-full md:w-64"
             />
+            <select value={source} onChange={(e) => setSource(e.target.value as typeof source)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50" aria-label="Where the project is in Tijori">
+              <option value="all">All Tijori projects</option>
+              <option value="active">Production Tracker (active)</option>
+              <option value="archive">Production Tracker archive</option>
+              <option value="projects">Not in Production Tracker</option>
+            </select>
+            <select value={client} onChange={(e) => setClient(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 max-w-[200px]" aria-label="Client">
+              <option value="">All clients</option>
+              {options.clients.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <select value={person} onChange={(e) => setPerson(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 max-w-[180px]" aria-label="Team member">
+              <option value="">Anyone on the team</option>
+              {options.people.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <select value={issue} onChange={(e) => setIssue(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50" aria-label="Issue">
+              <option value="">Any issue</option>
+              {options.issues.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <select value={updated} onChange={(e) => setUpdated(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50" aria-label="Tracker last updated">
+              <option value="">Tracker updated: any time</option>
+              <option value="7">Updated in the last 7 days</option>
+              <option value="30">Updated in the last 30 days</option>
+              <option value="older">Not updated for 30+ days</option>
+              <option value="none">No tracker</option>
+            </select>
+            {options.categories.length > 0 && (
+              <select value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 max-w-[170px]" aria-label="Category">
+                <option value="">All categories</option>
+                {options.categories.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            )}
+            <select value={sort} onChange={(e) => setSort(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)]/50 ml-auto" aria-label="Sort">
+              <option value="added">Sort: newest added</option>
+              <option value="no">Sort: project number</option>
+              <option value="updated">Sort: tracker updated</option>
+              <option value="hours">Sort: most man-hours</option>
+              <option value="area">Sort: largest area</option>
+              <option value="issues">Sort: most issues</option>
+            </select>
+            {filtering && (
+              <button onClick={clearFilters} className="px-2 py-2 text-sm text-[var(--accent)] hover:underline">
+                Clear filters
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)]">
@@ -655,6 +900,18 @@ export default function TimeTrackingPage() {
               </tbody>
             </table>
           </div>
+
+          {visibleAll.length > visible.length && (
+            <div className="mt-3 flex items-center justify-center gap-3 text-sm text-[var(--muted)]">
+              Showing {visible.length} of {visibleAll.length}
+              <button
+                onClick={() => setMore({ key: filterKey, n: limit + PAGE })}
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[var(--text)] hover:bg-[var(--surface-2)]"
+              >
+                Show {Math.min(PAGE, visibleAll.length - visible.length)} more
+              </button>
+            </div>
+          )}
 
           <div className="mt-3 flex flex-wrap gap-4 text-xs text-[var(--faint)]">
             <span>

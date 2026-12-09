@@ -61,9 +61,25 @@ export type TrackerFile = {
   error?: string | null;
 };
 
+// A row from Tijori's Projects page (every project, including ones that never
+// reached the Production Tracker).
+export type TijoriProject = {
+  no: string;
+  name?: string;
+  client?: string;
+  category?: string;
+  added?: string;
+  target?: string;
+  delivered?: string;
+  status?: string;
+};
+
 type TijoriStore = {
   updatedAt?: string;
-  rows: TijoriRow[];
+  rows: TijoriRow[]; // Production Tracker, Active tab
+  archiveRows: TijoriRow[]; // Production Tracker, Archive tab
+  projects: TijoriProject[]; // Projects page
+  projectsUpdatedAt?: string;
   details: Record<string, TijoriDetail>;
 };
 
@@ -79,7 +95,14 @@ const TRACKER_FILE = "tt-trackers.json";
 
 export async function getTijoriStore(): Promise<TijoriStore> {
   const s = await readJson<Partial<TijoriStore>>(TIJORI_FILE, {});
-  return { updatedAt: s.updatedAt, rows: s.rows || [], details: s.details || {} };
+  return {
+    updatedAt: s.updatedAt,
+    rows: s.rows || [],
+    archiveRows: s.archiveRows || [],
+    projects: s.projects || [],
+    projectsUpdatedAt: s.projectsUpdatedAt,
+    details: s.details || {},
+  };
 }
 
 export async function getTrackerStore(): Promise<TrackerStore> {
@@ -92,13 +115,11 @@ const str = (v: unknown, max = 400) =>
 const strList = (v: unknown, n = 40) =>
   Array.isArray(v) ? v.map((x) => str(x, 200)).filter(Boolean).slice(0, n) as string[] : [];
 
-export async function saveTijori(rowsIn: unknown, detailsIn: unknown) {
-  const store = await getTijoriStore();
-  if (Array.isArray(rowsIn) && rowsIn.length) {
-    store.rows = rowsIn
-      .filter((r) => r && typeof r.no === "string" && r.no.trim())
+function cleanRows(rowsIn: unknown[]): TijoriRow[] {
+  return rowsIn
+      .filter((r: any) => r && typeof r.no === "string" && r.no.trim())
       .slice(0, 3000)
-      .map((r) => ({
+      .map((r: any) => ({
         no: String(r.no).replace(/^#/, "").trim(),
         added: str(r.added, 40),
         client: str(r.client, 200),
@@ -115,7 +136,34 @@ export async function saveTijori(rowsIn: unknown, detailsIn: unknown) {
         mep: str(r.mep, 120),
         qc: str(r.qc, 120),
       }));
+}
+
+export async function saveProjects(projectsIn: unknown) {
+  const store = await getTijoriStore();
+  if (Array.isArray(projectsIn) && projectsIn.length) {
+    store.projects = projectsIn
+      .filter((p: any) => p && typeof p.project_no === "string" && p.project_no.trim())
+      .slice(0, 5000)
+      .map((p: any) => ({
+        no: String(p.project_no).replace(/^#/, "").trim(),
+        name: str(p.project_name, 300),
+        client: str(p.client, 200),
+        category: str(p.category, 120),
+        added: str(p.added, 40),
+        target: str(p.target, 40),
+        delivered: str(p.delivered, 40),
+        status: str(p.tijori_status, 60),
+      }));
+    store.projectsUpdatedAt = new Date().toISOString();
+    await writeJson(TIJORI_FILE, store);
   }
+  return { projects: store.projects.length };
+}
+
+export async function saveTijori(rowsIn: unknown, detailsIn: unknown, archiveIn?: unknown) {
+  const store = await getTijoriStore();
+  if (Array.isArray(rowsIn) && rowsIn.length) store.rows = cleanRows(rowsIn);
+  if (Array.isArray(archiveIn) && archiveIn.length) store.archiveRows = cleanRows(archiveIn);
   if (Array.isArray(detailsIn)) {
     for (const d of detailsIn) {
       if (!d || typeof d.no !== "string") continue;
@@ -141,7 +189,11 @@ export async function saveTijori(rowsIn: unknown, detailsIn: unknown) {
   }
   store.updatedAt = new Date().toISOString();
   await writeJson(TIJORI_FILE, store);
-  return { rows: store.rows.length, details: Object.keys(store.details).length };
+  return {
+    rows: store.rows.length,
+    archive: store.archiveRows.length,
+    details: Object.keys(store.details).length,
+  };
 }
 
 function cleanSheet(s: any): TrackerSheet | null {
@@ -240,7 +292,7 @@ function sheetKeyOf(name: string): SheetKey | null {
   return null;
 }
 
-const ACTIVE = ["in production", "production done", "delivered"];
+const ACTIVE = ["in production", "production done", "delivered", "completed", "overdue"];
 const STALE_DAYS = 14;
 
 const assigned = (v?: string) =>
@@ -283,6 +335,13 @@ export type ProjectView = {
   name?: string;
   client?: string;
   status?: string;
+  projectStatus?: string; // status on Tijori's Projects page
+  source: "active" | "archive" | "projects";
+  teamKnown: boolean;
+  category?: string;
+  added?: string;
+  target?: string;
+  deliveredOn?: string;
   platforms?: string[];
   team: { arch?: string; mep?: string; qc?: string; pm?: string };
   tijoriArea?: string;
@@ -311,7 +370,51 @@ export type ProjectView = {
 
 export async function buildTimeTracking() {
   const [tj, tr] = await Promise.all([getTijoriStore(), getTrackerStore()]);
-  const rows = tj.rows;
+
+  // One list of every Tijori project. The Projects page gives the full list
+  // (dates, category); the Production Tracker (Archive, then Active) adds the
+  // team and production status wherever it has the project.
+  type Merged = TijoriRow & {
+    source: "active" | "archive" | "projects";
+    projectStatus?: string;
+    category?: string;
+    deliveredOn?: string;
+    teamKnown: boolean;
+  };
+  const merged = new Map<string, Merged>();
+  for (const p of tj.projects) {
+    merged.set(p.no, {
+      no: p.no,
+      name: p.name,
+      client: p.client,
+      added: p.added,
+      target: p.target,
+      status: p.status,
+      projectStatus: p.status,
+      category: p.category,
+      deliveredOn: p.delivered,
+      source: "projects",
+      teamKnown: false,
+    });
+  }
+  const overlay = (r: TijoriRow, source: "active" | "archive") => {
+    const prev = merged.get(r.no);
+    const clean = Object.fromEntries(
+      Object.entries(r).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length))
+    ) as TijoriRow;
+    merged.set(r.no, {
+      ...(prev || { teamKnown: true, source }),
+      ...clean,
+      projectStatus: prev?.projectStatus,
+      category: prev?.category,
+      deliveredOn: prev?.deliveredOn,
+      source,
+      teamKnown: true,
+    } as Merged);
+  };
+  for (const r of tj.archiveRows) overlay(r, "archive");
+  for (const r of tj.rows) overlay(r, "active");
+  const rows = [...merged.values()];
   const byNo = new Map(rows.map((r) => [r.no, r]));
 
   // Code (e.g. SC14) -> sub-project number, per parent.
@@ -377,7 +480,7 @@ export async function buildTimeTracking() {
     const evaluated = ACTIVE.includes(status.toLowerCase()) && !(isParent && !t);
 
     const team = {
-      pm: d?.team?.pm?.join(", ") || r.pm,
+      pm: d?.team?.pm?.join(", ") || (assigned(r.pm) ? r.pm : undefined),
       arch: d?.team?.arch?.join(", ") || (assigned(r.arch) ? r.arch : undefined),
       mep: d?.team?.mep?.join(", ") || (assigned(r.mep) ? r.mep : undefined),
       qc: d?.team?.qc?.join(", ") || (assigned(r.qc) ? r.qc : undefined),
@@ -385,7 +488,10 @@ export async function buildTimeTracking() {
 
     const delText = ((d?.deliverables || []).join(" ") + " " + (d?.deliverablesNotes || "")).toLowerCase();
     const no2d = /no 2d|no two[- ]d/.test(delText);
-    const why: Record<SheetKey, string | null> = {
+    // Projects that never reached the Production Tracker have no team on
+    // record, so no sheet can be called "needed" for them.
+    const known = r.teamKnown || !!d;
+    const whyAll: Record<SheetKey, string | null> = {
       pc: "Point cloud alignment is part of every project",
       arch: team.arch
         ? `Arch team in Tijori: ${team.arch}`
@@ -408,6 +514,9 @@ export async function buildTimeTracking() {
           : null,
       qc: team.qc ? `QC in Tijori: ${team.qc}` : null,
     };
+    const why: Record<SheetKey, string | null> = known
+      ? whyAll
+      : { pc: null, arch: null, mep: null, dwg: null, pdf: null, qc: null };
 
     const sheets: SheetView[] = SHEET_KEYS.map((key) => {
       const matches = (t?.sheets || []).filter((s) => sheetKeyOf(s.name) === key);
@@ -470,6 +579,13 @@ export async function buildTimeTracking() {
       name: r.name,
       client: r.client,
       status,
+      projectStatus: r.projectStatus,
+      source: r.source,
+      teamKnown: known,
+      category: r.category,
+      added: r.added,
+      target: r.target,
+      deliveredOn: r.deliveredOn || r.lastDelivered,
       platforms: r.platforms,
       team,
       tijoriArea: d?.approxArea && d.approxArea !== "—" ? d.approxArea : undefined,
@@ -501,6 +617,7 @@ export async function buildTimeTracking() {
 
   return {
     tijoriUpdatedAt: tj.updatedAt,
+    projectsUpdatedAt: tj.projectsUpdatedAt,
     trackersUpdatedAt: tr.updatedAt,
     lastScanAt: tr.lastScanAt,
     scan: tr.scan,
