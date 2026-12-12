@@ -147,17 +147,6 @@ export default function IvionPage() {
         .sort((a, b) => Date.parse(b.d.processedAt!) - Date.parse(a.d.processedAt!)),
     [sites, now]
   );
-  const recentGroups = useMemo(() => {
-    const m = new Map<string, { s: Site; items: Dataset[]; latest: number; fresh: number }>();
-    for (const { s, d } of recent) {
-      const g = m.get(s.name) || { s, items: [], latest: 0, fresh: 0 };
-      g.items.push(d);
-      g.latest = Math.max(g.latest, Date.parse(d.processedAt!));
-      if (fresh(d.firstSeen, now)) g.fresh++;
-      m.set(s.name, g);
-    }
-    return [...m.values()].sort((a, b) => b.latest - a.latest);
-  }, [recent, now]);
   const pendingList = useMemo(() => sites.flatMap((s) => pendingUploads(s).map((u) => ({ s, u }))), [sites]);
   const newSites = useMemo(() => sites.filter((s) => isNew(s, now)), [sites, now]);
 
@@ -287,60 +276,60 @@ export default function IvionPage() {
             </Section>
 
             <Section title="Uploaded, not processed yet" count={pendingList.length} empty="Every uploaded dataset has been processed.">
-              {pendingList.map(({ s, u }) => (
-                <Row key={s.name + u.name} s={s} line={u.name} right={fresh(u.firstSeen, now) ? <Pill tone="blue">New</Pill> : <span className="num whitespace-nowrap text-xs text-[var(--muted)]">{when(u.recordedAt)}</span>} sub={`recorded ${when(u.recordedAt)}${u.panoramas ? ` · ${u.panoramas} panoramas` : ""}${u.size ? ` · ${u.size}` : ""}${u.status ? ` · ${u.status}` : ""}`} />
-              ))}
+              <Grouped
+                rows={pendingList.map(({ s, u }) => ({ s, key: u.name, at: u.recordedAt, isNew: fresh(u.firstSeen, now), panoramas: Number(u.panoramas) || 0 }))}
+                id="up"
+                open={openGroup}
+                setOpen={setOpenGroup}
+                render={(r) => {
+                  const u = pendingUploads(r.s).find((x) => x.name === r.key)!;
+                  return (
+                    <DatasetLine name={u.name} isNew={r.isNew} pill={<Pill tone="amber">{u.status || "Not processed"}</Pill>}>
+                      recorded {when(u.recordedAt)}
+                      {u.panoramas ? ` · ${u.panoramas} panoramas` : ""}
+                      {u.size ? ` · ${u.size}` : ""}
+                    </DatasetLine>
+                  );
+                }}
+              />
             </Section>
 
             <Section title="Processed, not in dataset management yet" count={waitingList.length} empty="Every processed dataset has been added.">
-              {waitingList.map(({ s, d }) => (
-                <Row key={s.name + d.name} s={s} line={d.name} right={<Pill tone="red">{d.status}</Pill>} sub={`processed ${when(d.processedAt)}${d.panoramas ? ` · ${d.panoramas} panoramas` : ""}${d.size ? ` · ${d.size}` : ""}`} />
-              ))}
+              <Grouped
+                rows={waitingList.map(({ s, d }) => ({ s, key: d.name, at: d.processedAt, isNew: fresh(d.firstSeen, now), panoramas: Number(d.panoramas) || 0 }))}
+                id="wait"
+                open={openGroup}
+                setOpen={setOpenGroup}
+                render={(r) => {
+                  const d = waiting(r.s).find((x) => x.name === r.key)!;
+                  return (
+                    <DatasetLine name={d.name} isNew={r.isNew} pill={<Pill tone="red">{d.status}</Pill>}>
+                      recorded {capWhen(d.capturedAt)} · processed {when(d.processedAt)}
+                      {d.panoramas ? ` · ${d.panoramas} panoramas` : ""}
+                      {d.size ? ` · ${d.size}` : ""}
+                    </DatasetLine>
+                  );
+                }}
+              />
             </Section>
 
-            <Section title="Recently processed (7 days)" count={recentGroups.length} empty="Nothing processed in the last 7 days.">
-              {recentGroups.map((g) => {
-                const isOpen = openGroup === g.s.name;
-                const pano = g.items.reduce((a, d) => a + (Number(d.panoramas) || 0), 0);
-                return (
-                  <div key={g.s.name}>
-                    <button type="button" onClick={() => setOpenGroup(isOpen ? null : g.s.name)} aria-expanded={isOpen} className="block w-full px-4 py-3 text-left hover:bg-[var(--surface-2)]">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          {isOpen ? <ChevronDown size={14} className="shrink-0 text-[var(--faint)]" /> : <ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />}
-                          <SiteName s={g.s} />
-                        </span>
-                        <span className="num whitespace-nowrap text-xs text-[var(--muted)]">{when(new Date(g.latest).toISOString())}</span>
-                      </div>
-                      <p className="mt-0.5 pl-5 text-xs text-[var(--muted)]">
-                        {g.items.length} dataset{g.items.length === 1 ? "" : "s"}
-                        {pano ? ` · ${num(pano)} panoramas` : ""}
-                        {g.fresh ? <span className="ml-2 text-[var(--accent)]">{g.fresh} new</span> : null}
-                      </p>
-                    </button>
-                    {isOpen && (
-                      <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--bg)]/40 pl-9 pr-4 text-xs">
-                        {g.items.map((d) => (
-                          <li key={d.name} className="py-2">
-                            <div className="flex justify-between gap-2">
-                              <span className="truncate" title={d.name}>{d.name}</span>
-                              <span className="flex shrink-0 gap-1">
-                                {fresh(d.firstSeen, now) && <Pill tone="blue">New</Pill>}
-                                <Pill tone={d.status === "ADDED" ? "green" : "red"}>{d.status === "ADDED" ? "Added" : d.status}</Pill>
-                              </span>
-                            </div>
-                            <span className="text-[var(--faint)]">
-                              recorded {capWhen(d.capturedAt)} · processed {when(d.processedAt)}
-                              {d.panoramas ? ` · ${d.panoramas} panoramas` : ""}
-                              {d.size ? ` · ${d.size}` : ""}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                );
-              })}
+            <Section title="Recently processed (7 days)" count={recent.length} empty="Nothing processed in the last 7 days.">
+              <Grouped
+                rows={recent.map(({ s, d }) => ({ s, key: d.name, at: d.processedAt, isNew: fresh(d.firstSeen, now), panoramas: Number(d.panoramas) || 0 }))}
+                id="recent"
+                open={openGroup}
+                setOpen={setOpenGroup}
+                render={(r) => {
+                  const d = (r.s.detail?.processed || []).find((x) => x.name === r.key)!;
+                  return (
+                    <DatasetLine name={d.name} isNew={r.isNew} pill={<Pill tone={d.status === "ADDED" ? "green" : "red"}>{d.status === "ADDED" ? "Added" : d.status}</Pill>}>
+                      recorded {capWhen(d.capturedAt)} · processed {when(d.processedAt)}
+                      {d.panoramas ? ` · ${d.panoramas} panoramas` : ""}
+                      {d.size ? ` · ${d.size}` : ""}
+                    </DatasetLine>
+                  );
+                }}
+              />
             </Section>
 
             <Section title="New sites (last 24 h)" count={newSites.length} empty="No new sites since the last day.">
@@ -508,6 +497,71 @@ function Section({ title, count, empty, children }: { title: string; count: numb
         {count ? children : <p className="px-4 py-6 text-sm text-[var(--faint)]">{empty}</p>}
       </div>
     </Panel>
+  );
+}
+
+type GRow = { s: Site; key: string; at?: string | null; isNew: boolean; panoramas: number };
+
+// Datasets grouped by project: one line per project, opened to list them.
+function Grouped({ rows, id, open, setOpen, render }: { rows: GRow[]; id: string; open: string | null; setOpen: (v: string | null) => void; render: (r: GRow) => React.ReactNode }) {
+  const groups = new Map<string, { s: Site; rows: GRow[]; latest: number }>();
+  for (const r of rows) {
+    const g = groups.get(r.s.name) || { s: r.s, rows: [], latest: 0 };
+    g.rows.push(r);
+    g.latest = Math.max(g.latest, r.at ? Date.parse(r.at) : 0);
+    groups.set(r.s.name, g);
+  }
+  const list = [...groups.values()].sort((a, b) => b.latest - a.latest);
+  return (
+    <>
+      {list.map((g) => {
+        const k = `${id}:${g.s.name}`;
+        const isOpen = open === k;
+        const pano = g.rows.reduce((a, r) => a + r.panoramas, 0);
+        const nNew = g.rows.filter((r) => r.isNew).length;
+        const items = [...g.rows].sort((a, b) => Date.parse(b.at || "0") - Date.parse(a.at || "0"));
+        return (
+          <div key={k}>
+            <button type="button" onClick={() => setOpen(isOpen ? null : k)} aria-expanded={isOpen} className="block w-full px-4 py-3 text-left hover:bg-[var(--surface-2)]">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {isOpen ? <ChevronDown size={14} className="shrink-0 text-[var(--faint)]" /> : <ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />}
+                  <SiteName s={g.s} />
+                </span>
+                <span className="num whitespace-nowrap text-xs text-[var(--muted)]">{g.latest ? when(new Date(g.latest).toISOString()) : "—"}</span>
+              </div>
+              <p className="mt-0.5 pl-5 text-xs text-[var(--muted)]">
+                {g.rows.length} dataset{g.rows.length === 1 ? "" : "s"}
+                {pano ? ` · ${num(pano)} panoramas` : ""}
+                {nNew ? <span className="ml-2 text-[var(--accent)]">{nNew} new</span> : null}
+              </p>
+            </button>
+            {isOpen && (
+              <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--bg)]/40 pl-9 pr-4 text-xs">
+                {items.map((r) => (
+                  <li key={r.key} className="py-2">{render(r)}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function DatasetLine({ name, isNew, pill, children }: { name: string; isNew: boolean; pill: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <>
+      <div className="flex justify-between gap-2">
+        <span className="truncate" title={name}>{name}</span>
+        <span className="flex shrink-0 gap-1">
+          {isNew && <Pill tone="blue">New</Pill>}
+          {pill}
+        </span>
+      </div>
+      <span className="text-[var(--faint)]">{children}</span>
+    </>
   );
 }
 

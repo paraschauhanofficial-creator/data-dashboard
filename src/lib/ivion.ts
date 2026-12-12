@@ -147,7 +147,7 @@ export async function saveIvionSite(d: Record<string, unknown>) {
     units: str(t.units, 30),
     percent: typeof t.percent === "number" ? Math.max(0, Math.min(100, t.percent)) : null,
   }));
-  const processed = (Array.isArray(d.processed) ? d.processed : []).slice(0, 200).map((p: Record<string, unknown>) => ({
+  const processed = (Array.isArray(d.processed) ? d.processed : []).slice(0, 400).map((p: Record<string, unknown>) => ({
     name: str(p.name, 300) || "",
     status: (str(p.status, 40) || "").toUpperCase(),
     processedAt: iso(p.processedAt),
@@ -156,7 +156,7 @@ export async function saveIvionSite(d: Record<string, unknown>) {
     size: str(p.size, 30),
     units: str(p.units, 30),
   }));
-  const uploads = (Array.isArray(d.uploads) ? d.uploads : []).slice(0, 200).map((u: Record<string, unknown>) => ({
+  const uploads = (Array.isArray(d.uploads) ? d.uploads : []).slice(0, 400).map((u: Record<string, unknown>) => ({
     name: str(u.name, 300) || "",
     status: (str(u.status, 40) || "").toUpperCase(),
     recordedAt: iso(u.recordedAt),
