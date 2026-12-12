@@ -27,6 +27,26 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  // Run part 2 (channels, members, trackers) again for a request that
+  // stopped after its team was made. Channels already there are reused.
+  if (typeof b.retry === "string") {
+    const jobs = await getJobs();
+    const j = jobs.find((x) => x.id === b.retry);
+    if (!j || j.status !== "failed") return NextResponse.json({ error: "Nothing to retry." }, { status: 400 });
+    if (jobs.some((x) => x.no === j.no && x.id !== j.id && !["done", "failed"].includes(x.status))) {
+      return NextResponse.json({ error: "This project already has a request in progress." }, { status: 409 });
+    }
+    j.status = "channels";
+    j.kind = "channel";
+    j.teamMembers = [];
+    j.result = emptyResult();
+    j.startedAt = undefined;
+    j.updatedAt = new Date().toISOString();
+    j.step = "Trying the channels again: waiting for SyncHub in your main profile";
+    j.log = [...j.log, `${new Date().toISOString().slice(11, 19)} Trying the channels again`].slice(-60);
+    await saveJobs(jobs);
+    return NextResponse.json({ ok: true, job: viewOf(j) });
+  }
   const no = str(b.no, 20);
   const teamName = str(b.teamName, 120);
   const kind = b.kind === "parent" ? "parent" : b.kind === "channel" ? "channel" : "single";

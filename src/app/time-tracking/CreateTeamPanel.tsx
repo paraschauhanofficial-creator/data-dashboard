@@ -345,6 +345,30 @@ export function TeamJobLine({ job }: { job: TeamJobView }) {
   );
 }
 
+// The team exists but part 2 stopped: run the channels, members and
+// trackers again (channels already there are reused, people already in are skipped).
+function RetryChannels({ id }: { id: string }) {
+  const [state, setState] = useState<"" | "busy" | "asked" | string>("");
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <Button
+        disabled={state === "busy" || state === "asked"}
+        onClick={async () => {
+          setState("busy");
+          const res = await authFetch("/api/teams-create", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ retry: id }) });
+          const d = res ? await res.json().catch(() => ({})) : {};
+          setState(res && res.ok ? "asked" : d.error || "Could not retry");
+        }}
+      >
+        {state === "asked" ? "Asked SyncHub to try again" : "Try the channels again"}
+      </Button>
+      <span className="text-xs text-[var(--muted)]">
+        {state && state !== "busy" && state !== "asked" ? state : "The team stays as it is; SyncHub in your main profile finishes the channels, members and Time Tracker."}
+      </span>
+    </div>
+  );
+}
+
 // The full report of a request: every person not added, and why.
 export function TeamJobReport({ job }: { job: TeamJobView & { log?: string[] } }) {
   const r = job.result;
@@ -373,6 +397,7 @@ export function TeamJobReport({ job }: { job: TeamJobView & { log?: string[] } }
       {r && r.added.length > 0 && (
         <p className="mt-2 text-xs text-[var(--muted)]">Added: {r.added.length} people</p>
       )}
+      {job.status === "failed" && (job.log || []).some((l) => /Team created|Trying the channels again/.test(l)) && <RetryChannels id={job.id} />}
       {job.log && job.log.length > 0 && (
         <details className="mt-2 text-xs text-[var(--muted)]">
           <summary className="cursor-pointer">Steps</summary>
