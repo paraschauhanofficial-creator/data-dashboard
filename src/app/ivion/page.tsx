@@ -47,9 +47,14 @@ const ago = (iso?: string | null, now = Date.now()) => {
 };
 const when = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+// Dataset management's Task manager keeps finished jobs; they start with IVION's icon name.
+const DM_DONE = /^(check_circle|check|done|task_alt|error|cancel|highlight_off|block)\w*\b/i;
+const DM_FAILED = /^(error|cancel|highlight_off|block)/i;
+const dmRunning = (s: Site) => (s.detail?.bundleTasks || []).filter((x) => !DM_DONE.test(x));
+const dmText = (x: string) => x.replace(/^[a-z_]+\s+/, "");
 const running = (t: Task) => !!t.status && !DONE.test(t.status);
 const siteUrl = (s: Site) => (s.detail?.id ? `${IVION}/?site=${s.detail.id}` : IVION);
-const busy = (s: Site) => (s.detail?.tasks || []).some(running) || (s.detail?.bundleTasks || []).length > 0;
+const busy = (s: Site) => (s.detail?.tasks || []).some(running) || dmRunning(s).length > 0;
 const unloaded = (s: Site) => (s.detail?.bundles || []).filter((b) => b.loaded === false);
 const waiting = (s: Site) => (s.detail?.processed || []).filter((d) => d.status && d.status !== "ADDED");
 const pendingUploads = (s: Site) => (s.detail?.uploads || []).filter((u) => !u.processed);
@@ -133,7 +138,7 @@ export default function IvionPage() {
         .sort((a, b) => Date.parse(b.t.startedAt || "0") - Date.parse(a.t.startedAt || "0")),
     [sites]
   );
-  const dmTasks = useMemo(() => sites.filter((s) => (s.detail?.bundleTasks || []).length), [sites]);
+  const dmTasks = useMemo(() => sites.filter((s) => dmRunning(s).length), [sites]);
   const waitingList = useMemo(() => sites.flatMap((s) => waiting(s).map((d) => ({ s, d }))), [sites]);
   const recent = useMemo(
     () =>
@@ -272,11 +277,11 @@ export default function IvionPage() {
                     <Pill tone="blue">Dataset management</Pill>
                   </div>
                   <ul className="mt-1 space-y-0.5 text-xs text-[var(--muted)]">
-                    {(s.detail?.bundleTasks || []).slice(0, 6).map((x, i) => (
-                      <li key={i} className="truncate">{x}</li>
+                    {dmRunning(s).slice(0, 6).map((x, i) => (
+                      <li key={i} className="truncate">{dmText(x)}</li>
                     ))}
                   </ul>
-                  <Bar pct={pctIn((s.detail?.bundleTasks || []).join(" "))} tone="accent" />
+                  <Bar pct={pctIn(dmRunning(s).join(" "))} tone="accent" />
                 </div>
               ))}
             </Section>
@@ -712,9 +717,16 @@ function SiteDetail({ s, now, onLink }: { s: Site; now: number; onLink: () => vo
                 </li>
               ))}
               {!!d.unbundled && <li className="py-1.5 text-[var(--amber)]">{d.unbundled} datasets without a bundle</li>}
-              {(d.bundleTasks || []).map((x, i) => (
-                <li key={"t" + i} className="py-1 text-[var(--amber)]">{x}</li>
-              ))}
+              {(d.bundleTasks || []).map((x, i) => {
+                const done = DM_DONE.test(x);
+                const failed = DM_FAILED.test(x);
+                return (
+                  <li key={"t" + i} className="flex justify-between gap-2 py-1.5">
+                    <span className="truncate text-[var(--muted)]" title={dmText(x)}>{dmText(x)}</span>
+                    <Pill tone={failed ? "red" : done ? "green" : "amber"}>{failed ? "Failed" : done ? "Done" : "Running"}</Pill>
+                  </li>
+                );
+              })}
             </Mini>
           </div>
         </>
