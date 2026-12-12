@@ -1,8 +1,10 @@
 "use client";
 
 import Button from "@/components/ui/Button";
-import Card from "@/components/ui/Card";
 import { Eye, Plus } from "lucide-react";
+import { authFetch } from "@/lib/auth-fetch";
+import { Donut } from "@/components/dashboard/Charts";
+import { Overview, Panel, type Summary } from "@/components/dashboard/Overview";
 import { PageShell, PageLoading } from "@/components/ui/Page";
 import Modal from "@/components/ui/Modal";
 import Name from "@/components/ui/Name";
@@ -20,9 +22,25 @@ export default function Home() {
   const [client, setClient] = useState("");
   const [projectName, setProjectName] = useState("");
   const router = useRouter();
+  const [sum, setSum] = useState<Summary | null>(null);
 
   useEffect(() => {
     checkAuth();
+  }, []);
+
+  // The summary of Tijori, Teams and IVION; refreshed every minute.
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const res = await authFetch("/api/dashboard").catch(() => null);
+      if (res && res.ok && alive) setSum(await res.json());
+    };
+    load();
+    const id = setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
   }, []);
 
   async function checkAuth() {
@@ -99,7 +117,6 @@ export default function Home() {
       !p.deleted_from_ivion
   ).length;
 
-  const openTasks = pendingAlignment + pendingQc + pendingIvionDeletion;
 
   const queueItems: any[] = [];
 
@@ -162,7 +179,6 @@ export default function Home() {
     }
   });
 
-  const deg = (n: number) => (n * 360) / Math.max(openTasks, 1);
   const legend = [
     { label: "Revit alignment", value: pendingAlignment, color: "var(--amber)" },
     { label: "Scan QC", value: pendingQc, color: "var(--accent)" },
@@ -187,82 +203,14 @@ export default function Home() {
         </Button>
       }
     >
-        {/* KPIs */}
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
-          <div className="col-span-2 xl:col-span-1">
-            <Card title="Active projects" value={projects.length} accent="blue" />
-          </div>
-          <Card title="Active on IVION" value={activeOnIvion} accent="green" />
-          <Card
-            title="Pending Revit alignment"
-            value={pendingAlignment}
-            accent="amber"
-          />
-          <Card title="Pending scan QC" value={pendingQc} accent="amber" />
-          <Card
-            title="Pending IVION deletion"
-            value={pendingIvionDeletion}
-            accent="red"
-          />
-        </div>
+        <Overview sum={sum} />
 
-        {/* Panels */}
-        <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-5">
-          {/* Task distribution */}
-          <div className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 md:p-6 xl:col-span-2 xl:h-[480px]">
-            <h2 className="text-sm font-semibold text-[var(--text)]">
-              Open task distribution
-            </h2>
-
-            <div className="flex flex-1 flex-col items-center justify-center">
-              <div className="relative flex items-center justify-center">
-                <div
-                  className="h-44 w-44 rounded-full md:h-52 md:w-52"
-                  style={{
-                    background: `conic-gradient(
-                      var(--amber) 0 ${deg(pendingAlignment)}deg,
-                      var(--accent) ${deg(pendingAlignment)}deg ${deg(
-                      pendingAlignment + pendingQc
-                    )}deg,
-                      var(--red) ${deg(
-                        pendingAlignment + pendingQc
-                      )}deg 360deg
-                    )`,
-                  }}
-                >
-                  <div className="h-full w-full scale-[0.74] rounded-full bg-[var(--surface)]" />
-                </div>
-
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="num text-4xl font-semibold">{openTasks}</span>
-                  <span className="mt-1 text-xs text-[var(--muted)]">
-                    open tasks
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-8 w-full max-w-xs space-y-3">
-                {legend.map((l) => (
-                  <div
-                    key={l.label}
-                    className="flex items-center justify-between text-sm"
-                  >
-                    <span className="flex items-center gap-2 text-[var(--muted)]">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: l.color }}
-                      />
-                      {l.label}
-                    </span>
-                    <span className="num text-[var(--text)]">{l.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Active queue */}
-          <div className="flex max-h-[560px] flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 md:p-6 xl:col-span-3 xl:h-[480px]">
+        {/* The Revit / data pipeline (from the Projects list) */}
+        <section className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <Panel title="Data pipeline" sub="Revit alignment, scan QC and IVION clean-up, from the Projects list" href="/data">
+            <Donut slices={legend.map((l) => ({ ...l, href: "/data" }))} unit="open tasks" />
+          </Panel>
+          <div className="flex max-h-[560px] flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 md:p-6 xl:h-[440px]">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-semibold">Active queue</h2>
               <span className="num text-xs text-[var(--muted)]">
@@ -336,7 +284,7 @@ export default function Home() {
               })}
             </div>
           </div>
-        </div>
+        </section>
 
       <Modal
         open={showModal}
@@ -361,3 +309,4 @@ export default function Home() {
     </PageShell>
   );
 }
+
