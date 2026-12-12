@@ -81,7 +81,7 @@ export async function GET(req: Request) {
     if (url.searchParams.get("claim") !== "1") {
       // What is waiting, and for which account.
       const waiting = jobs.filter((j) => j.status === "create" || j.status === "channels");
-      return NextResponse.json({ waiting: waiting.map((j) => ({ id: j.id, account: accountFor(j.status) })) });
+      return NextResponse.json({ waiting: waiting.map((j) => ({ id: j.id, account: accountFor(j.status), status: j.status })) });
     }
     const job = jobs.find((j) => (j.status === "create" || j.status === "channels") && accountFor(j.status) === account);
     if (!job) return NextResponse.json({ job: null });
