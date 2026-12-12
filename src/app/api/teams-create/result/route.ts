@@ -26,6 +26,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  // A run that was marked stopped (it went quiet) can still finish: take the
+  // part it reports (creating / adding) instead of the "failed" mark.
+  if (job.status === "failed" && b.ok && (b.stage === "creating" || b.stage === "adding")) job.status = b.stage;
   const r = job.result || emptyResult();
   job.result = {
     added: merge(r.added, names(b.added)),
@@ -33,7 +36,7 @@ export async function POST(req: Request) {
     notFound: merge(r.notFound, names(b.notFound)),
     ambiguous: merge(r.ambiguous, names(b.ambiguous)),
     failed: merge(r.failed, names(b.failed)),
-    error: b.ok ? r.error : String(b.error || "Failed").slice(0, 300),
+    error: b.ok ? undefined : String(b.error || "Failed").slice(0, 300),
   };
   if (!b.ok) {
     job.status = "failed";
