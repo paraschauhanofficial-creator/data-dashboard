@@ -13,7 +13,7 @@ export type TeamChannel = { key: string; name: string; on: boolean; members: Tea
 export type TeamPlan = {
   no: string;
   teamName: string;
-  kind: "single" | "parent";
+  kind: "single" | "parent" | "channel"; // channel: a sub-project's channel in its parent's team
   teamMembers: TeamPerson[];
   channels: TeamChannel[];
 };
@@ -207,6 +207,32 @@ export function defaultPlan(p: { no: string; name?: string; client?: string; tea
     kind,
     teamMembers: mergePeople([...TEAM_DEFAULTS]),
     channels,
+  };
+}
+
+// A sub-project added later: its private channel in the parent's team.
+export function subChannelPlan(s: Sub & { teamName: string }): TeamPlan {
+  const sa = splitNames(s.team.arch);
+  const sm = splitNames(s.team.mep);
+  const sq = splitNames(s.team.qc);
+  return {
+    no: s.no,
+    teamName: s.teamName,
+    kind: "channel",
+    teamMembers: [],
+    channels: [
+      {
+        key: "sub:" + s.no,
+        name: `${s.no} - ${s.name || ""}`.trim().replace(/\s+-\s*$/, ""),
+        on: true,
+        members: mergePeople([
+          ...MODELING_DEFAULTS,
+          ...tagged(sa, "owner", "Tijori Arch manager"),
+          ...tagged(sm, "owner", "Tijori MEP manager"),
+          ...tagged(sq, "owner", "Tijori QC"),
+        ]).filter((x) => !US_PEOPLE.some((u) => samePerson(u, x.name))),
+      },
+    ],
   };
 }
 

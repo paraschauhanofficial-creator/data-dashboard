@@ -6,7 +6,7 @@ import { CREATOR_ACCOUNT, MAIN_ACCOUNT, type TeamPerson, type TeamJobView } from
 // ("channels") by SyncHub in the main profile.
 
 export type TeamJob = TeamJobView & {
-  kind: "single" | "parent";
+  kind: "single" | "parent" | "channel";
   teamMembers: TeamPerson[];
   channels: { name: string; members: TeamPerson[] }[];
   startedAt?: string;

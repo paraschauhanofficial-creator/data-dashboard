@@ -385,6 +385,8 @@ export type ProjectView = {
   // The project's own team in Teams (P-<number>-…): active, archived, or no
   // team found. Sub-projects (769-36) go by the parent's team (P-769-…).
   teamState: ProjectTeamState;
+  // The active team's name in Teams (the parent's team for a sub-project).
+  teamName?: string;
 };
 
 export type ProjectTeamState = "active" | "archived" | "none" | "unknown";
@@ -527,6 +529,12 @@ export async function buildTimeTracking() {
 
   const now = Date.now();
   const activeTeams = tr.activeTeams?.names?.length ? tr.activeTeams.names : null;
+  // Number → active team name, e.g. "769" → "P-769-Edge Inference- Sites Portfolio".
+  const activeTeamName = new Map<string, string>();
+  for (const n of activeTeams || []) {
+    const k = teamNumber(n);
+    if (k && (!activeTeamName.has(k) || n.length > activeTeamName.get(k)!.length)) activeTeamName.set(k, n);
+  }
   const numbers = (list: string[]) =>
     new Set(list.map(teamNumber).filter((x): x is string => !!x));
   const teamNos = activeTeams
@@ -697,6 +705,7 @@ export async function buildTimeTracking() {
       complete: checked && !!t && issues.length === 0,
       pendingRead: !t && !trackersReady,
       teamState: projectTeamStateOf(r.no, teamNos),
+      teamName: activeTeamName.get(r.no) || activeTeamName.get(r.no.split("-")[0]),
     };
   });
 

@@ -11,7 +11,7 @@ import { PageShell } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox, fieldClass } from "@/components/ui/Controls";
 import Name from "@/components/ui/Name";
 import Card from "@/components/ui/Card";
-import CreateTeamPanel, { TeamJobLine, TeamJobReport, startPlan, type PanelPlan } from "./CreateTeamPanel";
+import CreateTeamPanel, { TeamJobLine, TeamJobReport, startChannelPlan, startPlan, type PanelPlan } from "./CreateTeamPanel";
 import type { TeamJobView } from "@/lib/teams-create-defaults";
 
 type SheetKey = "pc" | "arch" | "mep" | "dwg" | "pdf" | "qc";
@@ -62,6 +62,7 @@ type ProjectView = {
   stale: boolean;
   complete: boolean;
   teamState?: "active" | "archived" | "none" | "unknown";
+  teamName?: string;
 };
 type Payload = {
   tijoriUpdatedAt?: string;
@@ -736,6 +737,20 @@ export default function TimeTrackingPage() {
   }, [loadTeamJobs, teamJobsActive]);
   const jobFor = (no: string) => [...teamJobs].reverse().find((j) => j.no === no);
 
+  // A sub-project (769-40) whose parent's team exists in Teams but whose own
+  // tracker isn't there yet: its channel may not be made. ("517-1" with its
+  // own team P-517-1-… is a project, not a sub-project.)
+  const needsSubChannel = (p: ProjectView) => {
+    if (!p.no.includes("-") || p.teamState !== "active" || !p.teamName) return false;
+    const m = /^\s*P\s*-?\s*(\d+(?:-\d+(?=\s*-|\s*$))?)/i.exec(p.teamName);
+    return !!m && m[1] !== p.no && !p.tracker && !p.pendingRead;
+  };
+  function openChannel(p: ProjectView) {
+    setTeamPlans((m) => (m[p.no] ? m : { ...m, [p.no]: startChannelPlan({ ...p, teamName: p.teamName! }) }));
+    setCreateFor(p.no);
+    setOpen((o) => ({ ...o, [p.no]: true }));
+  }
+
   function openCreate(p: ProjectView, kids: ProjectView[]) {
     setTeamPlans((m) => (m[p.no] ? m : { ...m, [p.no]: startPlan(p, kids) }));
     setCreateFor(p.no);
@@ -745,10 +760,29 @@ export default function TimeTrackingPage() {
 
   // Under the status: "Team not created yet", the Create team button, and how
   // a request is going.
-  function TeamCell({ p, kids }: { p: ProjectView; kids: ProjectView[] }) {
+  function TeamCell({ p, kids, child }: { p: ProjectView; kids: ProjectView[]; child?: boolean }) {
     const job = jobFor(p.no);
     const busy = job && !["done", "failed"].includes(job.status);
-    if (p.teamState !== "none" && !job) return null;
+    if (needsSubChannel(p)) {
+      return (
+        <div className="mt-1 flex flex-col items-start gap-1">
+          {!busy && !(job && job.status === "done") && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                openChannel(p);
+              }}
+              title={`No tracker yet. Add this sub-project's private channel in ${p.teamName}`}
+              className="rounded-md border border-[var(--accent)]/50 px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/10"
+            >
+              Add channel
+            </button>
+          )}
+          {job && <TeamJobLine job={job} />}
+        </div>
+      );
+    }
+    if ((p.teamState !== "none" || child) && !job) return null;
     return (
       <div className="mt-1 flex flex-col items-start gap-1">
         {p.teamState === "none" && !(job && job.status === "done") && <NoTeamTag />}
@@ -843,7 +877,7 @@ export default function TimeTrackingPage() {
             {statusesDisagree(p.status, p.projectStatus) && (
               <div className="mt-1 text-[11px] text-[var(--faint)]">Projects page: {p.projectStatus}</div>
             )}
-            {!child && <TeamCell p={p} kids={[]} />}
+            <TeamCell p={p} kids={[]} child={child} />
           </td>
           <td className="px-3 py-2.5">{teamLine(p)}</td>
           <td className="whitespace-nowrap px-3 py-2.5">
@@ -909,7 +943,7 @@ export default function TimeTrackingPage() {
         {isOpen && (
           <tr className="border-b border-[var(--border)] bg-[var(--bg)]">
             <td colSpan={9} className="space-y-3 px-5 py-4">
-              {!child && <TeamArea p={p} kids={[]} layout="desktop" />}
+              <TeamArea p={p} kids={[]} layout="desktop" />
               <Details p={p} />
             </td>
           </tr>
@@ -1072,12 +1106,12 @@ export default function TimeTrackingPage() {
             <div className="mt-2.5 text-xs text-[var(--green)]">Complete</div>
           ) : null}
         </button>
-        {!child && <TeamCell p={p} kids={[]} />}
+        <TeamCell p={p} kids={[]} child={child} />
 
         {isOpen && (
           <div className="mt-3 space-y-3">
             <div className="text-xs leading-relaxed">{teamLine(p)}</div>
-            {!child && <TeamArea p={p} kids={[]} layout="mobile" />}
+            <TeamArea p={p} kids={[]} layout="mobile" />
             <Details p={p} />
           </div>
         )}

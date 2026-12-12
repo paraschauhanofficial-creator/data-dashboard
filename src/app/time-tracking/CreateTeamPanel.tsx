@@ -10,6 +10,7 @@ import {
   MAIN_ACCOUNT,
   TEMPLATE_TEAM,
   defaultPlan,
+  subChannelPlan,
   type Role,
   type TeamJobView,
   type TeamPerson,
@@ -22,6 +23,7 @@ export type PanelPlan = Omit<TeamPlan, "channels" | "teamMembers"> & { teamMembe
 
 // The plan a panel starts from (kept by the page, so edits survive refreshes).
 export const startPlan = (p: ProjectLike, subs: ProjectLike[]): PanelPlan => defaultPlan(p, subs) as PanelPlan;
+export const startChannelPlan = (p: ProjectLike & { teamName: string }): PanelPlan => subChannelPlan(p) as PanelPlan;
 
 type ProjectLike = {
   no: string;
@@ -134,6 +136,7 @@ export default function CreateTeamPanel({
     setPlan({ ...plan, channels: plan.channels.map((x, j) => (j === i ? { ...x, ...c } : x)) });
   const kept = (list: Person[]) => list.filter((x) => !x.off).map(({ name, email, role }) => ({ name, email, role }));
   const channelsOn = plan.channels.filter((c) => c.on && c.name.trim());
+  const channelOnly = plan.kind === "channel";
 
   async function create() {
     setBusy(true);
@@ -166,10 +169,14 @@ export default function CreateTeamPanel({
     <section className="rounded-lg border border-[var(--accent)]/40 bg-[var(--surface)] p-4" onClick={(e) => e.stopPropagation()}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold">Create the team in Teams</h3>
+          <h3 className="text-sm font-semibold">
+            {channelOnly ? "Add the sub-project's channel" : "Create the team in Teams"}
+          </h3>
           <p className="mt-0.5 text-xs text-[var(--muted)]">
-            Public team copied from “{TEMPLATE_TEAM}” (channels, team settings, members), created as {CREATOR_ACCOUNT}.
-            The channels below are then added as {MAIN_ACCOUNT}. Ticked people are added; untick anyone to leave them out.
+            {channelOnly
+              ? `A private channel (Posts) in the parent's team, added as ${MAIN_ACCOUNT}. If the team already has a channel for this sub-project, SyncHub uses it and only adds missing people.`
+              : `Public team copied from “${TEMPLATE_TEAM}” (channels, team settings, members), created as ${CREATOR_ACCOUNT}. The channels below are then added as ${MAIN_ACCOUNT}.`}{" "}
+            Ticked people are added; untick anyone to leave them out.
           </p>
         </div>
         <button onClick={onClose} className="text-[var(--faint)] hover:text-[var(--text)]" aria-label="Close">
@@ -178,27 +185,36 @@ export default function CreateTeamPanel({
       </div>
 
       <div className="mt-3 grid gap-3 md:grid-cols-[1fr_auto]">
-        <label className="block text-xs text-[var(--muted)]">
-          Team name
-          <input
-            value={plan.teamName}
-            onChange={(e) => setPlan({ ...plan, teamName: e.target.value })}
-            className={`${field} mt-1`}
-          />
-        </label>
+        {channelOnly ? (
+          <div className="text-xs text-[var(--muted)]">
+            Team
+            <div className="mt-1 text-sm text-[var(--text)] [overflow-wrap:anywhere]">{plan.teamName}</div>
+          </div>
+        ) : (
+          <label className="block text-xs text-[var(--muted)]">
+            Team name
+            <input
+              value={plan.teamName}
+              onChange={(e) => setPlan({ ...plan, teamName: e.target.value })}
+              className={`${field} mt-1`}
+            />
+          </label>
+        )}
         <div className="text-xs text-[var(--muted)]">
           Kind
           <div className="mt-1 flex h-8 items-center gap-3 text-sm text-[var(--text)]">
-            {plan.kind === "parent" ? `Parent project, ${subsCount} sub-projects` : "Single project"}
+            {channelOnly ? "Sub-project channel" : plan.kind === "parent" ? `Parent project, ${subsCount} sub-projects` : "Single project"}
           </div>
         </div>
       </div>
 
       <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-3">
-          <div className="mb-2 text-xs font-semibold">Team members (added right after creating)</div>
-          <PeopleList people={plan.teamMembers} onChange={(teamMembers) => setPlan({ ...plan, teamMembers })} />
-        </div>
+        {!channelOnly && (
+          <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-3">
+            <div className="mb-2 text-xs font-semibold">Team members (added right after creating)</div>
+            <PeopleList people={plan.teamMembers} onChange={(teamMembers) => setPlan({ ...plan, teamMembers })} />
+          </div>
+        )}
         {plan.channels.map((c, i) => (
           <div key={c.key} className={`rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 ${c.on ? "" : "opacity-60"}`}>
             <div className="mb-2 flex items-center gap-2">
@@ -233,15 +249,15 @@ export default function CreateTeamPanel({
       )}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={() => setConfirm(true)} disabled={!/^P-/.test(plan.teamName.trim())}>
-          Create team
+        <Button variant="primary" onClick={() => setConfirm(true)} disabled={!/^P-/.test(plan.teamName.trim()) || !channelsOn.length && channelOnly}>
+          {channelOnly ? "Add channel" : "Create team"}
         </Button>
       </div>
 
       <Modal
         open={confirm && shown}
         onClose={() => !busy && setConfirm(false)}
-        title="Create this team?"
+        title={channelOnly ? "Add this channel?" : "Create this team?"}
         subtitle="SyncHub does this in Teams through your signed-in browsers. It can't be undone from here."
         footer={
           <>
@@ -249,7 +265,7 @@ export default function CreateTeamPanel({
               Cancel
             </Button>
             <Button variant="primary" onClick={create} disabled={busy}>
-              {busy ? "Queuing…" : "Create team"}
+              {busy ? "Queuing…" : channelOnly ? "Add channel" : "Create team"}
             </Button>
           </>
         }
@@ -259,10 +275,12 @@ export default function CreateTeamPanel({
             <span className="text-[var(--muted)]">Team</span>
             <span className="text-right [overflow-wrap:anywhere]">{plan.teamName}</span>
           </li>
-          <li className="flex justify-between gap-4 px-3 py-2">
-            <span className="text-[var(--muted)]">Team members</span>
-            <span>{kept(plan.teamMembers).length}</span>
-          </li>
+          {!channelOnly && (
+            <li className="flex justify-between gap-4 px-3 py-2">
+              <span className="text-[var(--muted)]">Team members</span>
+              <span>{kept(plan.teamMembers).length}</span>
+            </li>
+          )}
           {channelsOn.map((c) => (
             <li key={c.key} className="flex justify-between gap-4 px-3 py-2">
               <span className="text-[var(--muted)] [overflow-wrap:anywhere]">{c.name}</span>
@@ -271,8 +289,9 @@ export default function CreateTeamPanel({
           ))}
         </ul>
         <p className="mt-3 text-xs text-[var(--muted)]">
-          Part 1 runs in the Chrome profile signed in to Teams as {CREATOR_ACCOUNT}; part 2 in your main profile. Both need
-          SyncHub and Teams open in Chrome.
+          {channelOnly
+            ? `Runs in your main Chrome profile (${MAIN_ACCOUNT}); keep Chrome open.`
+            : `Part 1 runs in the Chrome profile signed in to Teams as ${CREATOR_ACCOUNT}; part 2 in your main profile. Both need SyncHub and Teams open in Chrome.`}
         </p>
       </Modal>
     </section>
@@ -286,7 +305,7 @@ export function TeamJobLine({ job }: { job: TeamJobView }) {
     job.status === "done" ? "var(--green)" : job.status === "failed" ? "var(--red)" : "var(--accent)";
   const label =
     job.status === "done"
-      ? "Team created"
+      ? "Done in Teams"
       : job.status === "failed"
         ? "Team creation stopped"
         : job.status === "create" || job.status === "channels"

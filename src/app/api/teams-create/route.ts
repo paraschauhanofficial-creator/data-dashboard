@@ -29,6 +29,7 @@ export async function POST(req: Request) {
   }
   const no = str(b.no, 20);
   const teamName = str(b.teamName, 120);
+  const kind = b.kind === "parent" ? "parent" : b.kind === "channel" ? "channel" : "single";
   if (!no || !/^P-/.test(teamName)) return NextResponse.json({ error: "The team name must start with P-." }, { status: 400 });
   const channels = (Array.isArray(b.channels) ? b.channels : [])
     .slice(0, 60)
@@ -36,21 +37,23 @@ export async function POST(req: Request) {
     .filter((c) => c.name);
 
   const jobs = await getJobs();
+  if (kind === "channel" && !channels.length) return NextResponse.json({ error: "No channel to add." }, { status: 400 });
   if (jobs.some((j) => j.no === no && !["done", "failed"].includes(j.status))) {
-    return NextResponse.json({ error: "A team for this project is already being created." }, { status: 409 });
+    return NextResponse.json({ error: "This project already has a request in progress." }, { status: 409 });
   }
   const now = new Date().toISOString();
   const job: TeamJob = {
     id: crypto.randomUUID(),
     no,
     teamName,
-    kind: b.kind === "parent" ? "parent" : "single",
-    teamMembers: people(b.teamMembers),
+    kind,
+    // A sub-project's channel goes straight to part 2 (the team exists).
+    teamMembers: kind === "channel" ? [] : people(b.teamMembers),
     channels,
-    status: "create",
+    status: kind === "channel" ? "channels" : "create",
     createdAt: now,
     updatedAt: now,
-    step: "Waiting for SyncHub in the paras.chauhan1 profile",
+    step: kind === "channel" ? "Waiting for SyncHub in your main profile" : "Waiting for SyncHub in the paras.chauhan1 profile",
     log: [],
     result: emptyResult(),
   };
