@@ -338,7 +338,7 @@ export function TeamJobLine({ job }: { job: TeamJobView }) {
       {job.step && job.status !== "done" && <div className="text-[var(--faint)] [overflow-wrap:anywhere]">{job.step}</div>}
       {missing.length > 0 && (
         <div className="text-[var(--amber)]" title={missing.join("\n")}>
-          {missing.length} {missing.length === 1 ? "person" : "people"} not added. Open the project to see who.
+          {missing.length} {missing.length === 1 ? "thing" : "things"} to check by hand. Open the project to see what.
         </div>
       )}
     </div>
