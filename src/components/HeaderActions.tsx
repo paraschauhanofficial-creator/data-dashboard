@@ -85,16 +85,6 @@ export default function HeaderActions({ hideArchive = false }: Props) {
 
   return (
     <div className="flex items-center gap-2" ref={menuRef}>
-      {!hideArchive && (
-        <Link
-          href="/archive"
-          title="Archive"
-          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-        >
-          <Archive size={15} />
-        </Link>
-      )}
-
       <div className="relative">
         <button
           onClick={() => setMenuOpen(!menuOpen)}
@@ -103,7 +93,7 @@ export default function HeaderActions({ hideArchive = false }: Props) {
           <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent)]">
             {initial}
           </span>
-          <span className="hidden text-sm md:block">{userName}</span>
+          <span className="hidden text-sm xl:block">{userName}</span>
           <ChevronDown size={14} />
         </button>
 
@@ -116,6 +106,17 @@ export default function HeaderActions({ hideArchive = false }: Props) {
               {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
               {theme === "dark" ? "Light mode" : "Dark mode"}
             </button>
+
+            {!hideArchive && (
+              <Link
+                href="/archive"
+                className="flex w-full items-center gap-2.5 border-b border-[var(--border)] px-4 py-3 text-sm text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+                onClick={() => setMenuOpen(false)}
+              >
+                <Archive size={15} />
+                Archive
+              </Link>
+            )}
 
             <Link
               href="/synchub"

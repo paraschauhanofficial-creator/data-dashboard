@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
 import { getJob, saveJob } from "@/lib/teams-post-store";
+import { notify } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
 
@@ -27,5 +28,10 @@ export async function POST(req: Request) {
     error: body.ok ? undefined : String(body.error || "Posting failed").slice(0, 300),
   };
   await saveJob(job);
+  await notify([
+    body.ok
+      ? { kind: "teams-post", level: "success", title: "Time Tracker report posted on Teams", body: job.result.untagged.length ? `Not tagged: ${job.result.untagged.slice(0, 5).join(", ")}` : undefined, href: "/time-tracking", key: `tp-${job.id}` }
+      : { kind: "teams-post", level: "error", title: "Time Tracker report could not be posted", body: job.result.error, href: "/time-tracking", key: `tp-${job.id}` },
+  ]);
   return NextResponse.json({ ok: true });
 }

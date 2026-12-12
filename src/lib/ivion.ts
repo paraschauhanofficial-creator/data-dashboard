@@ -1,5 +1,6 @@
 import { readJson, writeJson } from "@/lib/synchub-store";
 import { getTijoriStore } from "@/lib/timetracking";
+import { listOf, notify, type Note } from "@/lib/notifications";
 
 // What SyncHub reads from IVION through your signed-in browser:
 //  - the list of all sites (name, description, last published),
@@ -146,9 +147,21 @@ export async function saveIvionSites(sitesIn: unknown) {
       gone: null,
     };
   }
-  for (const s of Object.values(store.sites)) if (!seen.has(s.name) && !s.gone) s.gone = now;
+  const gone: string[] = [];
+  for (const s of Object.values(store.sites))
+    if (!seen.has(s.name) && !s.gone) {
+      s.gone = now;
+      gone.push(s.name);
+    }
   store.sitesReadAt = now;
   await writeJson(FILE, store);
+  const added = [...seen].filter((n) => store.sites[n].firstSeen === now);
+  if (!initial) {
+    await notify([
+      ...added.map((n) => ({ kind: "ivion" as const, level: "info" as const, title: `New IVION site: ${n}`, body: store.sites[n].description || undefined, href: "/ivion", key: `iv-site-${n}` })),
+      ...gone.map((n) => ({ kind: "ivion" as const, level: "warning" as const, title: `IVION site removed: ${n}`, href: "/ivion", key: `iv-gone-${n}` })),
+    ]);
+  }
   return { sites: seen.size };
 }
 
@@ -264,7 +277,45 @@ export async function saveIvionSite(d: Record<string, unknown>) {
   if (pano && num(pano.total)) inst.panoramas = { used: num(pano.used) || 0, total: num(pano.total) || 0 };
   inst.readAt = new Date().toISOString();
   await writeJson(FILE, store);
+  if (!first && prev) await notify(siteChanges(name, prev, store.details[name]));
   return { ok: true };
+}
+
+const DONE_TASK = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
+
+// What changed on a site since its last read, as notifications.
+function siteChanges(site: string, a: IvSiteDetail, b: IvSiteDetail): Omit<Note, "id" | "at">[] {
+  const out: Omit<Note, "id" | "at">[] = [];
+  const base = { kind: "ivion" as const, href: "/ivion" };
+  const prevTasks = new Map(a.tasks.map((t) => [t.name, t]));
+  for (const t of b.tasks) {
+    const p = prevTasks.get(t.name);
+    if (!p && !DONE_TASK.test(t.status)) out.push({ ...base, level: "info", title: `Processing started on ${site}`, body: `${t.name} · ${t.datasets ?? "?"} datasets${t.size ? ` · ${t.size}` : ""}`, key: `iv-task-${site}-${t.name}` });
+    else if (p && !DONE_TASK.test(p.status) && DONE_TASK.test(t.status)) {
+      const ok = t.status === "FINISHED" || t.status === "COMPLETED" || t.status === "SUCCESS" || t.status === "DONE";
+      out.push({ ...base, level: ok ? "success" : "error", title: `Processing ${ok ? "finished" : t.status.toLowerCase()} on ${site}`, body: `${t.name}${t.duration ? ` · took ${t.duration}` : ""}${t.failed ? ` · ${t.failed} failed` : ""}`, key: `iv-taskdone-${site}-${t.name}` });
+    }
+  }
+  const prevProc = new Map(a.processed.map((x) => [x.name, x]));
+  const newProc = b.processed.filter((x) => !prevProc.has(x.name));
+  if (newProc.length) out.push({ ...base, level: "success", title: `${newProc.length} dataset${newProc.length === 1 ? "" : "s"} processed on ${site}`, body: listOf(newProc.map((x) => x.name.split(" ")[0])), key: `iv-proc-${site}-${newProc.map((x) => x.name).sort().join("|").slice(0, 120)}` });
+  const nowAdded = b.processed.filter((x) => x.status.startsWith("ADDED") && prevProc.has(x.name) && !prevProc.get(x.name)!.status.startsWith("ADDED"));
+  if (nowAdded.length) out.push({ ...base, level: "info", title: `${nowAdded.length} dataset${nowAdded.length === 1 ? "" : "s"} added to dataset management on ${site}`, body: listOf(nowAdded.map((x) => x.name.split(" ")[0])), key: `iv-added-${site}-${nowAdded.map((x) => x.name).sort().join("|").slice(0, 120)}` });
+  if (a.uploads && b.uploads) {
+    const prevUp = new Map(a.uploads.map((x) => [x.name, x]));
+    const newUp = b.uploads.filter((x) => !prevUp.has(x.name));
+    if (newUp.length) out.push({ ...base, level: "info", title: `${newUp.length} dataset${newUp.length === 1 ? "" : "s"} uploaded to ${site}`, body: listOf(newUp.map((x) => x.name.split(" ")[0])), key: `iv-up-${site}-${newUp.map((x) => x.name).sort().join("|").slice(0, 120)}` });
+    const failed = b.uploads.filter((x) => /FAIL|ERROR|CORRUPT/.test(x.status) && !/FAIL|ERROR|CORRUPT/.test(prevUp.get(x.name)?.status || ""));
+    if (failed.length) out.push({ ...base, level: "error", title: `Upload failed on ${site}`, body: listOf(failed.map((x) => x.name.split(" ")[0])), key: `iv-upfail-${site}-${failed.map((x) => x.name).join("|").slice(0, 120)}` });
+  }
+  if (a.bundles && b.bundles) {
+    const was = new Map(a.bundles.map((x) => [x.name, x.loaded]));
+    const unloadedNow = b.bundles.filter((x) => x.loaded === false && was.get(x.name) === true);
+    const loadedNow = b.bundles.filter((x) => x.loaded === true && was.get(x.name) === false);
+    if (unloadedNow.length) out.push({ ...base, level: "info", title: `Bundle unloaded on ${site}`, body: listOf(unloadedNow.map((x) => x.name)), key: `iv-unl-${site}-${unloadedNow.map((x) => x.name).join("|")}` });
+    if (loadedNow.length) out.push({ ...base, level: "info", title: `Bundle loaded on ${site}`, body: listOf(loadedNow.map((x) => x.name)), key: `iv-ld-${site}-${loadedNow.map((x) => x.name).join("|")}` });
+  }
+  return out;
 }
 
 export async function saveIvionScan(scan: Record<string, unknown>) {
@@ -276,6 +327,8 @@ export async function saveIvionScan(scan: Record<string, unknown>) {
     total: num(scan.total),
     kind: scan.kind === "busy" ? "busy" : "full",
   };
+  if (store.scan.kind === "full" && store.scan.finishedAt)
+    await notify([{ kind: "sync", level: "info", title: "IVION read finished", body: `${store.scan.total ?? "?"} sites read`, href: "/ivion", key: `iv-scan-${store.scan.finishedAt}` }]);
   if (store.scan.kind === "full" && store.scan.finishedAt && store.refreshAt && store.scan.startedAt && store.refreshAt < store.scan.startedAt) store.refreshAt = null;
   await writeJson(FILE, store);
   return { ok: true };

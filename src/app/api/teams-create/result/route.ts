@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
 import { emptyResult, getJobs, saveJobs } from "@/lib/teams-create-store";
+import { notify } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
 
@@ -50,5 +51,13 @@ export async function POST(req: Request) {
   }
   job.log.push(`${now.slice(11, 19)} ${job.step}`);
   await saveJobs(jobs);
+  // Tell the dashboard: done (and who was not added), stopped, or part 1 done.
+  const missing = [...job.result.notFound, ...job.result.ambiguous, ...job.result.failed];
+  if (job.status === "done")
+    await notify([{ kind: "teams-create", level: missing.length ? "warning" : "success", title: `Team ready in Teams: ${job.teamName}`, body: missing.length ? `${missing.length} thing${missing.length === 1 ? "" : "s"} to do by hand: ${missing.slice(0, 3).join("; ")}${missing.length > 3 ? " …" : ""}` : "Team, channels, members and Time Tracker done", href: "/time-tracking", key: `tc-done-${job.id}` }]);
+  else if (job.status === "failed")
+    await notify([{ kind: "teams-create", level: "error", title: `Team creation stopped: ${job.teamName}`, body: job.result.error, href: "/time-tracking", key: `tc-fail-${job.id}-${(job.result.error || "").slice(0, 40)}` }]);
+  else if (job.status === "channels")
+    await notify([{ kind: "teams-create", level: "info", title: `Team created: ${job.teamName}`, body: "Your main profile now adds the channels", href: "/time-tracking", key: `tc-made-${job.id}` }]);
   return NextResponse.json({ ok: true, status: job.status });
 }

@@ -1,0 +1,81 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { authFetch } from "@/lib/auth-fetch";
+
+export type NoteLevel = "info" | "success" | "warning" | "error";
+export type Note = { id: string; at: string; kind: string; level: NoteLevel; title: string; body?: string; href?: string };
+export type Alert = { id: string; level: "info" | "warning" | "error"; title: string; body?: string; href?: string };
+export type Process = { id: string; kind: string; title: string; step?: string; done?: number; total?: number; href?: string };
+export type Toast = Note & { leaving?: boolean };
+
+const SEEN_KEY = "notes-seen-at";
+const readSeen = () => {
+  try {
+    return localStorage.getItem(SEEN_KEY) || "";
+  } catch {
+    return "";
+  }
+};
+
+// Polls /api/notifications for the navbar: stored notes, live alerts and
+// running processes. New notes that arrive while the page is open pop up
+// as toasts (the hourly "IVION read finished" stays in the bell only).
+export function useNotifications() {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [processes, setProcesses] = useState<Process[]>([]);
+  const [seenAt, setSeenAt] = useState<string>("");
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const known = useRef<Set<string> | null>(null);
+
+  const dismiss = useCallback((id: string) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+
+  const poll = useCallback(async () => {
+    try {
+      const res = await authFetch("/api/notifications");
+      if (!res || !res.ok) return;
+      const d = await res.json();
+      const list: Note[] = d.notes || [];
+      if (known.current) {
+        const fresh = list.filter((n) => !known.current!.has(n.id) && !(n.kind === "sync" && n.level === "info"));
+        if (fresh.length) {
+          setToasts((t) => [...fresh.slice(0, 3).reverse(), ...t].slice(0, 4));
+          for (const n of fresh.slice(0, 3)) setTimeout(() => dismiss(n.id), n.level === "error" || n.level === "warning" ? 12000 : 7000);
+        }
+      }
+      known.current = new Set(list.map((n) => n.id));
+      setNotes(list);
+      setAlerts(d.alerts || []);
+      setProcesses(d.processes || []);
+      setLoaded(true);
+    } catch {
+      // Keep the last state on a network hiccup.
+    }
+  }, [dismiss]);
+
+  useEffect(() => {
+    setSeenAt(readSeen());
+    poll();
+    const id = setInterval(poll, 20_000);
+    window.addEventListener("focus", poll);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", poll);
+    };
+  }, [poll]);
+
+  const markAllRead = useCallback(() => {
+    const at = new Date().toISOString();
+    try {
+      localStorage.setItem(SEEN_KEY, at);
+    } catch {}
+    setSeenAt(at);
+  }, []);
+
+  const unread = notes.filter((n) => !seenAt || n.at > seenAt).length;
+  const urgent = alerts.filter((a) => a.level !== "info").length;
+
+  return { notes, alerts, processes, seenAt, unread, urgent, toasts, dismiss, markAllRead, loaded };
+}

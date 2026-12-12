@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notifications";
 import { readJson, writeJson } from "@/lib/synchub-store";
 
 // Time Tracking = Tijori Production Tracker (status, team, deliverables)
@@ -142,6 +143,7 @@ function cleanRows(rowsIn: unknown[]): TijoriRow[] {
 
 export async function saveProjects(projectsIn: unknown) {
   const store = await getTijoriStore();
+  const before = new Map(store.projects.map((p) => [p.no, p]));
   if (Array.isArray(projectsIn) && projectsIn.length) {
     store.projects = projectsIn
       .filter((p: any) => p && typeof p.project_no === "string" && p.project_no.trim())
@@ -158,6 +160,20 @@ export async function saveProjects(projectsIn: unknown) {
       }));
     store.projectsUpdatedAt = new Date().toISOString();
     await writeJson(TIJORI_FILE, store);
+    // New projects and status changes (not on the very first read).
+    if (before.size) {
+      const notes: Parameters<typeof notify>[0] = [];
+      for (const p of store.projects) {
+        const was = before.get(p.no);
+        if (!was)
+          notes.push({ kind: "tijori", level: "info", title: `New project in Tijori: #${p.no} ${p.name || ""}`.trim(), body: [p.client, p.category, p.status].filter(Boolean).join(" · ") || undefined, href: "/time-tracking", key: `tj-new-${p.no}` });
+        else if ((was.status || "") !== (p.status || "") && p.status)
+          notes.push({ kind: "tijori", level: "info", title: `#${p.no} is now ${p.status}`, body: `${p.name || ""}${was.status ? ` · was ${was.status}` : ""}`, href: "/time-tracking", key: `tj-st-${p.no}-${p.status}` });
+      }
+      // A bulk change (e.g. a re-import) is one note, not hundreds.
+      if (notes.length > 25) await notify([{ kind: "tijori", level: "info", title: `${notes.length} project changes in Tijori`, href: "/time-tracking", key: `tj-bulk-${store.projectsUpdatedAt.slice(0, 13)}` }]);
+      else await notify(notes);
+    }
   }
   return { projects: store.projects.length };
 }
