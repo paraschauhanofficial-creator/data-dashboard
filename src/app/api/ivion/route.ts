@@ -1,0 +1,35 @@
+import { NextResponse } from "next/server";
+import { authorize } from "@/lib/synchub-store";
+import { buildIvion, requestIvionRefresh, setIvionLink } from "@/lib/ivion";
+
+export const dynamic = "force-dynamic";
+
+// The IVION page: everything SyncHub has read, linked to Tijori projects.
+export async function GET(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  return NextResponse.json(await buildIvion());
+}
+
+// { action: "link", site, no }  link a site to a Tijori project (no: null clears it)
+// { action: "refresh" }         ask SyncHub for a full read now
+export async function POST(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  let b: Record<string, unknown>;
+  try {
+    b = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  if (b.action === "link" && typeof b.site === "string") {
+    const no = typeof b.no === "string" && b.no.trim() ? b.no.trim().slice(0, 20) : null;
+    await setIvionLink(b.site.slice(0, 200), no);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "refresh") {
+    await requestIvionRefresh();
+    return NextResponse.json({ ok: true });
+  }
+  return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+}

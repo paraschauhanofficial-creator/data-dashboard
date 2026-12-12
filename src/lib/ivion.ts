@@ -1,0 +1,314 @@
+import { readJson, writeJson } from "@/lib/synchub-store";
+import { getTijoriStore } from "@/lib/timetracking";
+
+// What SyncHub reads from IVION through your signed-in browser:
+//  - the list of all sites (name, description, last published),
+//  - per site: processing tasks, processed data, and (from Dataset
+//    management) the alignment bundles, loaded or unloaded, and running tasks.
+// Each IVION site is linked to its Tijori project (Tijori's name is the
+// reference; IVION names are often an address, a number or a shortened name).
+
+export type IvTask = {
+  name: string;
+  startedAt?: string | null; // ISO
+  started?: string; // as IVION shows it
+  duration?: string;
+  status: string; // FINISHED, RUNNING, FAILED, …
+  datasets?: number;
+  failed?: number;
+  size?: string;
+  area?: string;
+  units?: string;
+  percent?: number | null;
+};
+export type IvDataset = {
+  name: string;
+  status: string; // ADDED = in dataset management
+  processedAt?: string | null; // ISO
+  panoramas?: number;
+  area?: string;
+  size?: string;
+  units?: string;
+};
+export type IvBundle = {
+  name: string;
+  loaded: boolean | null;
+  datasets?: number;
+  maps?: number;
+  panoramas?: number | null;
+  panoramasTotal?: number | null;
+};
+export type IvSiteDetail = {
+  id?: string | null;
+  readAt: string;
+  tasks: IvTask[];
+  processed: IvDataset[];
+  processedTotal?: number;
+  bundles?: IvBundle[] | null; // null: not read
+  unbundled?: number;
+  bundleTasks?: string[];
+  error?: string | null;
+};
+export type IvSite = {
+  name: string;
+  description?: string | null;
+  lastPublished?: string | null; // ISO
+  lastPublishedText?: string | null;
+  firstSeen: string;
+  gone?: string | null; // no longer in IVION's list
+};
+type IvionStore = {
+  sitesReadAt?: string;
+  sites: Record<string, IvSite>;
+  details: Record<string, IvSiteDetail>;
+  instance?: {
+    storage?: { used: string; total: string };
+    balance?: { used: number; total: number };
+    panoramas?: { used: number; total: number };
+    readAt?: string;
+  };
+  scan?: { startedAt?: string; finishedAt?: string; done?: number; total?: number; kind?: "full" | "busy" };
+  links: Record<string, string | null>; // site → Tijori project number (set by you)
+  refreshAt?: string | null; // "Refresh now" pressed on the dashboard
+};
+
+const FILE = "ivion.json";
+
+export async function getIvionStore(): Promise<IvionStore> {
+  const s = await readJson<Partial<IvionStore>>(FILE, {});
+  return { sites: s.sites || {}, details: s.details || {}, links: s.links || {}, ...s } as IvionStore;
+}
+
+const str = (v: unknown, n = 200) => (typeof v === "string" ? v.slice(0, n) : undefined);
+const num = (v: unknown) => {
+  const n = Number(String(v ?? "").replace(/[^\d.-]/g, ""));
+  return Number.isFinite(n) ? n : undefined;
+};
+const iso = (v: unknown) => {
+  if (typeof v !== "string" || !v) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+};
+
+// SyncHub: the site list.
+export async function saveIvionSites(sitesIn: unknown) {
+  if (!Array.isArray(sitesIn) || !sitesIn.length) return { sites: 0 };
+  const store = await getIvionStore();
+  const now = new Date().toISOString();
+  const seen = new Set<string>();
+  const initial = !Object.keys(store.sites).length; // the first read sets the baseline
+  for (const x of sitesIn.slice(0, 3000) as Record<string, unknown>[]) {
+    const name = str(x?.name, 200)?.trim();
+    if (!name) continue;
+    seen.add(name);
+    const prev = store.sites[name];
+    store.sites[name] = {
+      name,
+      description: str(x.description, 300) ?? null,
+      lastPublished: iso(x.lastPublished),
+      lastPublishedText: str(x.lastPublishedText, 60) ?? null,
+      firstSeen: prev?.firstSeen || (initial ? "initial" : now),
+      gone: null,
+    };
+  }
+  for (const s of Object.values(store.sites)) if (!seen.has(s.name) && !s.gone) s.gone = now;
+  store.sitesReadAt = now;
+  await writeJson(FILE, store);
+  return { sites: seen.size };
+}
+
+// SyncHub: one site's details.
+export async function saveIvionSite(d: Record<string, unknown>) {
+  const name = str(d?.name, 200)?.trim();
+  if (!name) return { ok: false };
+  const store = await getIvionStore();
+  const tasks = (Array.isArray(d.tasks) ? d.tasks : []).slice(0, 100).map((t: Record<string, unknown>) => ({
+    name: str(t.name, 200) || "",
+    startedAt: iso(t.startedAt),
+    started: str(t.started, 80),
+    duration: str(t.duration, 40),
+    status: (str(t.status, 40) || "").toUpperCase(),
+    datasets: num(t.datasets),
+    failed: num(t.failed),
+    size: str(t.size, 30),
+    area: str(t.area, 30),
+    units: str(t.units, 30),
+    percent: typeof t.percent === "number" ? Math.max(0, Math.min(100, t.percent)) : null,
+  }));
+  const processed = (Array.isArray(d.processed) ? d.processed : []).slice(0, 200).map((p: Record<string, unknown>) => ({
+    name: str(p.name, 300) || "",
+    status: (str(p.status, 40) || "").toUpperCase(),
+    processedAt: iso(p.processedAt),
+    panoramas: num(p.panoramas),
+    area: str(p.area, 30),
+    size: str(p.size, 30),
+    units: str(p.units, 30),
+  }));
+  const prev = store.details[name];
+  const bundles = Array.isArray(d.bundles)
+    ? d.bundles.slice(0, 50).map((b: Record<string, unknown>) => ({
+        name: str(b.name, 200) || "",
+        loaded: typeof b.loaded === "boolean" ? b.loaded : null,
+        datasets: num(b.datasets),
+        maps: num(b.maps),
+        panoramas: typeof b.panoramas === "number" ? b.panoramas : null,
+        panoramasTotal: typeof b.panoramasTotal === "number" ? b.panoramasTotal : null,
+      }))
+    : prev?.bundles ?? null; // a quick read without bundles keeps the last ones
+  store.details[name] = {
+    id: str(d.id, 40) ?? prev?.id ?? null,
+    readAt: new Date().toISOString(),
+    tasks,
+    processed,
+    processedTotal: num(d.processedTotal) ?? processed.length,
+    bundles,
+    unbundled: Array.isArray(d.bundles) ? num(d.unbundled) ?? 0 : prev?.unbundled,
+    bundleTasks: Array.isArray(d.bundleTasks) ? (d.bundleTasks as unknown[]).slice(0, 30).map((x) => String(x).slice(0, 200)) : prev?.bundleTasks || [],
+    error: str(d.error, 200) ?? null,
+  };
+  const inst = (store.instance ||= {});
+  const st = d.storage as { used?: unknown; total?: unknown } | undefined;
+  if (st && st.used) inst.storage = { used: String(st.used).slice(0, 20), total: String(st.total).slice(0, 20) };
+  const bal = d.balance as { used?: unknown; total?: unknown } | undefined;
+  if (bal && num(bal.total)) inst.balance = { used: num(bal.used) || 0, total: num(bal.total) || 0 };
+  const pano = d.panoramas as { used?: unknown; total?: unknown } | undefined;
+  if (pano && num(pano.total)) inst.panoramas = { used: num(pano.used) || 0, total: num(pano.total) || 0 };
+  inst.readAt = new Date().toISOString();
+  await writeJson(FILE, store);
+  return { ok: true };
+}
+
+export async function saveIvionScan(scan: Record<string, unknown>) {
+  const store = await getIvionStore();
+  store.scan = {
+    startedAt: iso(scan.startedAt) || store.scan?.startedAt,
+    finishedAt: iso(scan.finishedAt) || undefined,
+    done: num(scan.done),
+    total: num(scan.total),
+    kind: scan.kind === "busy" ? "busy" : "full",
+  };
+  if (store.scan.kind === "full" && store.scan.finishedAt && store.refreshAt && store.scan.startedAt && store.refreshAt < store.scan.startedAt) store.refreshAt = null;
+  await writeJson(FILE, store);
+  return { ok: true };
+}
+
+export async function requestIvionRefresh() {
+  const store = await getIvionStore();
+  store.refreshAt = new Date().toISOString();
+  await writeJson(FILE, store);
+}
+
+export async function setIvionLink(site: string, no: string | null) {
+  const store = await getIvionStore();
+  if (no === null) delete store.links[site];
+  else store.links[site] = no;
+  await writeJson(FILE, store);
+}
+
+// ---------------------------------------------------------------------------
+// Linking IVION sites to Tijori projects
+// ---------------------------------------------------------------------------
+
+export type IvLink = { no: string; name?: string; client?: string; how: "you" | "number" | "dataset" | "code" | "name"; sure: boolean } | null;
+
+const STOP = new Set(
+  "the of and at a an to in on for llc inc ltd co corp company st street ave avenue rd road dr drive blvd bldg building suite fl floor temp tw scan scanned site new office".split(" ")
+);
+const words = (s: string) =>
+  (s || "")
+    .toLowerCase()
+    .replace(/&/g, " ")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w && !STOP.has(w));
+
+type TP = { no: string; name?: string; client?: string };
+
+export function linkSite(site: IvSite, detail: IvSiteDetail | undefined, projects: TP[], manual?: string | null): IvLink {
+  const byNo = new Map(projects.map((p) => [p.no, p]));
+  const pick = (no: string, how: NonNullable<IvLink>["how"], sure: boolean): IvLink => {
+    const p = byNo.get(no);
+    return p ? { no, name: p.name, client: p.client, how, sure } : null;
+  };
+  if (manual) return pick(manual, "you", true) || { no: manual, how: "you", sure: true };
+
+  // 1. A project number in the site's name or description: "P797", "P-591", "P459.1".
+  const text = `${site.name} ${site.description || ""}`;
+  for (const m of text.matchAll(/\bP\s?-?(\d{3,4})(?:[.-](\d{1,2}))?\b/gi)) {
+    const sub = m[2] ? `${m[1]}-${m[2]}` : null;
+    const r = (sub && pick(sub, "number", true)) || pick(m[1], "number", true);
+    if (r) return r;
+  }
+  // 2. Project numbers inside dataset names: "VLX_769-40_fl1", "VLX_p76940_FL1".
+  const counts = new Map<string, number>();
+  for (const d of detail?.processed || []) {
+    for (const m of d.name.matchAll(/(?:^|_)p?(\d{3})-(\d{1,2})(?=_)/gi)) counts.set(`${m[1]}-${m[2]}`, (counts.get(`${m[1]}-${m[2]}`) || 0) + 1);
+    for (const m of d.name.matchAll(/(?:^|_)p(\d{3})(\d{2})?(?=_)/gi)) {
+      const k = m[2] && byNo.has(`${m[1]}-${m[2]}`) ? `${m[1]}-${m[2]}` : m[1];
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+  }
+  const best = [...counts.entries()].filter(([k]) => byNo.has(k)).sort((a, b) => b[1] - a[1])[0];
+  if (best) return pick(best[0], "dataset", true);
+
+  // 3. A site code (MA22, FL12, SC14, UT07, NC17…) that names a Tijori project.
+  for (const m of site.name.matchAll(/\b([A-Z]{2})\s?-?(\d{2})\b/g)) {
+    const re = new RegExp(`\\b${m[1]}\\s?-?${m[2]}\\b`, "i");
+    const hits = projects.filter((p) => re.test(p.name || ""));
+    if (hits.length) {
+      const sub = hits.find((h) => h.no.includes("-")) || hits[0];
+      return pick(sub.no, "code", hits.length === 1);
+    }
+  }
+
+  // 4. Name and address words in common. The site's own name, description,
+  // bundle names and dataset names are all used ("SIBS.Evanslab" finds
+  // "SIBS-Evans Lab & Campus"); a shared street number counts most.
+  const extra = [...(detail?.bundles || []).map((b) => b.name), ...(detail?.processed || []).slice(0, 5).map((d) => d.name)].join(" ");
+  const all = `${text} ${extra}`;
+  const sWords = new Set(words(all));
+  const compact = all.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const ranked: { p: TP; score: number; hits: number; numHit: boolean }[] = [];
+  for (const p of projects) {
+    const pw = [...new Set(words(`${p.name || ""} ${p.client || ""}`))].filter((w) => (/^\d+$/.test(w) ? w.length >= 2 : w.length >= 3));
+    if (!pw.length) continue;
+    let hits = 0;
+    let numHit = false;
+    for (const w of pw) {
+      if (/^\d+$/.test(w)) {
+        if (sWords.has(w)) (hits++, (numHit = true));
+      } else if (sWords.has(w) || (w.length >= 4 && compact.includes(w))) hits++;
+    }
+    if (hits < 2) continue;
+    ranked.push({ p, hits, numHit, score: hits / pw.length + (numHit ? 0.3 : 0) });
+  }
+  ranked.sort((x, y) => y.score - x.score || y.hits - x.hits);
+  const [first, second] = ranked;
+  if (first && first.score >= 0.5) {
+    const clear = !second || first.score - second.score >= 0.2;
+    return pick(first.p.no, "name", clear && (first.numHit || first.hits >= 3));
+  }
+  return null;
+}
+
+// Everything the IVION page shows.
+export async function buildIvion() {
+  const [store, tj] = await Promise.all([getIvionStore(), getTijoriStore()]);
+  const projects: TP[] = tj.projects.map((p) => ({ no: p.no, name: p.name, client: p.client }));
+  // Sub-projects only in the Production Tracker are added too.
+  for (const r of [...tj.rows, ...tj.archiveRows]) if (!projects.some((p) => p.no === r.no)) projects.push({ no: r.no, name: r.name, client: r.client });
+
+  const sites = Object.values(store.sites)
+    .filter((s) => !s.gone)
+    .map((s) => {
+      const d = store.details[s.name];
+      return { ...s, detail: d || null, link: linkSite(s, d, projects, store.links[s.name]) };
+    });
+  return {
+    sitesReadAt: store.sitesReadAt,
+    scan: store.scan || null,
+    refreshAt: store.refreshAt || null,
+    instance: store.instance || null,
+    sites,
+    projects: projects.map((p) => ({ no: p.no, name: p.name, client: p.client })),
+  };
+}
