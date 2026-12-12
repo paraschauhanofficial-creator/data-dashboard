@@ -85,7 +85,8 @@ type TijoriStore = {
 
 type TrackerStore = {
   updatedAt?: string;
-  activeTeams?: { names: string[]; readAt: string }; // from the Teams list
+  // From Teams: active team names, and (SyncHub 0.7.2+) archived ones.
+  activeTeams?: { names: string[]; archived?: string[] | null; readAt: string };
   lastScanAt?: string;
   scan?: { found?: number; read?: number; failed?: number; pending?: number };
   trackers: Record<string, TrackerFile>;
@@ -267,11 +268,13 @@ export async function saveTrackers(
   return { trackers: Object.keys(store.trackers).length };
 }
 
-export async function saveTeams(namesIn: unknown) {
+export async function saveTeams(namesIn: unknown, archivedIn?: unknown) {
   if (!Array.isArray(namesIn) || namesIn.length === 0) return { teams: 0 };
   const store = await getTrackerStore();
+  const clean = (v: unknown[]) => v.map((n) => str(n, 200)).filter(Boolean).slice(0, 3000) as string[];
   store.activeTeams = {
-    names: namesIn.map((n) => str(n, 200)).filter(Boolean).slice(0, 2000) as string[],
+    names: clean(namesIn),
+    archived: Array.isArray(archivedIn) ? clean(archivedIn) : null,
     readAt: new Date().toISOString(),
   };
   await writeJson(TRACKER_FILE, store);
@@ -379,7 +382,30 @@ export type ProjectView = {
   issues: string[];
   stale: boolean;
   complete: boolean;
+  // The project's own team in Teams (P-<number>-…): active, archived, or no
+  // team found. Sub-projects (769-36) go by the parent's team (P-769-…).
+  teamState: ProjectTeamState;
 };
+
+export type ProjectTeamState = "active" | "archived" | "none" | "unknown";
+
+// "P-517-1-SGH-Sumner…" → "517-1"; "P-769-Edge Inference…" → "769".
+function teamNumber(name: string): string | null {
+  const m = /^\s*P\s*-?\s*(\d+(?:-\d+(?=\s*-|\s*$))?)/i.exec(name);
+  return m ? m[1] : null;
+}
+
+function projectTeamStateOf(
+  no: string,
+  teams: { active: Set<string>; archived: Set<string> | null } | null
+): ProjectTeamState {
+  if (!teams) return "unknown";
+  const parent = no.split("-")[0];
+  for (const n of [no, parent]) if (teams.active.has(n)) return "active";
+  if (!teams.archived) return "archived"; // older SyncHub: only active teams known
+  for (const n of [no, parent]) if (teams.archived.has(n)) return "archived";
+  return "none";
+}
 
 export type TeamState = "active" | "archived" | "onedrive" | "unknown";
 
@@ -501,6 +527,14 @@ export async function buildTimeTracking() {
 
   const now = Date.now();
   const activeTeams = tr.activeTeams?.names?.length ? tr.activeTeams.names : null;
+  const numbers = (list: string[]) =>
+    new Set(list.map(teamNumber).filter((x): x is string => !!x));
+  const teamNos = activeTeams
+    ? {
+        active: numbers(activeTeams),
+        archived: tr.activeTeams?.archived ? numbers(tr.activeTeams.archived) : null,
+      }
+    : null;
   // Until SyncHub has finished its first full read, a missing tracker may
   // simply not be read yet, so it isn't reported as missing.
   const trackersReady = !!tr.lastScanAt && !(tr.scan?.pending && tr.scan.pending > 0);
@@ -662,6 +696,7 @@ export async function buildTimeTracking() {
       stale,
       complete: checked && !!t && issues.length === 0,
       pendingRead: !t && !trackersReady,
+      teamState: projectTeamStateOf(r.no, teamNos),
     };
   });
 

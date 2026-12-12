@@ -59,6 +59,7 @@ type ProjectView = {
   issues: string[];
   stale: boolean;
   complete: boolean;
+  teamState?: "active" | "archived" | "none" | "unknown";
 };
 type Payload = {
   tijoriUpdatedAt?: string;
@@ -91,14 +92,15 @@ const LONG: Record<SheetKey, string> = {
 
 const PAGE = 150;
 
-type Source = "all" | "active" | "archive" | "projects" | "team-active" | "team-archived" | "onedrive";
+type Source = "all" | "active" | "archive" | "projects" | "team-active" | "team-archived" | "team-none" | "onedrive";
 const SOURCE_FILTER_LABEL: Record<Source, string> = {
   all: "All Tijori projects",
   active: "Production Tracker (active)",
   archive: "Production Tracker archive",
   projects: "Not in Production Tracker",
-  "team-active": "Tracker in an active team",
-  "team-archived": "Tracker in an archived team",
+  "team-active": "Active team in Teams",
+  "team-archived": "Archived team in Teams",
+  "team-none": "No team in Teams",
   onedrive: "Tracker in OneDrive",
 };
 const TEAM_STATE_LABEL: Record<string, string> = {
@@ -490,9 +492,12 @@ export default function TimeTrackingPage() {
   const matchesExceptStatus = useCallback(
     (p: ProjectView) => {
       if (onlyIssues && p.issues.length === 0) return false;
-      if (source === "team-active" || source === "team-archived" || source === "onedrive") {
-        const want = source === "onedrive" ? "onedrive" : source === "team-active" ? "active" : "archived";
-        if (p.tracker?.teamState !== want) return false;
+      if (source === "team-active" || source === "team-archived" || source === "team-none") {
+        // The project's own team (P-<number>-…) in Teams.
+        const want = source === "team-active" ? "active" : source === "team-archived" ? "archived" : "none";
+        if (p.teamState !== want) return false;
+      } else if (source === "onedrive") {
+        if (p.tracker?.teamState !== "onedrive") return false;
       } else if (source !== "all" && p.source !== source) return false;
       if (client && p.client !== client) return false;
       if (category && p.category !== category) return false;
@@ -1127,10 +1132,13 @@ export default function TimeTrackingPage() {
                 <option value="archive">Production Tracker archive</option>
                 <option value="projects">Not in Production Tracker</option>
               </optgroup>
-              <optgroup label={data?.teamsReadAt ? "Tracker location in Teams" : "Tracker location (waiting for SyncHub's Teams list)"}>
+              <optgroup label={data?.teamsReadAt ? "Project's team in Teams" : "Project's team (waiting for SyncHub's Teams list)"}>
                 <option value="team-active" disabled={!data?.teamsReadAt}>Active teams</option>
                 <option value="team-archived" disabled={!data?.teamsReadAt}>Archived teams</option>
-                <option value="onedrive">OneDrive</option>
+                <option value="team-none" disabled={!data?.teamsReadAt}>No team yet</option>
+              </optgroup>
+              <optgroup label="Tracker location">
+                <option value="onedrive">Tracker in OneDrive</option>
               </optgroup>
             </select>
             <select value={client} onChange={(e) => setClient(e.target.value)} className={`${fieldClass} min-w-0 md:max-w-[200px]`} aria-label="Client">
@@ -1207,7 +1215,7 @@ export default function TimeTrackingPage() {
                 {visible.length === 0 && (
                   <tr>
                     <td colSpan={9} className="px-4 py-8 text-center text-sm text-[var(--muted)]">
-                      {(source === "team-active" || source === "team-archived") && !data?.teamsReadAt
+                      {(source === "team-active" || source === "team-archived" || source === "team-none") && !data?.teamsReadAt
                         ? "SyncHub hasn't read your Teams list yet. Click “Read Teams list” in the SyncHub extension."
                         : "No projects match this filter."}
                     </td>
