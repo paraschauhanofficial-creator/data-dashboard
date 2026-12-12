@@ -30,6 +30,14 @@ export type IvDataset = {
   size?: string;
   units?: string;
 };
+export type IvUpload = {
+  name: string;
+  status: string; // empty once uploaded
+  recordedAt?: string | null; // ISO
+  panoramas?: number;
+  area?: string;
+  size?: string;
+};
 export type IvBundle = {
   name: string;
   loaded: boolean | null;
@@ -44,6 +52,8 @@ export type IvSiteDetail = {
   tasks: IvTask[];
   processed: IvDataset[];
   processedTotal?: number;
+  uploads?: IvUpload[];
+  uploadsTotal?: number;
   bundles?: IvBundle[] | null; // null: not read
   unbundled?: number;
   bundleTasks?: string[];
@@ -61,6 +71,8 @@ type IvionStore = {
   sitesReadAt?: string;
   sites: Record<string, IvSite>;
   details: Record<string, IvSiteDetail>;
+  // When each dataset / task was first seen ("initial" = already there at the first read).
+  seen?: Record<string, { datasets: Record<string, string>; tasks: Record<string, string>; uploads?: Record<string, string> }>;
   instance?: {
     storage?: { used: string; total: string };
     balance?: { used: number; total: number };
@@ -144,6 +156,14 @@ export async function saveIvionSite(d: Record<string, unknown>) {
     size: str(p.size, 30),
     units: str(p.units, 30),
   }));
+  const uploads = (Array.isArray(d.uploads) ? d.uploads : []).slice(0, 200).map((u: Record<string, unknown>) => ({
+    name: str(u.name, 300) || "",
+    status: (str(u.status, 40) || "").toUpperCase(),
+    recordedAt: iso(u.recordedAt),
+    panoramas: num(u.panoramas),
+    area: str(u.area, 30),
+    size: str(u.size, 30),
+  }));
   const prev = store.details[name];
   const bundles = Array.isArray(d.bundles)
     ? d.bundles.slice(0, 50).map((b: Record<string, unknown>) => ({
@@ -155,12 +175,25 @@ export async function saveIvionSite(d: Record<string, unknown>) {
         panoramasTotal: typeof b.panoramasTotal === "number" ? b.panoramasTotal : null,
       }))
     : prev?.bundles ?? null; // a quick read without bundles keeps the last ones
+  // Remember when each dataset and task first appeared, to mark what is new.
+  const seenAll = (store.seen ||= {});
+  const first = !seenAll[name];
+  const seen = (seenAll[name] ||= { datasets: {}, tasks: {} });
+  const nowIso = new Date().toISOString();
+  for (const p of processed) if (p.name && !seen.datasets[p.name]) seen.datasets[p.name] = first ? "initial" : nowIso;
+  for (const t of tasks) if (t.name && !seen.tasks[t.name]) seen.tasks[t.name] = first ? "initial" : nowIso;
+  // Uploads were added in SyncHub 0.9.1: the first read with them is the baseline.
+  const firstUploads = !seen.uploads;
+  const seenUp = (seen.uploads ||= {});
+  for (const u of uploads) if (u.name && !seenUp[u.name]) seenUp[u.name] = firstUploads ? "initial" : nowIso;
   store.details[name] = {
     id: str(d.id, 40) ?? prev?.id ?? null,
     readAt: new Date().toISOString(),
     tasks,
     processed,
     processedTotal: num(d.processedTotal) ?? processed.length,
+    uploads: Array.isArray(d.uploads) ? uploads : prev?.uploads,
+    uploadsTotal: Array.isArray(d.uploads) ? num(d.uploadsTotal) ?? uploads.length : prev?.uploadsTotal,
     bundles,
     unbundled: Array.isArray(d.bundles) ? num(d.unbundled) ?? 0 : prev?.unbundled,
     bundleTasks: Array.isArray(d.bundleTasks) ? (d.bundleTasks as unknown[]).slice(0, 30).map((x) => String(x).slice(0, 200)) : prev?.bundleTasks || [],
@@ -275,7 +308,10 @@ export function linkSite(site: IvSite, detail: IvSiteDetail | undefined, project
     let numHit = false;
     for (const w of pw) {
       if (/^\d+$/.test(w)) {
-        if (sWords.has(w)) (hits++, (numHit = true));
+        if (sWords.has(w)) {
+          hits++;
+          numHit = true;
+        }
       } else if (sWords.has(w) || (w.length >= 4 && compact.includes(w))) hits++;
     }
     if (hits < 2) continue;
@@ -290,6 +326,20 @@ export function linkSite(site: IvSite, detail: IvSiteDetail | undefined, project
   return null;
 }
 
+// Capture time in a NavVis dataset name: "..._12.8.26 2026-12-09_00.22.55_259 VLX 2".
+// It is the scanner's local time, shown as written.
+function capturedAt(name: string): string | null {
+  const m = name.match(/(\d{4})-(\d{2})-(\d{2})_(\d{2})\.(\d{2})\.(\d{2})/);
+  return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}` : null;
+}
+
+// "VLX_P_ext_01_TW_12.8.26 2026-12-09_00.42.57 VLX 2" (upload) and
+// "VLX_P_ext_01_TW_12.8.26 2026-12-09_00.42.57_c9d VLX 2" (processed) are one scan.
+function scanKey(name: string): string | null {
+  const m = name.match(/(\S+)\s+(\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2})/);
+  return m ? `${m[1]}|${m[2]}` : null;
+}
+
 // Everything the IVION page shows.
 export async function buildIvion() {
   const [store, tj] = await Promise.all([getIvionStore(), getTijoriStore()]);
@@ -301,7 +351,20 @@ export async function buildIvion() {
     .filter((s) => !s.gone)
     .map((s) => {
       const d = store.details[s.name];
-      return { ...s, detail: d || null, link: linkSite(s, d, projects, store.links[s.name]) };
+      const seen = store.seen?.[s.name];
+      const detail = d
+        ? {
+            ...d,
+            tasks: d.tasks.map((t) => ({ ...t, firstSeen: seen?.tasks[t.name] || null })),
+            processed: d.processed.map((p) => ({ ...p, firstSeen: seen?.datasets[p.name] || null, capturedAt: capturedAt(p.name) })),
+            uploads: (d.uploads || []).map((u) => ({
+              ...u,
+              firstSeen: seen?.uploads?.[u.name] || null,
+              processed: d.processed.some((p) => scanKey(p.name) && scanKey(p.name) === scanKey(u.name)),
+            })),
+          }
+        : null;
+      return { ...s, detail, link: linkSite(s, d, projects, store.links[s.name]) };
     });
   return {
     sitesReadAt: store.sitesReadAt,
