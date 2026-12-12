@@ -8,7 +8,7 @@ import { CREATOR_ACCOUNT, MAIN_ACCOUNT, type TeamPerson, type TeamJobView } from
 export type TeamJob = TeamJobView & {
   kind: "single" | "parent" | "channel";
   teamMembers: TeamPerson[];
-  channels: { name: string; members: TeamPerson[] }[];
+  channels: { name: string; members: TeamPerson[]; tracker?: string }[];
   startedAt?: string;
   log: string[];
 };
@@ -50,7 +50,7 @@ export const emptyResult = (): NonNullable<TeamJobView["result"]> => ({
   failed: [],
 });
 
-export function viewOf(j: TeamJob): TeamJobView & { log: string[]; channels: { name: string }[] } {
+export function viewOf(j: TeamJob): TeamJobView & { log: string[]; channels: { name: string; tracker?: string }[] } {
   return {
     id: j.id,
     no: j.no,
@@ -61,6 +61,6 @@ export function viewOf(j: TeamJob): TeamJobView & { log: string[]; channels: { n
     step: j.step,
     result: j.result,
     log: j.log.slice(-30),
-    channels: j.channels.map((c) => ({ name: c.name })),
+    channels: j.channels.map((c) => ({ name: c.name, tracker: c.tracker })),
   };
 }

@@ -18,7 +18,7 @@ import {
 } from "@/lib/teams-create-defaults";
 
 type Person = TeamPerson & { off?: boolean };
-type Channel = { key: string; name: string; on: boolean; members: Person[] };
+type Channel = { key: string; name: string; on: boolean; members: Person[]; tracker?: string; noTracker?: boolean };
 export type PanelPlan = Omit<TeamPlan, "channels" | "teamMembers"> & { teamMembers: Person[]; channels: Channel[] };
 
 // The plan a panel starts from (kept by the page, so edits survive refreshes).
@@ -150,7 +150,11 @@ export default function CreateTeamPanel({
           teamName: plan.teamName.trim(),
           kind: plan.kind,
           teamMembers: kept(plan.teamMembers),
-          channels: channelsOn.map((c) => ({ name: c.name.trim(), members: kept(c.members) })),
+          channels: channelsOn.map((c) => ({
+            name: c.name.trim(),
+            members: kept(c.members),
+            tracker: c.tracker && !c.noTracker ? c.tracker : undefined,
+          })),
         }),
       });
       if (!res) throw new Error("Please sign in again.");
@@ -233,6 +237,19 @@ export default function CreateTeamPanel({
               />
               <span className="shrink-0 text-[11px] text-[var(--faint)]">Private · Posts</span>
             </div>
+            {c.on && c.tracker && (
+              <label className="mb-2 flex items-center gap-2 rounded bg-[var(--surface)] px-2 py-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={!c.noTracker}
+                  onChange={() => setChannel(i, { noTracker: !c.noTracker })}
+                  className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                />
+                <span className="min-w-0">
+                  Upload <span className="font-medium">{c.tracker}</span> to Shared and add it as a tab
+                </span>
+              </label>
+            )}
             {c.on ? (
               <PeopleList people={c.members} onChange={(members) => setChannel(i, { members })} />
             ) : (
@@ -284,7 +301,10 @@ export default function CreateTeamPanel({
           {channelsOn.map((c) => (
             <li key={c.key} className="flex justify-between gap-4 px-3 py-2">
               <span className="text-[var(--muted)] [overflow-wrap:anywhere]">{c.name}</span>
-              <span className="shrink-0">{kept(c.members).length} people</span>
+              <span className="shrink-0 text-right">
+                {kept(c.members).length} people
+                {c.tracker && !c.noTracker ? " + tracker" : ""}
+              </span>
             </li>
           ))}
         </ul>

@@ -9,7 +9,9 @@ export type TeamPerson = {
   role: Role;
   from?: string; // why they are in the list: "Default", "Tijori Arch manager", …
 };
-export type TeamChannel = { key: string; name: string; on: boolean; members: TeamPerson[] };
+// tracker: the Time Tracker uploaded to the channel's Shared files and added
+// as a tab, e.g. "Time Tracker 798.xlsx".
+export type TeamChannel = { key: string; name: string; on: boolean; members: TeamPerson[]; tracker?: string };
 export type TeamPlan = {
   no: string;
   teamName: string;
@@ -23,6 +25,15 @@ export type TeamPlan = {
 export const CREATOR_ACCOUNT = "paras.chauhan1@bimstream.com";
 export const MAIN_ACCOUNT = "paras.chauhan@bimstream.com";
 export const TEMPLATE_TEAM = "Team Template";
+
+// The blank Time Tracker (Vishal's 4 h already in PC Alignment; SyncHub puts
+// the day the team is made in the first date column).
+export const TRACKER_TEMPLATE = {
+  host: "https://bimstream0-my.sharepoint.com",
+  web: "/personal/paras_chauhan_bimstream_com",
+  path: "/personal/paras_chauhan_bimstream_com/Documents/Time Tracker template.xlsx",
+};
+export const trackerName = (no: string) => `Time Tracker ${no}.xlsx`;
 
 const P = (name: string, role: Role, email?: string): TeamPerson => ({ name, role, email, from: "Default" });
 
@@ -170,7 +181,7 @@ export function defaultPlan(p: { no: string; name?: string; client?: string; tea
   if (kind === "single") {
     channels = [
       { key: "managers", name: "Managers", on: true, members: managers },
-      { key: "modeling", name: "Modeling and QC", on: true, members: modeling },
+      { key: "modeling", name: "Modeling and QC", on: true, members: modeling, tracker: trackerName(p.no) },
       { key: "field", name: "Field Team", on: false, members: field },
     ];
   } else {
@@ -188,6 +199,7 @@ export function defaultPlan(p: { no: string; name?: string; client?: string; tea
           key: "sub:" + s.no,
           name: `${s.no} - ${s.name || ""}`.trim().replace(/\s+-\s*$/, ""),
           on: true,
+          tracker: trackerName(s.no),
           members: noUS(
             mergePeople([
               ...MODELING_DEFAULTS,
@@ -225,6 +237,7 @@ export function subChannelPlan(s: Sub & { teamName: string }): TeamPlan {
         key: "sub:" + s.no,
         name: `${s.no} - ${s.name || ""}`.trim().replace(/\s+-\s*$/, ""),
         on: true,
+        tracker: trackerName(s.no),
         members: mergePeople([
           ...MODELING_DEFAULTS,
           ...tagged(sa, "owner", "Tijori Arch manager"),

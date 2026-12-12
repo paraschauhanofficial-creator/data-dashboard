@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
 import { accountFor, emptyResult, getJobs, saveJobs, viewOf, type TeamJob } from "@/lib/teams-create-store";
-import type { TeamPerson } from "@/lib/teams-create-defaults";
+import { TRACKER_TEMPLATE, type TeamPerson } from "@/lib/teams-create-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +33,15 @@ export async function POST(req: Request) {
   if (!no || !/^P-/.test(teamName)) return NextResponse.json({ error: "The team name must start with P-." }, { status: 400 });
   const channels = (Array.isArray(b.channels) ? b.channels : [])
     .slice(0, 60)
-    .map((c) => ({ name: str((c as { name?: unknown })?.name, 50), members: people((c as { members?: unknown })?.members) }))
+    .map((c) => {
+      const x = c as { name?: unknown; members?: unknown; tracker?: unknown };
+      const tracker = str(x?.tracker, 80);
+      return {
+        name: str(x?.name, 50),
+        members: people(x?.members),
+        tracker: /^Time Tracker [\w.-]+\.xlsx$/.test(tracker) ? tracker : undefined,
+      };
+    })
     .filter((c) => c.name);
 
   const jobs = await getJobs();
@@ -81,7 +89,9 @@ export async function GET(req: Request) {
     job.startedAt = new Date().toISOString();
     job.updatedAt = job.startedAt;
     await saveJobs(jobs);
-    return NextResponse.json({ job });
+    // Where the blank Time Tracker is, and the day the team is made (IST).
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    return NextResponse.json({ job: { ...job, trackerTemplate: TRACKER_TEMPLATE, trackerDate: today } });
   }
 
   return NextResponse.json({ jobs: jobs.slice(-20).map(viewOf) });
