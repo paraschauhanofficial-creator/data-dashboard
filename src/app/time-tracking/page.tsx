@@ -11,6 +11,8 @@ import { PageShell } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox, fieldClass } from "@/components/ui/Controls";
 import Name from "@/components/ui/Name";
 import Card from "@/components/ui/Card";
+import CreateTeamPanel, { TeamJobLine, TeamJobReport, startPlan, type PanelPlan } from "./CreateTeamPanel";
+import type { TeamJobView } from "@/lib/teams-create-defaults";
 
 type SheetKey = "pc" | "arch" | "mep" | "dwg" | "pdf" | "qc";
 type SheetView = {
@@ -439,6 +441,12 @@ export default function TimeTrackingPage() {
   const [more, setMore] = useState({ key: "", n: PAGE });
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
+  // "Create team": which project's panel is open, the plans being edited
+  // (kept here so edits survive the page's refreshes), and the requests.
+  const [createFor, setCreateFor] = useState<string | null>(null);
+  const [teamPlans, setTeamPlans] = useState<Record<string, PanelPlan>>({});
+  const [teamConfirm, setTeamConfirm] = useState<string | null>(null);
+  const [teamJobs, setTeamJobs] = useState<(TeamJobView & { log?: string[] })[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
 
   const load = useCallback(async () => {
@@ -709,6 +717,84 @@ export default function TimeTrackingPage() {
     }
   }
 
+  const loadTeamJobs = useCallback(async () => {
+    try {
+      const res = await authFetch("/api/teams-create");
+      if (res && res.ok) setTeamJobs((await res.json()).jobs || []);
+    } catch {
+      // keep the last known state
+    }
+  }, []);
+  const teamJobsActive = teamJobs.some((j) => !["done", "failed"].includes(j.status));
+  useEffect(() => {
+    const first = setTimeout(loadTeamJobs, 0);
+    const t = setInterval(loadTeamJobs, teamJobsActive ? 6000 : 60000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [loadTeamJobs, teamJobsActive]);
+  const jobFor = (no: string) => [...teamJobs].reverse().find((j) => j.no === no);
+
+  function openCreate(p: ProjectView, kids: ProjectView[]) {
+    setTeamPlans((m) => (m[p.no] ? m : { ...m, [p.no]: startPlan(p, kids) }));
+    setCreateFor(p.no);
+    if (kids.length) setGroupOpen((g) => ({ ...g, [p.no]: true }));
+    else setOpen((o) => ({ ...o, [p.no]: true }));
+  }
+
+  // Under the status: "Team not created yet", the Create team button, and how
+  // a request is going.
+  function TeamCell({ p, kids }: { p: ProjectView; kids: ProjectView[] }) {
+    const job = jobFor(p.no);
+    const busy = job && !["done", "failed"].includes(job.status);
+    if (p.teamState !== "none" && !job) return null;
+    return (
+      <div className="mt-1 flex flex-col items-start gap-1">
+        {p.teamState === "none" && !(job && job.status === "done") && <NoTeamTag />}
+        {p.teamState === "none" && !busy && !(job && job.status === "done") && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              openCreate(p, kids);
+            }}
+            className="rounded-md border border-[var(--accent)]/50 px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent)]/10"
+          >
+            Create team
+          </button>
+        )}
+        {job && <TeamJobLine job={job} />}
+      </div>
+    );
+  }
+
+  // The panel (while choosing) or the report (once requested), shown when the
+  // project is opened.
+  function TeamArea({ p, kids, layout }: { p: ProjectView; kids: ProjectView[]; layout: "desktop" | "mobile" }) {
+    const job = jobFor(p.no);
+    const plan = teamPlans[p.no];
+    if (createFor === p.no && plan) {
+      return (
+        <CreateTeamPanel
+          layout={layout}
+          plan={plan}
+          onPlan={(np) => setTeamPlans((m) => ({ ...m, [p.no]: np }))}
+          subsCount={kids.length}
+          confirm={teamConfirm === p.no}
+          onConfirm={(o) => setTeamConfirm(o ? p.no : null)}
+          onClose={() => setCreateFor(null)}
+          onQueued={(j) => {
+            setTeamJobs((list) => [...list, j]);
+            setCreateFor(null);
+            setTeamConfirm(null);
+            loadTeamJobs();
+          }}
+        />
+      );
+    }
+    return job ? <TeamJobReport job={job} /> : null;
+  }
+
   function clearFilters() {
     setStatuses([]);
     setOnlyIssues(false);
@@ -757,11 +843,7 @@ export default function TimeTrackingPage() {
             {statusesDisagree(p.status, p.projectStatus) && (
               <div className="mt-1 text-[11px] text-[var(--faint)]">Projects page: {p.projectStatus}</div>
             )}
-            {!child && p.teamState === "none" && (
-              <div className="mt-1">
-                <NoTeamTag />
-              </div>
-            )}
+            {!child && <TeamCell p={p} kids={[]} />}
           </td>
           <td className="px-3 py-2.5">{teamLine(p)}</td>
           <td className="whitespace-nowrap px-3 py-2.5">
@@ -826,7 +908,8 @@ export default function TimeTrackingPage() {
         </tr>
         {isOpen && (
           <tr className="border-b border-[var(--border)] bg-[var(--bg)]">
-            <td colSpan={9} className="px-5 py-4">
+            <td colSpan={9} className="space-y-3 px-5 py-4">
+              {!child && <TeamArea p={p} kids={[]} layout="desktop" />}
               <Details p={p} />
             </td>
           </tr>
@@ -869,6 +952,7 @@ export default function TimeTrackingPage() {
           </td>
           <td className="px-3 py-2.5">
             <StatusPill status={p.status} />
+            <TeamCell p={p} kids={kids} />
           </td>
           <td className="px-3 py-2.5">{teamLine(p)}</td>
           <td className="whitespace-nowrap px-3 py-2.5">
@@ -898,6 +982,13 @@ export default function TimeTrackingPage() {
         </tr>
         {isOpen && (
           <>
+            {(createFor === p.no || jobFor(p.no)) && (
+              <tr className="border-b border-[var(--border)] bg-[var(--bg)]">
+                <td colSpan={9} className="px-5 py-4">
+                  <TeamArea p={p} kids={kids} layout="desktop" />
+                </td>
+              </tr>
+            )}
             {(p.tracker || matches(p)) && p.tracker && <Row p={p} child />}
             {shownKids.map((k) => (
               <Row key={k.no} p={k} child />
@@ -936,7 +1027,7 @@ export default function TimeTrackingPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="num text-sm font-semibold">{child ? p.no : `#${p.no}`}</span>
                 <StatusPill status={p.status} />
-                {!child && p.teamState === "none" && <NoTeamTag />}
+
               </div>
               <Name text={p.name} className="mt-1 font-medium" />
               <div className="mt-0.5 text-xs text-[var(--muted)]">
@@ -981,10 +1072,12 @@ export default function TimeTrackingPage() {
             <div className="mt-2.5 text-xs text-[var(--green)]">Complete</div>
           ) : null}
         </button>
+        {!child && <TeamCell p={p} kids={[]} />}
 
         {isOpen && (
           <div className="mt-3 space-y-3">
             <div className="text-xs leading-relaxed">{teamLine(p)}</div>
+            {!child && <TeamArea p={p} kids={[]} layout="mobile" />}
             <Details p={p} />
           </div>
         )}
@@ -1033,8 +1126,16 @@ export default function TimeTrackingPage() {
             <div className="mt-2.5 text-xs text-[var(--green)]">Complete</div>
           )}
         </button>
+        <div className="px-4 pb-2 empty:hidden">
+          <TeamCell p={p} kids={kids} />
+        </div>
         {isOpen && (
           <div className="border-t border-[var(--border)]">
+            {(createFor === p.no || jobFor(p.no)) && (
+              <div className="p-3">
+                <TeamArea p={p} kids={kids} layout="mobile" />
+              </div>
+            )}
             {p.tracker && <MobileCard p={p} child />}
             {shownKids.map((k) => (
               <MobileCard key={k.no} p={k} child />

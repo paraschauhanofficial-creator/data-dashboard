@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize, savePresence, type SourceState } from "@/lib/synchub-store";
 import { getJob } from "@/lib/teams-post-store";
+import { getJobs as getTeamJobs, accountFor } from "@/lib/teams-create-store";
 
 export const dynamic = "force-dynamic";
 
@@ -60,5 +61,10 @@ export async function POST(req: Request) {
 
   // Tell SyncHub when a Teams post is waiting for it.
   const job = await getJob().catch(() => null);
-  return NextResponse.json({ ok: true, teamsPost: job?.status === "queued" });
+  // …and which Teams account a waiting "Create team" part needs.
+  const teamJobs = await getTeamJobs().catch(() => []);
+  const teamsCreate = teamJobs
+    .filter((j) => j.status === "create" || j.status === "channels")
+    .map((j) => accountFor(j.status));
+  return NextResponse.json({ ok: true, teamsPost: job?.status === "queued", teamsCreate });
 }

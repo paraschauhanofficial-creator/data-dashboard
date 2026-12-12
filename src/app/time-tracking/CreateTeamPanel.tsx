@@ -1,0 +1,349 @@
+"use client";
+
+import { useState } from "react";
+import { Plus, X } from "lucide-react";
+import Button from "@/components/ui/Button";
+import Modal from "@/components/ui/Modal";
+import { authFetch } from "@/lib/auth-fetch";
+import {
+  CREATOR_ACCOUNT,
+  MAIN_ACCOUNT,
+  TEMPLATE_TEAM,
+  defaultPlan,
+  type Role,
+  type TeamJobView,
+  type TeamPerson,
+  type TeamPlan,
+} from "@/lib/teams-create-defaults";
+
+type Person = TeamPerson & { off?: boolean };
+type Channel = { key: string; name: string; on: boolean; members: Person[] };
+export type PanelPlan = Omit<TeamPlan, "channels" | "teamMembers"> & { teamMembers: Person[]; channels: Channel[] };
+
+// The plan a panel starts from (kept by the page, so edits survive refreshes).
+export const startPlan = (p: ProjectLike, subs: ProjectLike[]): PanelPlan => defaultPlan(p, subs) as PanelPlan;
+
+type ProjectLike = {
+  no: string;
+  name?: string;
+  client?: string;
+  team: { arch?: string; mep?: string; qc?: string; pm?: string };
+};
+
+const field =
+  "h-8 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-sm text-[var(--text)] focus:border-[var(--accent)] focus:outline-none";
+
+// The people of one list: tick to keep, choose Owner or Member, add someone.
+function PeopleList({ people, onChange }: { people: Person[]; onChange: (p: Person[]) => void }) {
+  const [name, setName] = useState("");
+  const [role, setRole] = useState<Role>("member");
+  const add = () => {
+    const n = name.trim();
+    if (!n) return;
+    const email = /@/.test(n) ? n : undefined;
+    onChange([...people, { name: n, email, role, from: "Added by you" }]);
+    setName("");
+  };
+  return (
+    <div>
+      <ul className="max-h-72 space-y-0.5 overflow-y-auto pr-1">
+        {people.map((x, i) => (
+          <li key={x.name + i} className={`flex items-center gap-2 rounded px-1 py-1 text-sm ${x.off ? "opacity-45" : ""}`}>
+            <input
+              type="checkbox"
+              checked={!x.off}
+              onChange={() => onChange(people.map((y, j) => (j === i ? { ...y, off: !y.off } : y)))}
+              aria-label={`Include ${x.name}`}
+              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate" title={x.email || x.name}>
+                {x.name}
+              </div>
+              {x.from && x.from !== "Default" && <div className="truncate text-[11px] text-[var(--faint)]">{x.from}</div>}
+            </div>
+            <select
+              value={x.role}
+              onChange={(e) => onChange(people.map((y, j) => (j === i ? { ...y, role: e.target.value as Role } : y)))}
+              className="h-7 shrink-0 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs"
+              aria-label={`Role for ${x.name}`}
+            >
+              <option value="owner">Owner</option>
+              <option value="member">Member</option>
+            </select>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex gap-1.5">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+          placeholder="Add a name or email"
+          className={field}
+        />
+        <select
+          value={role}
+          onChange={(e) => setRole(e.target.value as Role)}
+          className="h-8 shrink-0 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 text-xs"
+          aria-label="Role for the person you add"
+        >
+          <option value="member">Member</option>
+          <option value="owner">Owner</option>
+        </select>
+        <button
+          type="button"
+          onClick={add}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]"
+          aria-label="Add person"
+        >
+          <Plus size={15} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function CreateTeamPanel({
+  plan,
+  onPlan: setPlan,
+  subsCount,
+  confirm,
+  onConfirm: setConfirm,
+  onClose,
+  onQueued,
+  layout,
+}: {
+  layout: "desktop" | "mobile";
+  plan: PanelPlan;
+  onPlan: (p: PanelPlan) => void;
+  subsCount: number;
+  confirm: boolean;
+  onConfirm: (open: boolean) => void;
+  onClose: () => void;
+  onQueued: (job: TeamJobView) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  // The page draws this panel twice (desktop table from 1024 px, phone list
+  // below); only the visible one shows the confirmation.
+  const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+  const shown = layout === (wide ? "desktop" : "mobile");
+  const [error, setError] = useState<string | null>(null);
+
+  const setChannel = (i: number, c: Partial<Channel>) =>
+    setPlan({ ...plan, channels: plan.channels.map((x, j) => (j === i ? { ...x, ...c } : x)) });
+  const kept = (list: Person[]) => list.filter((x) => !x.off).map(({ name, email, role }) => ({ name, email, role }));
+  const channelsOn = plan.channels.filter((c) => c.on && c.name.trim());
+
+  async function create() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await authFetch("/api/teams-create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          no: plan.no,
+          teamName: plan.teamName.trim(),
+          kind: plan.kind,
+          teamMembers: kept(plan.teamMembers),
+          channels: channelsOn.map((c) => ({ name: c.name.trim(), members: kept(c.members) })),
+        }),
+      });
+      if (!res) throw new Error("Please sign in again.");
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "The team could not be queued.");
+      setConfirm(false);
+      onQueued(d.job);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The team could not be queued.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-lg border border-[var(--accent)]/40 bg-[var(--surface)] p-4" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">Create the team in Teams</h3>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            Public team copied from “{TEMPLATE_TEAM}” (channels, team settings, members), created as {CREATOR_ACCOUNT}.
+            The channels below are then added as {MAIN_ACCOUNT}. Ticked people are added; untick anyone to leave them out.
+          </p>
+        </div>
+        <button onClick={onClose} className="text-[var(--faint)] hover:text-[var(--text)]" aria-label="Close">
+          <X size={16} />
+        </button>
+      </div>
+
+      <div className="mt-3 grid gap-3 md:grid-cols-[1fr_auto]">
+        <label className="block text-xs text-[var(--muted)]">
+          Team name
+          <input
+            value={plan.teamName}
+            onChange={(e) => setPlan({ ...plan, teamName: e.target.value })}
+            className={`${field} mt-1`}
+          />
+        </label>
+        <div className="text-xs text-[var(--muted)]">
+          Kind
+          <div className="mt-1 flex h-8 items-center gap-3 text-sm text-[var(--text)]">
+            {plan.kind === "parent" ? `Parent project, ${subsCount} sub-projects` : "Single project"}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-3">
+          <div className="mb-2 text-xs font-semibold">Team members (added right after creating)</div>
+          <PeopleList people={plan.teamMembers} onChange={(teamMembers) => setPlan({ ...plan, teamMembers })} />
+        </div>
+        {plan.channels.map((c, i) => (
+          <div key={c.key} className={`rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 ${c.on ? "" : "opacity-60"}`}>
+            <div className="mb-2 flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={c.on}
+                onChange={() => setChannel(i, { on: !c.on })}
+                aria-label={`Create ${c.name}`}
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+              />
+              <input
+                value={c.name}
+                onChange={(e) => setChannel(i, { name: e.target.value })}
+                className="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-xs font-semibold hover:border-[var(--border)] focus:border-[var(--accent)] focus:outline-none"
+                aria-label="Channel name"
+              />
+              <span className="shrink-0 text-[11px] text-[var(--faint)]">Private · Posts</span>
+            </div>
+            {c.on ? (
+              <PeopleList people={c.members} onChange={(members) => setChannel(i, { members })} />
+            ) : (
+              <p className="text-xs text-[var(--muted)]">Not created. Tick to add this channel.</p>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-[var(--red)]">
+          {error}
+        </p>
+      )}
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" onClick={() => setConfirm(true)} disabled={!/^P-/.test(plan.teamName.trim())}>
+          Create team
+        </Button>
+      </div>
+
+      <Modal
+        open={confirm && shown}
+        onClose={() => !busy && setConfirm(false)}
+        title="Create this team?"
+        subtitle="SyncHub does this in Teams through your signed-in browsers. It can't be undone from here."
+        footer={
+          <>
+            <Button onClick={() => setConfirm(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={create} disabled={busy}>
+              {busy ? "Queuing…" : "Create team"}
+            </Button>
+          </>
+        }
+      >
+        <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--bg)] text-sm">
+          <li className="flex justify-between gap-4 px-3 py-2">
+            <span className="text-[var(--muted)]">Team</span>
+            <span className="text-right [overflow-wrap:anywhere]">{plan.teamName}</span>
+          </li>
+          <li className="flex justify-between gap-4 px-3 py-2">
+            <span className="text-[var(--muted)]">Team members</span>
+            <span>{kept(plan.teamMembers).length}</span>
+          </li>
+          {channelsOn.map((c) => (
+            <li key={c.key} className="flex justify-between gap-4 px-3 py-2">
+              <span className="text-[var(--muted)] [overflow-wrap:anywhere]">{c.name}</span>
+              <span className="shrink-0">{kept(c.members).length} people</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-xs text-[var(--muted)]">
+          Part 1 runs in the Chrome profile signed in to Teams as {CREATOR_ACCOUNT}; part 2 in your main profile. Both need
+          SyncHub and Teams open in Chrome.
+        </p>
+      </Modal>
+    </section>
+  );
+}
+
+// How a "Create team" request is going, shown under the project.
+export function TeamJobLine({ job }: { job: TeamJobView }) {
+  const r = job.result;
+  const tone =
+    job.status === "done" ? "var(--green)" : job.status === "failed" ? "var(--red)" : "var(--accent)";
+  const label =
+    job.status === "done"
+      ? "Team created"
+      : job.status === "failed"
+        ? "Team creation stopped"
+        : job.status === "create" || job.status === "channels"
+          ? "Waiting for SyncHub"
+          : "Creating team…";
+  const missing = [...(r?.notFound || []), ...(r?.ambiguous || []), ...(r?.failed || [])];
+  return (
+    <div className="mt-1 max-w-[240px] text-[11px] leading-snug" onClick={(e) => e.stopPropagation()}>
+      <div style={{ color: tone }}>{label}</div>
+      {job.step && job.status !== "done" && <div className="text-[var(--faint)] [overflow-wrap:anywhere]">{job.step}</div>}
+      {missing.length > 0 && (
+        <div className="text-[var(--amber)]" title={missing.join("\n")}>
+          {missing.length} {missing.length === 1 ? "person" : "people"} not added. Open the project to see who.
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The full report of a request: every person not added, and why.
+export function TeamJobReport({ job }: { job: TeamJobView & { log?: string[] } }) {
+  const r = job.result;
+  const rows: [string, string[] | undefined, string][] = [
+    ["Not found in Teams", r?.notFound, "var(--red)"],
+    ["More than one match (not guessed)", r?.ambiguous, "var(--amber)"],
+    ["Could not be added", r?.failed, "var(--red)"],
+  ];
+  return (
+    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 text-sm" onClick={(e) => e.stopPropagation()}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-semibold [overflow-wrap:anywhere]">{job.teamName}</h3>
+        <TeamJobLine job={job} />
+      </div>
+      {r?.error && <p className="mt-2 text-[var(--red)]">{r.error}</p>}
+      <div className="mt-2 grid gap-2 md:grid-cols-3">
+        {rows.map(([title, list, color]) => (
+          <div key={title} className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-2.5">
+            <div className="text-xs text-[var(--muted)]">{title}</div>
+            <div className="mt-1 text-xs" style={{ color: list?.length ? color : "var(--faint)" }}>
+              {list?.length ? list.join("; ") : "None"}
+            </div>
+          </div>
+        ))}
+      </div>
+      {r && r.added.length > 0 && (
+        <p className="mt-2 text-xs text-[var(--muted)]">Added: {r.added.length} people</p>
+      )}
+      {job.log && job.log.length > 0 && (
+        <details className="mt-2 text-xs text-[var(--muted)]">
+          <summary className="cursor-pointer">Steps</summary>
+          <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
+            {job.log.map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
