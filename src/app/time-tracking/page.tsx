@@ -100,7 +100,7 @@ const SOURCE_FILTER_LABEL: Record<Source, string> = {
   projects: "Not in Production Tracker",
   "team-active": "Active team in Teams",
   "team-archived": "Archived team in Teams",
-  "team-none": "No team in Teams",
+  "team-none": "Team not created yet",
   onedrive: "Tracker in OneDrive",
 };
 const TEAM_STATE_LABEL: Record<string, string> = {
@@ -757,6 +757,11 @@ export default function TimeTrackingPage() {
             {statusesDisagree(p.status, p.projectStatus) && (
               <div className="mt-1 text-[11px] text-[var(--faint)]">Projects page: {p.projectStatus}</div>
             )}
+            {!child && p.teamState === "none" && (
+              <div className="mt-1">
+                <NoTeamTag />
+              </div>
+            )}
           </td>
           <td className="px-3 py-2.5">{teamLine(p)}</td>
           <td className="whitespace-nowrap px-3 py-2.5">
@@ -931,6 +936,7 @@ export default function TimeTrackingPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="num text-sm font-semibold">{child ? p.no : `#${p.no}`}</span>
                 <StatusPill status={p.status} />
+                {!child && p.teamState === "none" && <NoTeamTag />}
               </div>
               <Name text={p.name} className="mt-1 font-medium" />
               <div className="mt-0.5 text-xs text-[var(--muted)]">
@@ -1135,7 +1141,7 @@ export default function TimeTrackingPage() {
               <optgroup label={data?.teamsReadAt ? "Project's team in Teams" : "Project's team (waiting for SyncHub's Teams list)"}>
                 <option value="team-active" disabled={!data?.teamsReadAt}>Active teams</option>
                 <option value="team-archived" disabled={!data?.teamsReadAt}>Archived teams</option>
-                <option value="team-none" disabled={!data?.teamsReadAt}>No team yet</option>
+                <option value="team-none" disabled={!data?.teamsReadAt}>Team not created yet</option>
               </optgroup>
               <optgroup label="Tracker location">
                 <option value="onedrive">Tracker in OneDrive</option>
@@ -1447,5 +1453,16 @@ function TeamsJobStatus({ job }: { job: TeamsJobView }) {
         </>
       )}
     </div>
+  );
+}
+
+// A project whose team (P-<number>-…) doesn't exist in Teams yet.
+function NoTeamTag() {
+  return (
+    <span
+      className={`inline-flex w-fit items-center rounded-full border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-2 py-0.5 text-[11px] text-[var(--amber)]`}
+    >
+      Team not created yet
+    </span>
   );
 }
