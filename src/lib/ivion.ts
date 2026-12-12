@@ -67,6 +67,27 @@ export type IvSite = {
   firstSeen: string;
   gone?: string | null; // no longer in IVION's list
 };
+// The permanent record of one dataset (one scan), kept even after it is
+// deleted from IVION.
+export type IvRecord = {
+  key: string;
+  name: string;
+  recordedAt?: string | null;
+  firstSeen: string; // ISO, or "initial" for what was there at the first read
+  uploadStatus?: string | null; // last upload status seen ("" once uploaded)
+  uploadedSeen?: string | null; // first seen in the upload list
+  processedAt?: string | null;
+  processedSeen?: string | null; // first seen in processed data
+  status?: string | null; // processed status (ADDED, …)
+  addedSeen?: string | null; // first seen as ADDED
+  panoramas?: number;
+  area?: string;
+  size?: string;
+  lastSeen: string;
+  gone?: string | null; // no longer in IVION's lists
+};
+export type IvHandover = { cropped?: string | null; cerqa?: string | null; nas?: string | null };
+
 type IvionStore = {
   sitesReadAt?: string;
   sites: Record<string, IvSite>;
@@ -82,6 +103,8 @@ type IvionStore = {
   scan?: { startedAt?: string; finishedAt?: string; done?: number; total?: number; kind?: "full" | "busy" };
   links: Record<string, string | null>; // site → Tijori project number (set by you)
   refreshAt?: string | null; // "Refresh now" pressed on the dashboard
+  ledger?: Record<string, Record<string, IvRecord>>; // site → scan key → record
+  handover?: Record<string, IvHandover>; // site → steps done outside IVION (ticked by you)
 };
 
 const FILE = "ivion.json";
@@ -186,6 +209,39 @@ export async function saveIvionSite(d: Record<string, unknown>) {
   const firstUploads = !seen.uploads;
   const seenUp = (seen.uploads ||= {});
   for (const u of uploads) if (u.name && !seenUp[u.name]) seenUp[u.name] = firstUploads ? "initial" : nowIso;
+  // The permanent record.
+  const led = ((store.ledger ||= {})[name] ||= {});
+  const firstLedger = !Object.keys(led).length;
+  const rec = (key: string, nm: string): IvRecord =>
+    (led[key] ||= { key, name: nm, firstSeen: firstLedger ? "initial" : nowIso, lastSeen: nowIso });
+  for (const u of uploads) {
+    if (!u.name) continue;
+    const r = rec(scanKey(u.name) || u.name, u.name);
+    r.recordedAt = u.recordedAt || r.recordedAt;
+    r.uploadStatus = u.status;
+    r.uploadedSeen ||= nowIso;
+    r.panoramas = u.panoramas ?? r.panoramas;
+    r.area = u.area || r.area;
+    r.size = u.size || r.size;
+    r.lastSeen = nowIso;
+    r.gone = null;
+  }
+  for (const p of processed) {
+    if (!p.name) continue;
+    const r = rec(scanKey(p.name) || p.name, p.name);
+    r.recordedAt ||= capturedAt(p.name);
+    r.processedAt = p.processedAt || r.processedAt;
+    r.processedSeen ||= nowIso;
+    r.status = p.status;
+    if (p.status.startsWith("ADDED")) r.addedSeen ||= nowIso;
+    r.panoramas ??= p.panoramas;
+    r.lastSeen = nowIso;
+    r.gone = null;
+  }
+  // Only a complete read (every page) can say something is gone.
+  const fullUp = Array.isArray(d.uploads) && (num(d.uploadsTotal) ?? uploads.length) <= uploads.length;
+  const fullPr = (num(d.processedTotal) ?? processed.length) <= processed.length;
+  if (fullUp && fullPr) for (const r of Object.values(led)) if (r.lastSeen !== nowIso && !r.gone) r.gone = nowIso;
   store.details[name] = {
     id: str(d.id, 40) ?? prev?.id ?? null,
     readAt: new Date().toISOString(),
@@ -228,6 +284,13 @@ export async function saveIvionScan(scan: Record<string, unknown>) {
 export async function requestIvionRefresh() {
   const store = await getIvionStore();
   store.refreshAt = new Date().toISOString();
+  await writeJson(FILE, store);
+}
+
+export async function setIvionHandover(site: string, field: keyof IvHandover, on: boolean) {
+  const store = await getIvionStore();
+  const h = ((store.handover ||= {})[site] ||= {});
+  h[field] = on ? new Date().toISOString() : null;
   await writeJson(FILE, store);
 }
 
@@ -364,7 +427,8 @@ export async function buildIvion() {
             })),
           }
         : null;
-      return { ...s, detail, link: linkSite(s, d, projects, store.links[s.name]) };
+      const ledger = Object.values(store.ledger?.[s.name] || {}).sort((a, b) => (b.recordedAt || "").localeCompare(a.recordedAt || ""));
+      return { ...s, detail, ledger, handover: store.handover?.[s.name] || {}, link: linkSite(s, d, projects, store.links[s.name]) };
     });
   return {
     sitesReadAt: store.sitesReadAt,

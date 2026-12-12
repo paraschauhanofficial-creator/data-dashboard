@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
-import { buildIvion, requestIvionRefresh, setIvionLink } from "@/lib/ivion";
+import { buildIvion, requestIvionRefresh, setIvionHandover, setIvionLink } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,7 @@ export async function GET(req: Request) {
 }
 
 // { action: "link", site, no }  link a site to a Tijori project (no: null clears it)
+// { action: "handover", site, field: "cropped"|"cerqa"|"nas", on }  steps done outside IVION
 // { action: "refresh" }         ask SyncHub for a full read now
 export async function POST(req: Request) {
   const auth = await authorize(req);
@@ -25,6 +26,10 @@ export async function POST(req: Request) {
   if (b.action === "link" && typeof b.site === "string") {
     const no = typeof b.no === "string" && b.no.trim() ? b.no.trim().slice(0, 20) : null;
     await setIvionLink(b.site.slice(0, 200), no);
+    return NextResponse.json({ ok: true });
+  }
+  if (b.action === "handover" && typeof b.site === "string" && (b.field === "cropped" || b.field === "cerqa" || b.field === "nas")) {
+    await setIvionHandover(b.site.slice(0, 200), b.field, !!b.on);
     return NextResponse.json({ ok: true });
   }
   if (b.action === "refresh") {

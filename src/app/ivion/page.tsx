@@ -2,17 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronRight, ExternalLink, Link2, RefreshCw } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ExternalLink, Link2, RefreshCw } from "lucide-react";
 import Button from "@/components/ui/Button";
-import Card from "@/components/ui/Card";
 import Modal from "@/components/ui/Modal";
 import Pill from "@/components/ui/Pill";
 import { PageShell, Panel, EmptyState } from "@/components/ui/Page";
-import { Chip, ChipRow, SearchBox, inputClass } from "@/components/ui/Controls";
+import { Chip, ChipRow, SearchBox, Select, inputClass } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 
 // Live view of NavVis IVION, read every hour by SyncHub through your own
 // signed-in browser (sites with something processing every 5 minutes).
+//
+// The life of a scan:  uploading → ready to process → processing → processed
+// → added to dataset management → bundled and aligned (published, nothing
+// running) → cropped & downloaded, CERQA tour live, backed up on NAS → unload.
 
 const IVION = "https://bimstream.iv.navvis.com";
 const DONE = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
@@ -23,7 +26,25 @@ type Bundle = { name: string; loaded: boolean | null; datasets?: number; maps?: 
 type Upload = { name: string; status: string; recordedAt?: string | null; panoramas?: number; area?: string; size?: string; firstSeen?: string | null; processed?: boolean };
 type Detail = { id?: string | null; readAt: string; tasks: Task[]; processed: Dataset[]; processedTotal?: number; uploads?: Upload[]; uploadsTotal?: number; bundles?: Bundle[] | null; unbundled?: number; bundleTasks?: string[]; error?: string | null };
 type Link = { no: string; name?: string; client?: string; how: "you" | "number" | "dataset" | "code" | "name"; sure: boolean } | null;
-type Site = { name: string; description?: string | null; lastPublished?: string | null; lastPublishedText?: string | null; firstSeen: string; detail: Detail | null; link: Link };
+type Rec = {
+  key: string;
+  name: string;
+  recordedAt?: string | null;
+  firstSeen: string;
+  uploadStatus?: string | null;
+  uploadedSeen?: string | null;
+  processedAt?: string | null;
+  processedSeen?: string | null;
+  status?: string | null;
+  addedSeen?: string | null;
+  panoramas?: number;
+  area?: string;
+  size?: string;
+  lastSeen: string;
+  gone?: string | null;
+};
+type Handover = { cropped?: string | null; cerqa?: string | null; nas?: string | null };
+type Site = { name: string; description?: string | null; lastPublished?: string | null; lastPublishedText?: string | null; firstSeen: string; detail: Detail | null; link: Link; ledger: Rec[]; handover: Handover };
 type Data = {
   sitesReadAt?: string;
   scan: { startedAt?: string; finishedAt?: string; done?: number; total?: number; kind?: string } | null;
@@ -47,37 +68,101 @@ const ago = (iso?: string | null, now = Date.now()) => {
 };
 const when = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
 // Dataset management's Task manager keeps finished jobs; they start with IVION's icon name.
 const DM_DONE = /^(check_circle|check|done|task_alt|error|cancel|highlight_off|block)\w*\b/i;
 const DM_FAILED = /^(error|cancel|highlight_off|block)/i;
 const dmRunning = (s: Site) => (s.detail?.bundleTasks || []).filter((x) => !DM_DONE.test(x));
 const dmText = (x: string) => x.replace(/^[a-z_]+\s+/, "");
 const running = (t: Task) => !!t.status && !DONE.test(t.status);
+const isAdded = (status?: string | null) => !!status && status.startsWith("ADDED");
 const siteUrl = (s: Site) => (s.detail?.id ? `${IVION}/?site=${s.detail.id}` : IVION);
 const busy = (s: Site) => (s.detail?.tasks || []).some(running) || dmRunning(s).length > 0;
 const unloaded = (s: Site) => (s.detail?.bundles || []).filter((b) => b.loaded === false);
-const waiting = (s: Site) => (s.detail?.processed || []).filter((d) => d.status && d.status !== "ADDED");
-const pendingUploads = (s: Site) => (s.detail?.uploads || []).filter((u) => !u.processed);
 const loaded = (s: Site) => (s.detail?.bundles || []).filter((b) => b.loaded === true);
+const loadedPanos = (s: Site) => loaded(s).reduce((a, b) => a + (b.panoramas || 0), 0);
 // Appeared since SyncHub started watching, within the last day.
 const fresh = (firstSeen: string | null | undefined, now: number) => !!firstSeen && firstSeen !== "initial" && now - Date.parse(firstSeen) < DAY;
-const freshData = (s: Site, now: number) =>
-  [...(s.detail?.uploads || []), ...(s.detail?.tasks || []), ...(s.detail?.processed || [])].some((x) => fresh(x.firstSeen, now));
+const freshData = (s: Site, now: number) => s.ledger.some((r) => fresh(r.firstSeen, now)) || (s.detail?.tasks || []).some((x) => fresh(x.firstSeen, now));
 const isNew = (s: Site, now: number) => s.firstSeen !== "initial" && now - Date.parse(s.firstSeen) < DAY;
-const lastActivity = (s: Site) => {
-  const t = [s.lastPublished, ...(s.detail?.tasks || []).map((x) => x.startedAt), ...(s.detail?.processed || []).map((x) => x.processedAt)]
-    .filter(Boolean)
-    .map((x) => Date.parse(x as string));
-  return t.length ? Math.max(...t) : 0;
+const gb = (size?: string) => {
+  const m = (size || "").match(/([\d.,]+)\s*(KB|MB|GB|TB)/i);
+  if (!m) return 0;
+  return Number(m[1].replace(/,/g, "")) * ({ KB: 1 / 1048576, MB: 1 / 1024, GB: 1, TB: 1024 } as Record<string, number>)[m[2].toUpperCase()];
+};
+const fmtGb = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(2)} TB` : `${n.toFixed(n < 10 ? 2 : 1)} GB`);
+
+// ---- stages ----------------------------------------------------------------
+
+type DStage = "uploading" | "failed" | "ready" | "processing" | "processed" | "added";
+const D_LABEL: Record<DStage, string> = {
+  uploading: "Uploading / validating",
+  failed: "Upload failed",
+  ready: "Ready to process",
+  processing: "Processing",
+  processed: "Processed, not added",
+  added: "Added to dataset management",
+};
+const D_TONE: Record<DStage, "amber" | "red" | "blue" | "green" | "neutral"> = {
+  uploading: "amber",
+  failed: "red",
+  ready: "red",
+  processing: "amber",
+  processed: "blue",
+  added: "green",
 };
 
-type Filter = "all" | "busy" | "pending" | "waiting" | "unloaded" | "unpublished" | "new" | "unlinked";
+function dStage(r: Rec, s: Site): DStage {
+  if (r.processedAt || r.status) return isAdded(r.status) ? "added" : "processed";
+  const up = (r.uploadStatus || "").toUpperCase();
+  if (/FAIL|ERROR|CORRUPT/.test(up)) return "failed";
+  if (/INCOMPLETE|VALIDAT|UPLOADING|PENDING/.test(up)) return "uploading";
+  // Uploaded, not processed: is a task running that started after it was recorded?
+  const rec = Date.parse(r.recordedAt || "");
+  const run = (s.detail?.tasks || []).filter(running);
+  if (run.some((t) => !Number.isFinite(rec) || !t.startedAt || Date.parse(t.startedAt) >= rec - DAY)) return "processing";
+  return "ready";
+}
+
+type SStage = "unload" | "aligned" | "unloaded" | "direct" | "working" | "none";
+const S_LABEL: Record<SStage, string> = {
+  unload: "Ready to unload",
+  aligned: "Aligned, ready for CERQA",
+  unloaded: "Unloaded",
+  direct: "Loaded directly",
+  working: "In progress",
+  none: "No bundle",
+};
+
+// Aligned = a bundle is loaded, the site is published (after its newest added
+// data) and nothing is processing. Ready to unload = also cropped and
+// downloaded, CERQA tour live and backed up on NAS (ticked by you).
+function sStage(s: Site): SStage {
+  const b = s.detail?.bundles;
+  if (!b) return "none";
+  const live = s.ledger.filter((r) => !r.gone);
+  const latestAdded = Math.max(0, ...live.filter((r) => isAdded(r.status)).map((r) => Date.parse(r.processedAt || "") || 0));
+  const published = !!s.lastPublished && Date.parse(s.lastPublished) >= latestAdded;
+  const open = live.some((r) => dStage(r, s) !== "added");
+  if (loaded(s).length) {
+    const h = s.handover || {};
+    if (!busy(s) && published && !open) return h.cropped && h.cerqa && h.nas ? "unload" : "aligned";
+    if (!s.ledger.length) return "direct";
+    return "working";
+  }
+  if (b.length) return "unloaded";
+  return s.ledger.length ? "working" : "none";
+}
+
+type Filter = "all" | DStage | "aligned" | "unload" | "unloaded" | "direct" | "unpublished" | "new" | "unlinked";
 
 export default function IvionPage() {
   const router = useRouter();
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [client, setClient] = useState("");
+  const [since, setSince] = useState("all");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -109,93 +194,106 @@ export default function IvionPage() {
   }, [load]);
 
   const sites = useMemo(() => data?.sites || [], [data]);
-  const scanning = !!data?.scan && !data.scan.finishedAt && !!data.scan.startedAt && now - Date.parse(data.scan.startedAt) < 2 * 3600000;
+  const scanning = !!data?.scan && !data.scan.finishedAt && !!data.scan.startedAt && now - Date.parse(data.scan.startedAt) < 3 * 3600000;
 
-  const k = useMemo(() => {
-    const published = sites.filter((s) => s.lastPublished).length;
-    const withBundles = sites.filter((s) => s.detail?.bundles);
-    return {
+  // Every dataset with its stage.
+  const recs = useMemo(() => sites.flatMap((s) => s.ledger.filter((r) => !r.gone).map((r) => ({ s, r, st: dStage(r, s) }))), [sites]);
+  const stageOf = useMemo(() => new Map(sites.map((s) => [s.name, sStage(s)])), [sites]);
+
+  const dCount = useMemo(() => {
+    const c: Record<DStage, number> = { uploading: 0, failed: 0, ready: 0, processing: 0, processed: 0, added: 0 };
+    for (const x of recs) c[x.st]++;
+    return c;
+  }, [recs]);
+  const sCount = useMemo(() => {
+    const c: Record<SStage, number> = { unload: 0, aligned: 0, unloaded: 0, direct: 0, working: 0, none: 0 };
+    for (const s of sites) c[stageOf.get(s.name)!]++;
+    return c;
+  }, [sites, stageOf]);
+
+  const k = useMemo(
+    () => ({
       total: sites.length,
-      published,
-      unpublished: sites.length - published,
-      busy: sites.filter(busy).length,
-      waiting: sites.filter((s) => waiting(s).length).length,
-      unloadedSites: sites.filter((s) => unloaded(s).length).length,
-      unloadedBundles: sites.reduce((a, s) => a + unloaded(s).length, 0),
-      loadedBundles: sites.reduce((a, s) => a + loaded(s).length, 0),
-      loadedSites: sites.filter((s) => loaded(s).length).length,
-      pendingSites: sites.filter((s) => pendingUploads(s).length).length,
-      bundlesRead: withBundles.length,
+      published: sites.filter((s) => s.lastPublished).length,
       newSites: sites.filter((s) => isNew(s, now)).length,
       unlinked: sites.filter((s) => !s.link).length,
-    };
-  }, [sites, now]);
+      loadedBundles: sites.reduce((a, s) => a + loaded(s).length, 0),
+      bundlesRead: sites.filter((s) => s.detail?.bundles).length,
+    }),
+    [sites, now]
+  );
+
+  const clients = useMemo(() => [...new Set(sites.map((s) => s.link?.client).filter(Boolean) as string[])].sort(), [sites]);
 
   const runningTasks = useMemo(
-    () =>
-      sites
-        .flatMap((s) => (s.detail?.tasks || []).filter(running).map((t) => ({ s, t })))
-        .sort((a, b) => Date.parse(b.t.startedAt || "0") - Date.parse(a.t.startedAt || "0")),
+    () => sites.flatMap((s) => (s.detail?.tasks || []).filter(running).map((t) => ({ s, t }))).sort((a, b) => Date.parse(b.t.startedAt || "0") - Date.parse(a.t.startedAt || "0")),
     [sites]
   );
   const dmTasks = useMemo(() => sites.filter((s) => dmRunning(s).length), [sites]);
-  const waitingList = useMemo(() => sites.flatMap((s) => waiting(s).map((d) => ({ s, d }))), [sites]);
-  const recent = useMemo(
+  const doneTasks = useMemo(
     () =>
       sites
-        .flatMap((s) => (s.detail?.processed || []).filter((d) => d.processedAt && now - Date.parse(d.processedAt) < 7 * DAY).map((d) => ({ s, d })))
-        .sort((a, b) => Date.parse(b.d.processedAt!) - Date.parse(a.d.processedAt!)),
+        .flatMap((s) => (s.detail?.tasks || []).filter((t) => !running(t) && t.startedAt && now - Date.parse(t.startedAt) < 7 * DAY).map((t) => ({ s, t })))
+        .sort((a, b) => Date.parse(b.t.startedAt!) - Date.parse(a.t.startedAt!)),
     [sites, now]
   );
-  const pendingList = useMemo(() => sites.flatMap((s) => pendingUploads(s).map((u) => ({ s, u }))), [sites]);
+  const recent = useMemo(
+    () => recs.filter((x) => x.r.processedAt && now - Date.parse(x.r.processedAt) < 7 * DAY),
+    [recs, now]
+  );
+  const unloadList = useMemo(
+    () => sites.filter((s) => ["aligned", "unload"].includes(stageOf.get(s.name)!)).sort((a, b) => loadedPanos(b) - loadedPanos(a)),
+    [sites, stageOf]
+  );
   const newSites = useMemo(() => sites.filter((s) => isNew(s, now)), [sites, now]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const from = since === "all" ? 0 : now - Number(since) * DAY;
     return sites
       .filter((s) => {
-        if (filter === "busy" && !busy(s)) return false;
-        if (filter === "waiting" && !waiting(s).length) return false;
-        if (filter === "pending" && !pendingUploads(s).length) return false;
-        if (filter === "unloaded" && !unloaded(s).length) return false;
+        const st = stageOf.get(s.name);
+        if (filter in D_LABEL && !s.ledger.some((r) => !r.gone && dStage(r, s) === filter)) return false;
+        if ((filter === "aligned" || filter === "unload" || filter === "unloaded" || filter === "direct") && st !== filter) return false;
         if (filter === "unpublished" && s.lastPublished) return false;
-        if (filter === "new" && !isNew(s, now)) return false;
+        if (filter === "new" && !isNew(s, now) && !freshData(s, now)) return false;
         if (filter === "unlinked" && s.link) return false;
+        if (client && s.link?.client !== client) return false;
+        if (from && !s.ledger.some((r) => Date.parse(r.recordedAt || r.processedAt || "") >= from)) return false;
         if (!q) return true;
-        return [s.name, s.description, s.link?.no, s.link?.name, s.link?.client].some((x) => x && x.toLowerCase().includes(q));
+        return [s.name, s.description, s.link?.no, s.link?.name, s.link?.client, ...s.ledger.map((r) => r.name)].some((x) => x && x.toLowerCase().includes(q));
       })
-      .sort((a, b) => Number(busy(b)) - Number(busy(a)) || lastActivity(b) - lastActivity(a));
-  }, [sites, filter, search, now]);
+      .sort((a, b) => Number(busy(b)) - Number(busy(a)) || latest(b) - latest(a));
+  }, [sites, filter, client, since, search, now, stageOf]);
 
-  async function refreshNow() {
-    setAsked(true);
-    await authFetch("/api/ivion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "refresh" }) });
-    load();
-  }
-
-  async function saveLink(site: string, no: string | null) {
-    await authFetch("/api/ivion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "link", site, no }) });
-    setLinking(null);
+  async function post(body: Record<string, unknown>) {
+    await authFetch("/api/ivion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     load();
   }
 
   const inst = data?.instance;
   const lastFull = data?.scan?.kind === "full" ? data.scan.finishedAt : null;
-  const subtitle = data?.sitesReadAt ? (
-    <>
-      Read from IVION by SyncHub every hour, and every 5 minutes for sites that are processing.{" "}
-      {lastFull ? `Last full read ${ago(lastFull, now)}.` : "First full read in progress."}
-    </>
-  ) : (
-    "Waiting for SyncHub's first read of IVION."
-  );
+  const pick = (f: Filter) => {
+    setFilter((cur) => (cur === f ? "all" : f));
+    document.getElementById("iv-projects")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
     <PageShell
       title="IVION"
-      subtitle={subtitle}
+      subtitle={
+        data?.sitesReadAt
+          ? `Read from IVION by SyncHub every hour, and every 5 minutes for sites that are processing. ${lastFull ? `Last full read ${ago(lastFull, now)}.` : "First full read in progress."}`
+          : "Waiting for SyncHub's first read of IVION."
+      }
       action={
-        <Button onClick={refreshNow} disabled={asked || !!data?.refreshAt}>
+        <Button
+          onClick={() => {
+            setAsked(true);
+            post({ action: "refresh" });
+          }}
+          disabled={asked || !!data?.refreshAt}
+        >
           <RefreshCw size={15} />
           {asked || data?.refreshAt ? "Refresh asked" : "Refresh now"}
         </Button>
@@ -218,32 +316,40 @@ export default function IvionPage() {
       {data && !sites.length && (
         <Panel>
           <EmptyState title="No IVION data yet.">
-            Update SyncHub to 0.9.0 on the SyncHub page and keep IVION signed in in Chrome. SyncHub reads every site in a
-            small IVION window; the first full read takes about half an hour.
+            Update SyncHub on the SyncHub page and keep IVION signed in in Chrome. The first full read takes about half an hour.
           </EmptyState>
         </Panel>
       )}
 
       {sites.length > 0 && (
         <>
-          <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            <Card title="Sites" value={k.total} accent="blue" hint={k.newSites ? `${k.newSites} new today` : undefined} />
-            <Card title="Published" value={k.published} accent="green" hint={`${k.unpublished} never published`} />
-            <Card title="Processing now" value={k.busy} accent={k.busy ? "amber" : "neutral"} hint={k.busy ? "followed every 5 min" : undefined} />
-            <Card title="Waiting to be processed" value={pendingList.length} accent={pendingList.length ? "red" : "neutral"} hint={waitingList.length ? `${waitingList.length} processed, not added` : k.pendingSites ? `${k.pendingSites} sites` : undefined} />
-            <Card title="Bundles loaded" value={k.loadedBundles} accent="green" hint={`${k.loadedSites} sites · ${k.unloadedBundles} unloaded`} />
-            <Card title="Not linked to Tijori" value={k.unlinked} accent={k.unlinked ? "red" : "neutral"} />
-          </div>
-
-          {inst && (inst.storage || inst.balance || inst.panoramas) && (
-            <Panel className="mb-5 grid gap-4 p-4 md:grid-cols-3">
-              {inst.storage && <Meter label="Cloud storage" text={`${inst.storage.used} of ${inst.storage.total}`} pct={pctOf(inst.storage.used, inst.storage.total)} />}
-              {inst.balance && (
-                <Meter label="Processing balance used" text={`${num(inst.balance.used)} of ${num(inst.balance.total)} units`} pct={(inst.balance.used / inst.balance.total) * 100} warnAt={95} />
-              )}
-              {inst.panoramas && <Meter label="Panoramas" text={`${num(inst.panoramas.used)} of ${num(inst.panoramas.total)}`} pct={(inst.panoramas.used / inst.panoramas.total) * 100} />}
-            </Panel>
-          )}
+          {/* The pipeline: each step is a filter. */}
+          <Panel className="mb-5 p-4">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold">Pipeline</h2>
+              <span className="text-xs text-[var(--muted)]">
+                {k.total} sites · {k.published} published · {k.loadedBundles} bundles loaded
+                {k.newSites ? ` · ${k.newSites} new today` : ""}
+              </span>
+            </div>
+            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+              <Step label="Uploading / validating" n={dCount.uploading + dCount.failed} unit="datasets" tone="amber" active={filter === "uploading"} onClick={() => pick("uploading")} note={dCount.failed ? `${dCount.failed} failed` : undefined} />
+              <Step label="Ready to process" n={dCount.ready} unit="datasets" tone="red" active={filter === "ready"} onClick={() => pick("ready")} />
+              <Step label="Processing" n={dCount.processing} unit="datasets" tone="amber" active={filter === "processing"} onClick={() => pick("processing")} note={runningTasks.length ? `${runningTasks.length} tasks running` : undefined} />
+              <Step label="Processed, not added" n={dCount.processed} unit="datasets" tone="blue" active={filter === "processed"} onClick={() => pick("processed")} />
+              <Step label="Added to dataset mgmt" n={dCount.added} unit="datasets" tone="green" active={filter === "added"} onClick={() => pick("added")} />
+              <Step label="Aligned, ready for CERQA" n={sCount.aligned} unit="sites" tone="blue" active={filter === "aligned"} onClick={() => pick("aligned")} />
+              <Step label="Ready to unload" n={sCount.unload} unit="sites" tone="red" active={filter === "unload"} onClick={() => pick("unload")} />
+              <Step label="Unloaded" n={sCount.unloaded} unit="sites" tone="neutral" active={filter === "unloaded"} onClick={() => pick("unloaded")} note={sCount.direct ? `${sCount.direct} loaded directly` : undefined} />
+            </ol>
+            {inst && (inst.storage || inst.balance || inst.panoramas) && (
+              <div className="mt-4 grid gap-4 border-t border-[var(--border)] pt-4 md:grid-cols-3">
+                {inst.panoramas && <Meter label="Panoramas loaded" text={`${num(inst.panoramas.used)} of ${num(inst.panoramas.total)}`} pct={(inst.panoramas.used / inst.panoramas.total) * 100} />}
+                {inst.storage && <Meter label="Cloud storage" text={`${inst.storage.used} of ${inst.storage.total}`} pct={pctOf(inst.storage.used, inst.storage.total)} />}
+                {inst.balance && <Meter label="Processing balance used" text={`${num(inst.balance.used)} of ${num(inst.balance.total)} units`} pct={(inst.balance.used / inst.balance.total) * 100} warnAt={95} />}
+              </div>
+            )}
+          </Panel>
 
           <div className="mb-5 grid gap-4 xl:grid-cols-2">
             <Section title="Processing now" count={runningTasks.length + dmTasks.length} empty="Nothing is processing in IVION.">
@@ -275,61 +381,62 @@ export default function IvionPage() {
               ))}
             </Section>
 
-            <Section title="Uploaded, not processed yet" count={pendingList.length} empty="Every uploaded dataset has been processed.">
+            <Section title="Processing tasks finished (7 days)" count={doneTasks.length} empty="No processing task finished in the last 7 days.">
+              {doneTasks.map(({ s, t }) => (
+                <Row
+                  key={s.name + t.name}
+                  s={s}
+                  line={t.name}
+                  right={<Pill tone={t.status === "FINISHED" ? "green" : "red"}>{t.status}</Pill>}
+                  sub={`started ${when(t.startedAt)}${t.duration ? `, took ${t.duration}` : ""} · ${t.datasets ?? "?"} datasets${t.failed ? `, ${t.failed} failed` : ""}${t.size ? ` · ${t.size}` : ""}`}
+                />
+              ))}
+            </Section>
+
+            <Section title="Waiting: uploaded, not processed" count={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).length} empty="Every upload has been processed.">
               <Grouped
-                rows={pendingList.map(({ s, u }) => ({ s, key: u.name, at: u.recordedAt, isNew: fresh(u.firstSeen, now), panoramas: Number(u.panoramas) || 0 }))}
+                rows={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
                 id="up"
                 open={openGroup}
                 setOpen={setOpenGroup}
-                render={(r) => {
-                  const u = pendingUploads(r.s).find((x) => x.name === r.key)!;
-                  return (
-                    <DatasetLine name={u.name} isNew={r.isNew} pill={<Pill tone="amber">{u.status || "Not processed"}</Pill>}>
-                      recorded {when(u.recordedAt)}
-                      {u.panoramas ? ` · ${u.panoramas} panoramas` : ""}
-                      {u.size ? ` · ${u.size}` : ""}
-                    </DatasetLine>
-                  );
-                }}
+                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
               />
             </Section>
 
-            <Section title="Processed, not in dataset management yet" count={waitingList.length} empty="Every processed dataset has been added.">
+            <Section title="Waiting: processed, not added" count={dCount.processed} empty="Every processed dataset has been added.">
               <Grouped
-                rows={waitingList.map(({ s, d }) => ({ s, key: d.name, at: d.processedAt, isNew: fresh(d.firstSeen, now), panoramas: Number(d.panoramas) || 0 }))}
+                rows={recs.filter((x) => x.st === "processed").map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
                 id="wait"
                 open={openGroup}
                 setOpen={setOpenGroup}
-                render={(r) => {
-                  const d = waiting(r.s).find((x) => x.name === r.key)!;
-                  return (
-                    <DatasetLine name={d.name} isNew={r.isNew} pill={<Pill tone="red">{d.status}</Pill>}>
-                      recorded {capWhen(d.capturedAt)} · processed {when(d.processedAt)}
-                      {d.panoramas ? ` · ${d.panoramas} panoramas` : ""}
-                      {d.size ? ` · ${d.size}` : ""}
-                    </DatasetLine>
-                  );
-                }}
+                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
               />
             </Section>
 
             <Section title="Recently processed (7 days)" count={recent.length} empty="Nothing processed in the last 7 days.">
               <Grouped
-                rows={recent.map(({ s, d }) => ({ s, key: d.name, at: d.processedAt, isNew: fresh(d.firstSeen, now), panoramas: Number(d.panoramas) || 0 }))}
+                rows={recent.map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
                 id="recent"
                 open={openGroup}
                 setOpen={setOpenGroup}
-                render={(r) => {
-                  const d = (r.s.detail?.processed || []).find((x) => x.name === r.key)!;
-                  return (
-                    <DatasetLine name={d.name} isNew={r.isNew} pill={<Pill tone={d.status === "ADDED" ? "green" : "red"}>{d.status === "ADDED" ? "Added" : d.status}</Pill>}>
-                      recorded {capWhen(d.capturedAt)} · processed {when(d.processedAt)}
-                      {d.panoramas ? ` · ${d.panoramas} panoramas` : ""}
-                      {d.size ? ` · ${d.size}` : ""}
-                    </DatasetLine>
-                  );
-                }}
+                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
               />
+            </Section>
+
+            <Section title="Loaded bundles: aligned, waiting to unload" count={unloadList.length} empty="No aligned site has a loaded bundle.">
+              {unloadList.map((s) => {
+                const h = s.handover || {};
+                const done = [h.cropped, h.cerqa, h.nas].filter(Boolean).length;
+                return (
+                  <Row
+                    key={s.name}
+                    s={s}
+                    line={`${loaded(s).length} bundle${loaded(s).length === 1 ? "" : "s"} loaded · ${num(loadedPanos(s))} panoramas`}
+                    right={stageOf.get(s.name) === "unload" ? <Pill tone="red">Ready to unload</Pill> : <Pill tone="neutral">{done} of 3 done</Pill>}
+                    sub={["Cropped & downloaded", "CERQA tour live", "Backed up on NAS"].filter((_, i) => ![h.cropped, h.cerqa, h.nas][i]).map((x) => `waiting: ${x}`).join(" · ") || "all steps done, unload it in IVION"}
+                  />
+                );
+              })}
             </Section>
 
             <Section title="New sites (last 24 h)" count={newSites.length} empty="No new sites since the last day.">
@@ -339,33 +446,61 @@ export default function IvionPage() {
             </Section>
           </div>
 
-          <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div id="iv-projects" className="mb-3 flex scroll-mt-4 flex-col gap-3">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <h2 className="text-base font-semibold">Projects</h2>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Select value={client} onChange={setClient} label="Client">
+                  <option value="">All clients</option>
+                  {clients.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </Select>
+                <Select value={since} onChange={setSince} label="Data recorded">
+                  <option value="all">Any time</option>
+                  <option value="1">Data in the last day</option>
+                  <option value="7">Data in the last 7 days</option>
+                  <option value="30">Data in the last 30 days</option>
+                  <option value="90">Data in the last 90 days</option>
+                </Select>
+                <SearchBox value={search} onChange={setSearch} placeholder="Search project, site or dataset" />
+              </div>
+            </div>
             <ChipRow>
-              <Chip active={filter === "all"} onClick={() => setFilter("all")} count={k.total}>All sites</Chip>
-              <Chip active={filter === "busy"} onClick={() => setFilter("busy")} count={k.busy}>Processing</Chip>
-              <Chip active={filter === "pending"} onClick={() => setFilter("pending")} count={k.pendingSites} tone="red">Waiting to be processed</Chip>
-              <Chip active={filter === "waiting"} onClick={() => setFilter("waiting")} count={k.waiting} tone="red">Waiting to be added</Chip>
-              <Chip active={filter === "unloaded"} onClick={() => setFilter("unloaded")} count={k.unloadedSites}>Unloaded bundles</Chip>
-              <Chip active={filter === "unpublished"} onClick={() => setFilter("unpublished")} count={k.unpublished}>Never published</Chip>
-              <Chip active={filter === "new"} onClick={() => setFilter("new")} count={k.newSites}>New</Chip>
+              <Chip active={filter === "all"} onClick={() => setFilter("all")} count={k.total}>All</Chip>
+              {(Object.keys(D_LABEL) as DStage[]).map((st) => (
+                <Chip key={st} active={filter === st} onClick={() => setFilter(st)} count={sites.filter((s) => s.ledger.some((r) => !r.gone && dStage(r, s) === st)).length}>
+                  {D_LABEL[st]}
+                </Chip>
+              ))}
+              <Chip active={filter === "aligned"} onClick={() => setFilter("aligned")} count={sCount.aligned}>Aligned</Chip>
+              <Chip active={filter === "unload"} onClick={() => setFilter("unload")} count={sCount.unload} tone="red">Ready to unload</Chip>
+              <Chip active={filter === "unloaded"} onClick={() => setFilter("unloaded")} count={sCount.unloaded}>Unloaded</Chip>
+              <Chip active={filter === "direct"} onClick={() => setFilter("direct")} count={sCount.direct}>Loaded directly</Chip>
+              <Chip active={filter === "unpublished"} onClick={() => setFilter("unpublished")} count={k.total - k.published}>Never published</Chip>
+              <Chip active={filter === "new"} onClick={() => setFilter("new")}>New</Chip>
               <Chip active={filter === "unlinked"} onClick={() => setFilter("unlinked")} count={k.unlinked} tone="red">Not linked</Chip>
             </ChipRow>
-            <SearchBox value={search} onChange={setSearch} placeholder="Search site or project" />
           </div>
 
           <Panel className="overflow-hidden">
-            <div className="hidden grid-cols-[minmax(0,2.2fr)_minmax(0,2fr)_9rem_9rem_8rem] gap-4 border-b border-[var(--border)] px-4 py-2.5 text-xs text-[var(--faint)] lg:grid">
-              <span>IVION site</span>
-              <span>Tijori project</span>
-              <span>Last published</span>
-              <span>Last processed</span>
+            <div className="hidden grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_8rem_minmax(0,1.3fr)_9rem] gap-4 border-b border-[var(--border)] px-4 py-2.5 text-xs text-[var(--faint)] lg:grid">
+              <span>Project</span>
+              <span>Data received</span>
+              <span>Latest data</span>
+              <span>Where it is</span>
               <span>Bundles</span>
             </div>
-            {!shown.length && <EmptyState title="No sites match." />}
+            {!shown.length && <EmptyState title="No projects match these filters." />}
             {shown.map((s) => {
-              const d = s.detail;
-              const lastProc = (d?.processed || []).map((x) => x.processedAt).filter(Boolean).sort().pop();
-              const ub = unloaded(s).length;
+              const live = s.ledger.filter((r) => !r.gone);
+              const size = s.ledger.reduce((a, r) => a + gb(r.size), 0);
+              const pano = s.ledger.reduce((a, r) => a + (r.panoramas || 0), 0);
+              const last = latest(s);
+              const st = stageOf.get(s.name)!;
+              const counts = new Map<DStage, number>();
+              for (const r of live) counts.set(dStage(r, s), (counts.get(dStage(r, s)) || 0) + 1);
+              const open_ = [...counts.entries()].filter(([x]) => x !== "added");
               const isOpen = open === s.name;
               return (
                 <div key={s.name} className="border-b border-[var(--border)] last:border-0">
@@ -373,55 +508,120 @@ export default function IvionPage() {
                     type="button"
                     onClick={() => setOpen(isOpen ? null : s.name)}
                     aria-expanded={isOpen}
-                    className="grid w-full grid-cols-1 gap-1 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-2)] lg:grid-cols-[minmax(0,2.2fr)_minmax(0,2fr)_9rem_9rem_8rem] lg:items-center lg:gap-4"
+                    className="grid w-full grid-cols-1 gap-1 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-2)] lg:grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_8rem_minmax(0,1.3fr)_9rem] lg:items-center lg:gap-4"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       {isOpen ? <ChevronDown size={15} className="shrink-0 text-[var(--faint)]" /> : <ChevronRight size={15} className="shrink-0 text-[var(--faint)]" />}
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium">{s.name}</span>
-                        {s.description && <span className="block truncate text-xs text-[var(--muted)]">{s.description}</span>}
+                        <span className="block truncate text-sm font-medium">
+                          <LinkText link={s.link} />
+                        </span>
+                        <span className="block truncate text-xs text-[var(--muted)]">
+                          IVION: {s.name}
+                          {s.description ? ` · ${s.description}` : ""}
+                        </span>
                       </span>
                       {busy(s) && <Pill tone="amber">Processing</Pill>}
-                      {isNew(s, now) ? (
-                        <Pill tone="blue">New site</Pill>
-                      ) : freshData(s, now) ? (
-                        <Pill tone="blue">New data</Pill>
-                      ) : null}
-                    </span>
-                    <span className="min-w-0 pl-6 text-sm lg:pl-0">
-                      <LinkText link={s.link} />
+                      {isNew(s, now) ? <Pill tone="blue">New site</Pill> : freshData(s, now) ? <Pill tone="blue">New data</Pill> : null}
                     </span>
                     <span className="pl-6 text-xs text-[var(--muted)] lg:pl-0">
-                      <span className="lg:hidden">Published </span>
-                      {s.lastPublished ? when(s.lastPublished) : <span className="text-[var(--faint)]">Never</span>}
+                      {s.ledger.length ? `${s.ledger.length} datasets · ${num(pano)} panos · ${fmtGb(size)}` : <span className="text-[var(--faint)]">{s.detail ? "no datasets" : "not read yet"}</span>}
                     </span>
-                    <span className="pl-6 text-xs text-[var(--muted)] lg:pl-0">
-                      <span className="lg:hidden">Processed </span>
-                      {when(lastProc)}
+                    <span className="pl-6 text-xs text-[var(--muted)] lg:pl-0">{last ? day(new Date(last).toISOString()) : "—"}</span>
+                    <span className="flex flex-wrap gap-1 pl-6 lg:pl-0">
+                      {open_.length ? (
+                        open_.map(([x, n]) => (
+                          <Pill key={x} tone={D_TONE[x]}>
+                            {n} {D_LABEL[x].toLowerCase()}
+                          </Pill>
+                        ))
+                      ) : (
+                        <Pill tone={st === "unload" ? "red" : st === "aligned" ? "blue" : st === "unloaded" ? "neutral" : st === "direct" ? "blue" : "neutral"}>{S_LABEL[st]}</Pill>
+                      )}
                     </span>
                     <span className="pl-6 lg:pl-0">
-                      {!d?.bundles ? (
+                      {!s.detail?.bundles ? (
                         <span className="text-xs text-[var(--faint)]">not read yet</span>
-                      ) : ub ? (
-                        <Pill tone="amber">{ub} unloaded</Pill>
-                      ) : d.bundles.length ? (
-                        <Pill tone="green">{d.bundles.length} loaded</Pill>
+                      ) : loaded(s).length ? (
+                        <Pill tone="green">
+                          {loaded(s).length} loaded{unloaded(s).length ? `, ${unloaded(s).length} unloaded` : ""}
+                        </Pill>
+                      ) : s.detail.bundles.length ? (
+                        <Pill tone="neutral">{s.detail.bundles.length} unloaded</Pill>
                       ) : (
                         <span className="text-xs text-[var(--faint)]">none</span>
                       )}
                     </span>
                   </button>
-                  {isOpen && <SiteDetail s={s} now={now} onLink={() => setLinking(s)} />}
+                  {isOpen && (
+                    <SiteDetail
+                      s={s}
+                      now={now}
+                      stage={st}
+                      onLink={() => setLinking(s)}
+                      onTick={(field, on) => post({ action: "handover", site: s.name, field, on })}
+                    />
+                  )}
                 </div>
               );
             })}
           </Panel>
-          {data?.instance?.readAt && <p className="mt-3 text-xs text-[var(--faint)]">Last read from IVION {ago(data.instance.readAt, now)}.</p>}
+          {inst?.readAt && <p className="mt-3 text-xs text-[var(--faint)]">Last read from IVION {ago(inst.readAt, now)}.</p>}
         </>
       )}
 
-      <LinkModal key={linking?.name || "none"} site={linking} projects={data?.projects || []} onClose={() => setLinking(null)} onSave={saveLink} />
+      <LinkModal
+        key={linking?.name || "none"}
+        site={linking}
+        projects={data?.projects || []}
+        onClose={() => setLinking(null)}
+        onSave={(site, no) => {
+          setLinking(null);
+          post({ action: "link", site, no });
+        }}
+      />
     </PageShell>
+  );
+}
+
+function latest(s: Site) {
+  const t = [...s.ledger.map((r) => r.recordedAt || r.processedAt), ...(s.detail?.tasks || []).map((x) => x.startedAt)].filter(Boolean).map((x) => Date.parse(x as string)).filter(Number.isFinite);
+  return t.length ? Math.max(...t) : 0;
+}
+
+function Step({ label, n, unit, tone, active, onClick, note }: { label: string; n: number; unit: string; tone: "amber" | "red" | "blue" | "green" | "neutral"; active: boolean; onClick: () => void; note?: string }) {
+  const color = { amber: "var(--amber)", red: "var(--red)", blue: "var(--accent)", green: "var(--green)", neutral: "var(--faint)" }[tone];
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={active}
+        className={`h-full w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${active ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[var(--border)] hover:border-[var(--border-strong)]"}`}
+      >
+        <span className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+          {label}
+        </span>
+        <span className="num mt-1 block text-2xl font-semibold leading-none" style={{ color: n ? undefined : "var(--faint)" }}>
+          {n}
+        </span>
+        <span className="mt-0.5 block text-xs text-[var(--faint)]">{note || unit}</span>
+      </button>
+    </li>
+  );
+}
+
+function RecLine({ r, s, now }: { r: Rec; s: Site; now: number }) {
+  if (!r) return null;
+  const st = dStage(r, s);
+  return (
+    <DatasetLine name={r.name} isNew={fresh(r.firstSeen, now)} pill={<Pill tone={D_TONE[st]}>{st === "uploading" && r.uploadStatus ? r.uploadStatus.toLowerCase() : D_LABEL[st]}</Pill>}>
+      recorded {capWhen(r.recordedAt)}
+      {r.processedAt ? ` · processed ${when(r.processedAt)}` : ""}
+      {r.panoramas ? ` · ${r.panoramas} panoramas` : ""}
+      {r.size ? ` · ${r.size}` : ""}
+    </DatasetLine>
   );
 }
 
@@ -628,7 +828,7 @@ function activity(s: Site, now: number): Ev[] {
   for (const t of d?.tasks || []) if (t.startedAt)
     ev.push({ at: Date.parse(t.startedAt), label: `Processing started (${t.datasets ?? "?"} datasets)`, sub: `${t.status}${t.duration ? `, ${t.duration}` : ""}`, isNew: fresh(t.firstSeen, now), tone: running(t) ? "amber" : "neutral" });
   for (const b of batches(d?.processed || []))
-    ev.push({ at: Date.parse(b.at), label: `Processed ${b.items.length} dataset${b.items.length === 1 ? "" : "s"}`, sub: b.items.every((x) => x.status === "ADDED") ? "added to dataset management" : "not all added yet", isNew: b.items.some((x) => fresh(x.firstSeen, now)), tone: "blue" });
+    ev.push({ at: Date.parse(b.at), label: `Processed ${b.items.length} dataset${b.items.length === 1 ? "" : "s"}`, sub: b.items.every((x) => isAdded(x.status)) ? "added to dataset management" : "not all added yet", isNew: b.items.some((x) => fresh(x.firstSeen, now)), tone: "blue" });
   return ev.filter((e) => Number.isFinite(e.at)).sort((a, b) => b.at - a.at);
 }
 
@@ -648,9 +848,26 @@ function batches(list: Dataset[]) {
 
 const DOT = { blue: "var(--accent)", amber: "var(--amber)", green: "var(--green)", neutral: "var(--faint)" };
 
-function SiteDetail({ s, now, onLink }: { s: Site; now: number; onLink: () => void }) {
+function SiteDetail({ s, now, stage, onLink, onTick }: { s: Site; now: number; stage: SStage; onLink: () => void; onTick: (field: keyof Handover, on: boolean) => void }) {
   const d = s.detail;
   const ev = d ? activity(s, now) : [];
+  const h = s.handover || {};
+  const live = s.ledger.filter((r) => !r.gone);
+  const latestAdded = Math.max(0, ...live.filter((r) => isAdded(r.status)).map((r) => Date.parse(r.processedAt || "") || 0));
+  const checks: [string, boolean][] = [
+    ["A bundle is loaded", loaded(s).length > 0],
+    ["Site published after the newest data", !!s.lastPublished && Date.parse(s.lastPublished) >= latestAdded],
+    ["Nothing processing", !busy(s)],
+    ["All data added to dataset management", live.every((r) => dStage(r, s) === "added")],
+  ];
+  const ticks: [keyof Handover, string][] = [
+    ["cropped", "Cropped & downloaded"],
+    ["cerqa", "CERQA Vision tour live"],
+    ["nas", "Backed up on NAS"],
+  ];
+  const size = s.ledger.reduce((a, r) => a + gb(r.size), 0);
+  const pano = s.ledger.reduce((a, r) => a + (r.panoramas || 0), 0);
+  const days = [...new Set(s.ledger.map((r) => (r.recordedAt || "").slice(0, 10)).filter(Boolean))];
   return (
     <div className="space-y-4 bg-[var(--bg)]/40 px-4 pb-4 pt-1 lg:pl-10">
       <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
@@ -666,10 +883,55 @@ function SiteDetail({ s, now, onLink }: { s: Site; now: number; onLink: () => vo
         {d && <span className="text-[var(--faint)]">read {ago(d.readAt, now)}</span>}
         {d?.error && <span className="text-[var(--red)]">Last read: {d.error}</span>}
       </div>
+
       {!d ? (
         <p className="text-sm text-[var(--faint)]">Not read yet; it comes in the next full read.</p>
       ) : (
         <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h3 className="font-medium text-[var(--faint)]">Alignment and handover</h3>
+                <Pill tone={stage === "unload" ? "red" : stage === "aligned" ? "blue" : "neutral"}>{S_LABEL[stage]}</Pill>
+              </div>
+              <ul className="space-y-1">
+                {checks.map(([label, ok]) => (
+                  <li key={label} className={`flex items-center gap-2 ${ok ? "text-[var(--text)]" : "text-[var(--faint)]"}`}>
+                    <span className={`flex h-4 w-4 items-center justify-center rounded-full ${ok ? "bg-[var(--green)]/20 text-[var(--green)]" : "border border-[var(--border-strong)]"}`}>{ok && <Check size={11} />}</span>
+                    {label}
+                    <span className="text-[var(--faint)]">(from IVION)</span>
+                  </li>
+                ))}
+                {ticks.map(([field, label]) => (
+                  <li key={field}>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input type="checkbox" checked={!!h[field]} onChange={(e) => onTick(field, e.target.checked)} className="h-4 w-4 accent-[var(--accent)]" />
+                      <span className={h[field] ? "text-[var(--text)]" : "text-[var(--muted)]"}>{label}</span>
+                      {h[field] && <span className="text-[var(--faint)]">ticked {day(h[field])}</span>}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              {stage === "unload" && <p className="mt-2 text-[var(--red)]">Everything is done: unload this bundle in IVION to free {num(loadedPanos(s))} panoramas.</p>}
+            </div>
+
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+              <h3 className="mb-2 font-medium text-[var(--faint)]">Data received</h3>
+              {s.ledger.length ? (
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3">
+                  <Fact k="Datasets" v={num(s.ledger.length)} />
+                  <Fact k="Panoramas" v={num(pano)} />
+                  <Fact k="Size" v={fmtGb(size)} />
+                  <Fact k="Scan days" v={num(days.length)} />
+                  <Fact k="First data" v={day(s.ledger.map((r) => r.recordedAt).filter(Boolean).sort()[0])} />
+                  <Fact k="Latest data" v={day(s.ledger.map((r) => r.recordedAt).filter(Boolean).sort().pop())} />
+                </dl>
+              ) : (
+                <p className="text-[var(--faint)]">{d.bundles?.length ? "No uploads or processing in IVION: the bundles were loaded directly into dataset management." : "No datasets yet."}</p>
+              )}
+            </div>
+          </div>
+
           {ev.length > 0 && (
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3">
               <h3 className="mb-2 text-xs font-medium text-[var(--faint)]">Activity</h3>
@@ -690,27 +952,55 @@ function SiteDetail({ s, now, onLink }: { s: Site; now: number; onLink: () => vo
               </ol>
             </div>
           )}
-          <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-4">
-            <Mini title={`Uploaded data${d.uploadsTotal && d.uploads && d.uploadsTotal > d.uploads.length ? ` (latest ${d.uploads.length} of ${d.uploadsTotal})` : ""}`} empty={d.uploads ? "No uploaded data." : "Read from the next SyncHub round."}>
-              {[...(d.uploads || [])]
-                .sort((a, b) => Date.parse(b.recordedAt || "0") - Date.parse(a.recordedAt || "0"))
-                .map((u) => (
-                  <li key={u.name} className="py-1.5">
-                    <div className="flex justify-between gap-2">
-                      <span className="truncate" title={u.name}>{u.name}</span>
-                      <span className="flex shrink-0 gap-1">
-                        {fresh(u.firstSeen, now) && <Pill tone="blue">New</Pill>}
-                        <Pill tone={u.processed ? "green" : "amber"}>{u.processed ? "Processed" : u.status || "Not processed"}</Pill>
-                      </span>
-                    </div>
-                    <span className="text-[var(--faint)]">
-                      recorded {when(u.recordedAt)}
-                      {u.panoramas ? ` · ${u.panoramas} panoramas` : ""}
-                      {u.size ? ` · ${u.size}` : ""}
-                    </span>
-                  </li>
-                ))}
-            </Mini>
+
+          {s.ledger.length > 0 && (
+            <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+              <h3 className="border-b border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--faint)]">Project record: every dataset received</h3>
+              <div className="max-h-96 overflow-auto">
+                <table className="w-full min-w-[56rem] text-left text-xs">
+                  <thead className="sticky top-0 bg-[var(--surface)] text-[var(--faint)]">
+                    <tr>
+                      <th className="px-3 py-2 font-normal">Dataset</th>
+                      <th className="px-3 py-2 font-normal">Recorded</th>
+                      <th className="px-3 py-2 font-normal">Uploaded</th>
+                      <th className="px-3 py-2 font-normal">Processed</th>
+                      <th className="px-3 py-2 font-normal">Added</th>
+                      <th className="px-3 py-2 text-right font-normal">Panos</th>
+                      <th className="px-3 py-2 text-right font-normal">Size</th>
+                      <th className="px-3 py-2 font-normal">Where it is</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]">
+                    {s.ledger.map((r) => {
+                      const st = dStage(r, s);
+                      const seen = (x?: string | null) => (!x ? "—" : x === r.firstSeen && r.firstSeen === "initial" ? "before tracking" : when(x));
+                      return (
+                        <tr key={r.key} className={r.gone ? "opacity-60" : ""}>
+                          <td className="max-w-[22rem] px-3 py-1.5">
+                            <span className="block truncate" title={r.name}>{r.name}</span>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-1.5 text-[var(--muted)]">{capWhen(r.recordedAt)}</td>
+                          <td className="whitespace-nowrap px-3 py-1.5 text-[var(--muted)]">{r.firstSeen === "initial" ? "before tracking" : seen(r.uploadedSeen)}</td>
+                          <td className="whitespace-nowrap px-3 py-1.5 text-[var(--muted)]">{when(r.processedAt)}</td>
+                          <td className="whitespace-nowrap px-3 py-1.5 text-[var(--muted)]">{r.addedSeen ? (r.firstSeen === "initial" && r.addedSeen === r.lastSeen ? "yes" : day(r.addedSeen)) : "—"}</td>
+                          <td className="num px-3 py-1.5 text-right">{r.panoramas ?? "—"}</td>
+                          <td className="num whitespace-nowrap px-3 py-1.5 text-right">{r.size || "—"}</td>
+                          <td className="whitespace-nowrap px-3 py-1.5">
+                            <span className="flex gap-1">
+                              {fresh(r.firstSeen, now) && <Pill tone="blue">New</Pill>}
+                              {r.gone ? <Pill tone="neutral">Removed from IVION {day(r.gone)}</Pill> : <Pill tone={D_TONE[st]}>{st === "uploading" && r.uploadStatus ? r.uploadStatus.toLowerCase() : D_LABEL[st]}</Pill>}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="grid gap-4 xl:grid-cols-2">
             <Mini title="Processing tasks" empty="No processing tasks.">
               {d.tasks.map((t) => (
                 <li key={t.name} className="py-1.5">
@@ -730,39 +1020,12 @@ function SiteDetail({ s, now, onLink }: { s: Site; now: number; onLink: () => vo
                 </li>
               ))}
             </Mini>
-            <Mini title={`Processed data${d.processedTotal && d.processedTotal > d.processed.length ? ` (latest ${d.processed.length} of ${d.processedTotal})` : ""}`} empty="No processed data.">
-              {batches(d.processed).map((b) => (
-                <li key={b.at} className="py-1.5">
-                  <p className="mb-1 text-[var(--muted)]">
-                    Processed {when(b.at)} · {b.items.length} dataset{b.items.length === 1 ? "" : "s"}
-                  </p>
-                  <ul className="space-y-1.5 border-l border-[var(--border)] pl-2.5">
-                    {b.items.map((p) => (
-                      <li key={p.name}>
-                        <div className="flex justify-between gap-2">
-                          <span className="truncate" title={p.name}>{p.name}</span>
-                          <span className="flex shrink-0 gap-1">
-                            {fresh(p.firstSeen, now) && <Pill tone="blue">New</Pill>}
-                            <Pill tone={p.status === "ADDED" ? "green" : "red"}>{p.status === "ADDED" ? "Added" : p.status}</Pill>
-                          </span>
-                        </div>
-                        <span className="text-[var(--faint)]">
-                          recorded {capWhen(p.capturedAt)}
-                          {p.panoramas ? ` · ${p.panoramas} panoramas` : ""}
-                          {p.size ? ` · ${p.size}` : ""}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </Mini>
             <Mini title="Dataset management" empty={d.bundles ? "No alignment bundles." : "Not read yet."}>
               {(d.bundles || []).map((b) => (
                 <li key={b.name} className="py-1.5">
                   <div className="flex justify-between gap-2">
                     <span className="truncate" title={b.name}>{b.name}</span>
-                    <Pill tone={b.loaded ? "green" : b.loaded === false ? "amber" : "neutral"}>{b.loaded ? "Loaded" : b.loaded === false ? "Unloaded" : "?"}</Pill>
+                    <Pill tone={b.loaded ? "green" : b.loaded === false ? "neutral" : "neutral"}>{b.loaded ? "Loaded" : b.loaded === false ? "Unloaded" : "?"}</Pill>
                   </div>
                   <span className="text-[var(--faint)]">
                     {b.datasets} datasets · {b.maps} maps
@@ -785,6 +1048,15 @@ function SiteDetail({ s, now, onLink }: { s: Site; now: number; onLink: () => vo
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+function Fact({ k, v }: { k: string; v: string }) {
+  return (
+    <div>
+      <dt className="text-[var(--faint)]">{k}</dt>
+      <dd className="num text-sm text-[var(--text)]">{v}</dd>
     </div>
   );
 }
