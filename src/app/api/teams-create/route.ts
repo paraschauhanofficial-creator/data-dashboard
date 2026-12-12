@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
 import { accountFor, emptyResult, getJobs, saveJobs, viewOf, type TeamJob } from "@/lib/teams-create-store";
-import { TRACKER_TEMPLATE, type TeamPerson } from "@/lib/teams-create-defaults";
+import { MAIN_ACCOUNT, TRACKER_TEMPLATE, type TeamPerson } from "@/lib/teams-create-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +26,38 @@ export async function POST(req: Request) {
     b = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  // A test team: the whole run, but only your own accounts are added (the
+  // template's members are not copied), so nobody else is notified.
+  if (b.test === true) {
+    const jobs = await getJobs();
+    if (jobs.some((j) => j.test && !["done", "failed"].includes(j.status))) {
+      return NextResponse.json({ error: "A test team is already being made." }, { status: 409 });
+    }
+    const me = { name: "Paras Chauhan", email: MAIN_ACCOUNT, role: "owner" as const };
+    const now = new Date().toISOString();
+    const stamp = new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    const job: TeamJob = {
+      id: crypto.randomUUID(),
+      no: "TEST",
+      teamName: `P-TEST-SyncHub test ${stamp.replace(/[,:]/g, "")} - delete me`,
+      kind: "single",
+      test: true,
+      teamMembers: [me],
+      channels: [
+        { name: "Managers", members: [me] },
+        { name: "Modeling and QC", members: [me], tracker: "Time Tracker TEST.xlsx" },
+      ],
+      status: "create",
+      createdAt: now,
+      updatedAt: now,
+      step: "Waiting for SyncHub in the paras.chauhan1 profile",
+      log: [],
+      result: emptyResult(),
+    };
+    jobs.push(job);
+    await saveJobs(jobs);
+    return NextResponse.json({ ok: true, job: viewOf(job) });
   }
   const no = str(b.no, 20);
   const teamName = str(b.teamName, 120);

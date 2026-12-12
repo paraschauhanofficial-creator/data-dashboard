@@ -10,6 +10,7 @@ import Button from "@/components/ui/Button";
 import { Check, X, RefreshCw, Copy } from "lucide-react";
 import { useSyncHubPresence } from "@/components/SyncHubStatus";
 import SyncHubUpdate from "@/components/SyncHubUpdate";
+import TeamsCreateTest from "@/components/TeamsCreateTest";
 
 type Source = { kind: string; name: string; url: string; enabled: boolean };
 type Status = {
@@ -312,6 +313,7 @@ export default function SyncHubPage() {
             </div>
 
             <SyncHubUpdate />
+            <TeamsCreateTest />
 
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <h2 className="text-sm font-semibold">Extension setup</h2>

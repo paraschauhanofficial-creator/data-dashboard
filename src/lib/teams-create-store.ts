@@ -11,6 +11,7 @@ export type TeamJob = TeamJobView & {
   channels: { name: string; members: TeamPerson[]; tracker?: string }[];
   startedAt?: string;
   log: string[];
+  test?: boolean; // a test team: only your own accounts, template members not copied
 };
 
 const FILE = "teams-create.json";
