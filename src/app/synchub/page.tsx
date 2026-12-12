@@ -9,6 +9,7 @@ import { inputClass } from "@/components/ui/Controls";
 import Button from "@/components/ui/Button";
 import { Check, X, RefreshCw, Copy } from "lucide-react";
 import { useSyncHubPresence } from "@/components/SyncHubStatus";
+import SyncHubUpdate from "@/components/SyncHubUpdate";
 
 type Source = { kind: string; name: string; url: string; enabled: boolean };
 type Status = {
@@ -309,6 +310,8 @@ export default function SyncHubPage() {
                 </p>
               )}
             </div>
+
+            <SyncHubUpdate />
 
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <h2 className="text-sm font-semibold">Extension setup</h2>

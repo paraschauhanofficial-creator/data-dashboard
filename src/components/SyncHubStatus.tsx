@@ -13,6 +13,7 @@ type Presence = {
   syncing?: boolean;
   progress?: SyncProgress | null;
   sources?: Record<string, SourceState>;
+  version?: string;
 };
 
 const SOURCES = [
@@ -75,6 +76,7 @@ export function useSyncHubPresence() {
     connected,
     syncing: connected && presence.syncing === true,
     progress: connected && presence.syncing === true ? presence.progress ?? null : null,
+    version: connected ? presence.version : undefined,
     sourceState: (kind: string): SourceState =>
       connected ? presence.sources?.[kind] ?? "unknown" : "unknown",
   };
