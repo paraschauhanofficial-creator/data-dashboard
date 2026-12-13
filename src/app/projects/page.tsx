@@ -9,14 +9,13 @@ import Pill, { dataTone, ivionView } from "@/components/ui/Pill";
 import Modal from "@/components/ui/Modal";
 import Name from "@/components/ui/Name";
 import { supabase } from "@/lib/supabase";
+import ProjectDetails from "@/components/ProjectDetails";
 import { authFetch } from "@/lib/auth-fetch";
 
 
 
 import {
   Eye,
-  Pencil,
-  Archive,
   ChevronRight,
   ChevronDown,
   Layers,
@@ -56,6 +55,8 @@ export default function ProjectsPage() {
  const [ivion, setIvion] = useState<Record<string, IvSum[]>>({});
  const [ivionFilter, setIvionFilter] = useState("all");
  const [clientFilter, setClientFilter] = useState("");
+ // The project whose Tijori details are open in the side panel.
+ const [details, setDetails] = useState<any | null>(null);
  const [createdFilter, setCreatedFilter] = useState("all");
  const [authLoading, setAuthLoading] = useState(true);
 
@@ -152,30 +153,6 @@ async function checkAuth() {
 
 
 
-async function handleArchiveProject(projectId: string) {
-
-  const confirmed = window.confirm(
-    "Archive this project?"
-  );
-
-
-
-  if (!confirmed) return;
-
-  const { error } = await supabase
-  .from("projects")
-  .update({
-    archived: true,
-  })
-  .eq("id", projectId);
-
-  if (error) {
-    console.error(error);
-    return;
-  }
-
-  await fetchProjects();
-}
 
 
 
@@ -213,6 +190,9 @@ const ivionCount = (f: string) => projects.filter((p: any) => baseTest(p) && (st
 const clientList = [...new Set(projects.map((p: any) => p.client).filter(Boolean))].sort() as string[];
 const dataStatuses = [...new Set(projects.map((p: any) => p.data_status).filter(Boolean))].sort() as string[];
 const anyFilter = !!searchTerm || statusFilter !== "all" || ivionFilter !== "all" || !!clientFilter || createdFilter !== "all";
+function closeDetails() {
+  setDetails(null);
+}
 function clearFilters() {
   setSearchTerm("");
   setStatusFilter("all");
@@ -345,31 +325,20 @@ for (const entry of topLevel) {
 
   const fmtCreated = (d?: string) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
 
+  // One action for now: the project's details from Tijori.
   const Actions = ({ project }: { project: any }) => (
-    <div className="flex items-center justify-end gap-1">
+    <div className="flex items-center justify-end">
       <button
-        onClick={() => router.push(`/projects/${project.id}`)}
-        title="View"
-        aria-label={`View ${project.project_no}`}
-        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)]"
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setDetails(project);
+        }}
+        aria-label={`Details of ${project.project_no}`}
+        className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)]"
       >
-        <Eye size={16} />
-      </button>
-      <button
-        onClick={() => router.push(`/projects/${project.id}/edit`)}
-        title="Edit"
-        aria-label={`Edit ${project.project_no}`}
-        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--amber)]"
-      >
-        <Pencil size={16} />
-      </button>
-      <button
-        onClick={() => handleArchiveProject(project.id)}
-        title="Archive"
-        aria-label={`Archive ${project.project_no}`}
-        className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--red)]"
-      >
-        <Archive size={16} />
+        <Eye size={15} />
+        Details
       </button>
     </div>
   );
@@ -562,7 +531,12 @@ for (const entry of topLevel) {
                       <td className="px-4 py-3">
                         <IvionGroup sites={[entry.parent, ...entry.children].flatMap((c: any) => ivion[c.project_no] || [])} />
                       </td>
-                      <td className="px-4 py-3 text-right text-xs text-[var(--faint)]">{isOpen ? "Hide" : "Show"}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-1">
+                          {!entry.parent.synthesized && <Actions project={entry.parent} />}
+                          <span className="w-9 text-right text-xs text-[var(--faint)]">{isOpen ? "Hide" : "Show"}</span>
+                        </div>
+                      </td>
                     </tr>
                     {isOpen && entry.children.map((child: any, ci: number) => <Row key={`c-${entry.key}-${ci}`} project={child} isChild />)}
                   </Fragment>
@@ -600,6 +574,13 @@ for (const entry of topLevel) {
           {topLevel.length === 0 && <EmptyState title="No projects match">Change the search or filters.</EmptyState>}
         </div>
       </Panel>
+
+      <ProjectDetails
+        no={details ? details.project_no : null}
+        fallback={details || undefined}
+        ivion={details ? ivion[details.project_no] : undefined}
+        onClose={closeDetails}
+      />
 
       <Modal
         open={showModal}
