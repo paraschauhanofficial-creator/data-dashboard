@@ -9,7 +9,8 @@ export type NoteKind = "ivion" | "tijori" | "synchub" | "teams-create" | "teams-
 export type NoteLevel = "info" | "success" | "warning" | "error";
 export type Note = {
   id: string;
-  at: string; // ISO
+  at: string; // ISO: when it happened (the upload, the processing…), not when SyncHub noticed
+  seen?: string; // ISO: when SyncHub noticed it
   kind: NoteKind;
   level: NoteLevel;
   title: string;
@@ -22,27 +23,36 @@ const FILE = "notifications.json";
 const KEEP = 400;
 const SAME_EVENT_MS = 6 * 60 * 60 * 1000;
 
+// Oldest first, by when things happened.
 export async function getNotes(): Promise<Note[]> {
   const s = await readJson<{ notes?: Note[] }>(FILE, {});
-  return Array.isArray(s.notes) ? s.notes : [];
+  // Upload/processed notes written before notes carried their real date may
+  // be dated wrong (older data found later shown as "just now"): left out.
+  const notes = (Array.isArray(s.notes) ? s.notes : []).filter((n) => n.seen || !(n.kind === "ivion" && /uploaded to|processed on/.test(n.title)));
+  return notes.sort((a, b) => a.at.localeCompare(b.at));
 }
 
 // Adds notifications; never throws (a failed note must not break an import).
-export async function notify(items: Omit<Note, "id" | "at">[]) {
+// Each item may say when it happened (`at`); without it, now. A time in the
+// future or unreadable counts as now.
+export async function notify(items: (Omit<Note, "id" | "at" | "seen"> & { at?: string | null })[]) {
   if (!items.length) return;
   try {
     const notes = await getNotes();
     const now = Date.now();
     for (const it of items) {
       if (it.key && notes.some((n) => n.key === it.key && now - Date.parse(n.at) < SAME_EVENT_MS)) continue;
+      const t = it.at ? Date.parse(it.at) : NaN;
       notes.push({
         ...it,
         title: it.title.slice(0, 160),
         body: it.body?.slice(0, 400),
         id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-        at: new Date().toISOString(),
+        at: new Date(Number.isFinite(t) && t <= now ? t : now).toISOString(),
+        seen: new Date(now).toISOString(),
       });
     }
+    notes.sort((a, b) => a.at.localeCompare(b.at));
     await writeJson(FILE, { notes: notes.slice(-KEEP) });
   } catch {
     // Notifications are best effort.

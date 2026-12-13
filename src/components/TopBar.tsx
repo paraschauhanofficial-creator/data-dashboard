@@ -36,14 +36,18 @@ const KIND_LABEL: Record<string, string> = {
   sync: "Sync",
 };
 
+// When it happened: "5 min ago" today, otherwise its date and time.
 function ago(iso: string) {
-  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  const t = Date.parse(iso);
+  const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return "just now";
   if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  if (h < 12) return `${h} h ago`;
+  return new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
+// Found well after it happened (an older upload read later): say so.
+const foundLate = (n: Note) => !!n.seen && Date.parse(n.seen) - Date.parse(n.at) > 3 * 3600000;
 
 // A small panel under a button; closes on outside click or Escape.
 function usePopover() {
@@ -280,7 +284,7 @@ function BellMenu({ notes, alerts, unread, urgent, seenAt, markAllRead }: BellPr
                     title={x.title}
                     body={x.body}
                     href={x.href}
-                    meta={`${KIND_LABEL[x.kind] || x.kind} · ${ago(x.at)}`}
+                    meta={`${KIND_LABEL[x.kind] || x.kind} · ${ago(x.at)}${foundLate(x) ? ` · found ${ago(x.seen!)}` : ""}`}
                     unread={!seenAt || x.at > seenAt}
                     onGo={() => setOpen(false)}
                   />

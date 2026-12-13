@@ -42,7 +42,7 @@ export type Summary = {
   };
   teamJobs: { id: string; no: string; teamName: string; status: string; step?: string; updatedAt?: string; issues: number }[];
   post: { status: string; finishedAt?: string; error?: string } | null;
-  activity: { id: string; at: string; kind: string; level: string; title: string; body?: string; href?: string }[];
+  activity: { id: string; at: string; seen?: string; kind: string; level: string; title: string; body?: string; href?: string }[];
 };
 
 const LEVEL: Record<string, string> = { info: "var(--accent)", success: "var(--green)", warning: "var(--amber)", error: "var(--red)" };
@@ -51,12 +51,13 @@ const STATUS_COLOR = (s: string) =>
 
 function ago(iso?: string | null) {
   if (!iso) return "never";
-  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  const t = Date.parse(iso);
+  const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return "just now";
   if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
-  return `${Math.round(h / 24)} d ago`;
+  if (h < 12) return `${h} h ago`;
+  return new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 export function Panel({ title, sub, href, children, className = "" }: { title: string; sub?: string; href?: string; children: React.ReactNode; className?: string }) {
@@ -312,7 +313,10 @@ export function Overview({ sum }: { sum: Summary | null }) {
                   ) : (
                     <p className="text-sm leading-snug">{a.title}</p>
                   )}
-                  <p className="text-[11px] text-[var(--faint)]">{ago(a.at)}</p>
+                  <p className="text-[11px] text-[var(--faint)]">
+                    {ago(a.at)}
+                    {a.seen && Date.parse(a.seen) - Date.parse(a.at) > 3 * 3600000 ? ` · found ${ago(a.seen)}` : ""}
+                  </p>
                 </li>
               ))}
             </ol>

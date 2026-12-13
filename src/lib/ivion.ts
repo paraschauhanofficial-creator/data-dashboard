@@ -306,27 +306,41 @@ export async function saveIvionSite(d: Record<string, unknown>) {
 const DONE_TASK = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
 
 // What changed on a site since its last read, as notifications.
-function siteChanges(site: string, a: IvSiteDetail, b: IvSiteDetail): Omit<Note, "id" | "at">[] {
-  const out: Omit<Note, "id" | "at">[] = [];
+// "17 hours" / "32 minutes" / "2 days" → milliseconds.
+function durationMs(d?: string | null) {
+  const m = (d || "").match(/(\d+(?:\.\d+)?)\s*(second|minute|hour|day|week)/i);
+  if (!m) return 0;
+  return Number(m[1]) * ({ second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5 } as Record<string, number>)[m[2].toLowerCase()];
+}
+const latestOf = (xs: (string | null | undefined)[]) => {
+  const t = xs.map((x) => Date.parse(x || "")).filter(Number.isFinite);
+  return t.length ? new Date(Math.max(...t)).toISOString() : null;
+};
+
+// Every note is dated with when it happened in IVION (upload recorded,
+// processing started / finished, dataset processed), not when SyncHub saw it.
+function siteChanges(site: string, a: IvSiteDetail, b: IvSiteDetail): (Omit<Note, "id" | "at" | "seen"> & { at?: string | null })[] {
+  const out: (Omit<Note, "id" | "at" | "seen"> & { at?: string | null })[] = [];
   const base = { kind: "ivion" as const, href: "/ivion" };
   const prevTasks = new Map(a.tasks.map((t) => [t.name, t]));
   for (const t of b.tasks) {
     const p = prevTasks.get(t.name);
-    if (!p && !DONE_TASK.test(t.status)) out.push({ ...base, level: "info", title: `Processing started on ${site}`, body: `${t.name} · ${t.datasets ?? "?"} datasets${t.size ? ` · ${t.size}` : ""}`, key: `iv-task-${site}-${t.name}` });
+    if (!p && !DONE_TASK.test(t.status)) out.push({ ...base, at: t.startedAt, level: "info", title: `Processing started on ${site}`, body: `${t.name} · ${t.datasets ?? "?"} datasets${t.size ? ` · ${t.size}` : ""}`, key: `iv-task-${site}-${t.name}` });
     else if (p && !DONE_TASK.test(p.status) && DONE_TASK.test(t.status)) {
       const ok = t.status === "FINISHED" || t.status === "COMPLETED" || t.status === "SUCCESS" || t.status === "DONE";
-      out.push({ ...base, level: ok ? "success" : "error", title: `Processing ${ok ? "finished" : t.status.toLowerCase()} on ${site}`, body: `${t.name}${t.duration ? ` · took ${t.duration}` : ""}${t.failed ? ` · ${t.failed} failed` : ""}`, key: `iv-taskdone-${site}-${t.name}` });
+      const end = t.startedAt && durationMs(t.duration) ? new Date(Date.parse(t.startedAt) + durationMs(t.duration)).toISOString() : null;
+      out.push({ ...base, at: end, level: ok ? "success" : "error", title: `Processing ${ok ? "finished" : t.status.toLowerCase()} on ${site}`, body: `${t.name}${t.duration ? ` · took ${t.duration}` : ""}${t.failed ? ` · ${t.failed} failed` : ""}`, key: `iv-taskdone-${site}-${t.name}` });
     }
   }
   const prevProc = new Map(a.processed.map((x) => [x.name, x]));
   const newProc = b.processed.filter((x) => !prevProc.has(x.name));
-  if (newProc.length) out.push({ ...base, level: "success", title: `${newProc.length} dataset${newProc.length === 1 ? "" : "s"} processed on ${site}`, body: listOf(newProc.map((x) => x.name.split(" ")[0])), key: `iv-proc-${site}-${newProc.map((x) => x.name).sort().join("|").slice(0, 120)}` });
+  if (newProc.length) out.push({ ...base, at: latestOf(newProc.map((x) => x.processedAt)), level: "success", title: `${newProc.length} dataset${newProc.length === 1 ? "" : "s"} processed on ${site}`, body: listOf(newProc.map((x) => x.name.split(" ")[0])), key: `iv-proc-${site}-${newProc.map((x) => x.name).sort().join("|").slice(0, 120)}` });
   const nowAdded = b.processed.filter((x) => x.status.startsWith("ADDED") && prevProc.has(x.name) && !prevProc.get(x.name)!.status.startsWith("ADDED"));
   if (nowAdded.length) out.push({ ...base, level: "info", title: `${nowAdded.length} dataset${nowAdded.length === 1 ? "" : "s"} added to dataset management on ${site}`, body: listOf(nowAdded.map((x) => x.name.split(" ")[0])), key: `iv-added-${site}-${nowAdded.map((x) => x.name).sort().join("|").slice(0, 120)}` });
   if (a.uploads && b.uploads) {
     const prevUp = new Map(a.uploads.map((x) => [x.name, x]));
     const newUp = b.uploads.filter((x) => !prevUp.has(x.name));
-    if (newUp.length) out.push({ ...base, level: "info", title: `${newUp.length} dataset${newUp.length === 1 ? "" : "s"} uploaded to ${site}`, body: listOf(newUp.map((x) => x.name.split(" ")[0])), key: `iv-up-${site}-${newUp.map((x) => x.name).sort().join("|").slice(0, 120)}` });
+    if (newUp.length) out.push({ ...base, at: latestOf(newUp.map((x) => x.recordedAt)), level: "info", title: `${newUp.length} dataset${newUp.length === 1 ? "" : "s"} uploaded to ${site}`, body: listOf(newUp.map((x) => x.name.split(" ")[0])), key: `iv-up-${site}-${newUp.map((x) => x.name).sort().join("|").slice(0, 120)}` });
     const failed = b.uploads.filter((x) => /FAIL|ERROR|CORRUPT/.test(x.status) && !/FAIL|ERROR|CORRUPT/.test(prevUp.get(x.name)?.status || ""));
     if (failed.length) out.push({ ...base, level: "error", title: `Upload failed on ${site}`, body: listOf(failed.map((x) => x.name.split(" ")[0])), key: `iv-upfail-${site}-${failed.map((x) => x.name).join("|").slice(0, 120)}` });
   }

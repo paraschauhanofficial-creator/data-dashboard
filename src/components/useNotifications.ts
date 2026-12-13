@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { authFetch } from "@/lib/auth-fetch";
 
 export type NoteLevel = "info" | "success" | "warning" | "error";
-export type Note = { id: string; at: string; kind: string; level: NoteLevel; title: string; body?: string; href?: string };
+export type Note = { id: string; at: string; seen?: string; kind: string; level: NoteLevel; title: string; body?: string; href?: string };
 export type Alert = { id: string; level: "info" | "warning" | "error"; title: string; body?: string; href?: string };
 export type Process = { id: string; kind: string; title: string; step?: string; done?: number; total?: number; href?: string };
 export type Toast = Note & { leaving?: boolean };
@@ -39,7 +39,9 @@ export function useNotifications() {
       const d = await res.json();
       const list: Note[] = d.notes || [];
       if (known.current) {
-        const fresh = list.filter((n) => !known.current!.has(n.id) && !(n.kind === "sync" && n.level === "info"));
+        // Pop up only what actually happened recently: older events found
+        // late go straight into the list, at their own date.
+        const fresh = list.filter((n) => !known.current!.has(n.id) && !(n.kind === "sync" && n.level === "info") && Date.now() - Date.parse(n.at) < 2 * 3600000);
         if (fresh.length) {
           setToasts((t) => [...fresh.slice(0, 3).reverse(), ...t].slice(0, 4));
           for (const n of fresh.slice(0, 3)) setTimeout(() => dismiss(n.id), n.level === "error" || n.level === "warning" ? 12000 : 7000);
