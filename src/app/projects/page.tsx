@@ -4,11 +4,12 @@ import { Fragment, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import { PageShell, PageLoading, Panel, EmptyState } from "@/components/ui/Page";
-import { SearchBox, Select, inputClass } from "@/components/ui/Controls";
+import { Chip, ChipRow, SearchBox, Select, inputClass } from "@/components/ui/Controls";
 import Pill, { dataTone, ivionView } from "@/components/ui/Pill";
 import Modal from "@/components/ui/Modal";
 import Name from "@/components/ui/Name";
 import { supabase } from "@/lib/supabase";
+import { authFetch } from "@/lib/auth-fetch";
 
 
 
@@ -51,6 +52,11 @@ export default function ProjectsPage() {
 
     const [sortBy, setSortBy] = useState("newest");
  const [statusFilter, setStatusFilter] = useState("all");
+ // Live IVION state of each project's sites (read by SyncHub), and a filter on it.
+ const [ivion, setIvion] = useState<Record<string, IvSum[]>>({});
+ const [ivionFilter, setIvionFilter] = useState("all");
+ const [clientFilter, setClientFilter] = useState("");
+ const [createdFilter, setCreatedFilter] = useState("all");
  const [authLoading, setAuthLoading] = useState(true);
 
  // Which parent groups are expanded (collapsed by default).
@@ -66,6 +72,16 @@ export default function ProjectsPage() {
    useEffect(() => {
   checkAuth();
 }, []);
+
+  useEffect(() => {
+    const get = async () => {
+      const res = await authFetch("/api/ivion/projects").catch(() => null);
+      if (res && res.ok) setIvion((await res.json()).projects || {});
+    };
+    get();
+    const id = setInterval(get, 120_000);
+    return () => clearInterval(id);
+  }, []);
 
 
 
@@ -163,6 +179,48 @@ async function handleArchiveProject(projectId: string) {
 
 
 
+const ivionOf = (no: string): IvSum[] => ivion[no] || [];
+
+// Each filter as a test, so the chips can show how many each would leave.
+const ivionTest = (project: any, f: string) => {
+  const iv = ivionOf(project.project_no);
+  return (
+    f === "all" ||
+    (f === "none" && !iv.length) ||
+    (f === "live" && iv.some((x) => x.live === "live")) ||
+    (f === "unloaded" && iv.some((x) => x.live === "unloaded")) ||
+    (f === "processing" && iv.some((x) => x.processing > 0)) ||
+    (f === "ready" && iv.some((x) => x.ready > 0)) ||
+    (f === "waiting" && iv.some((x) => x.toDownload + x.toAlign > 0))
+  );
+};
+const createdTest = (project: any) => {
+  if (createdFilter === "all") return true;
+  const t = new Date(project.created_at).getTime();
+  if (!Number.isFinite(t)) return false;
+  if (createdFilter === "year") return new Date(t).getFullYear() === new Date().getFullYear();
+  return Date.now() - t < Number(createdFilter) * 86400000;
+};
+const baseTest = (project: any) =>
+  (!searchTerm ||
+    project.project_no?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    project.client?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    project.project_name?.toLowerCase().includes(searchTerm.toLowerCase())) &&
+  (!clientFilter || project.client === clientFilter) &&
+  createdTest(project);
+const dataCount = (st: string) => projects.filter((p: any) => baseTest(p) && ivionTest(p, ivionFilter) && (st === "all" || p.data_status === st)).length;
+const ivionCount = (f: string) => projects.filter((p: any) => baseTest(p) && (statusFilter === "all" || p.data_status === statusFilter) && ivionTest(p, f)).length;
+const clientList = [...new Set(projects.map((p: any) => p.client).filter(Boolean))].sort() as string[];
+const dataStatuses = [...new Set(projects.map((p: any) => p.data_status).filter(Boolean))].sort() as string[];
+const anyFilter = !!searchTerm || statusFilter !== "all" || ivionFilter !== "all" || !!clientFilter || createdFilter !== "all";
+function clearFilters() {
+  setSearchTerm("");
+  setStatusFilter("all");
+  setIvionFilter("all");
+  setClientFilter("");
+  setCreatedFilter("all");
+}
+
 const filteredProjects = [...projects]
   .filter((project: any) => {
     const matchesSearch =
@@ -174,7 +232,7 @@ const filteredProjects = [...projects]
       statusFilter === "all" ||
       project.data_status === statusFilter;
 
-    return matchesSearch && matchesStatus;
+    return matchesSearch && matchesStatus && ivionTest(project, ivionFilter) && (!clientFilter || project.client === clientFilter) && createdTest(project);
   })
   .sort((a: any, b: any) => {
     switch (sortBy) {
@@ -195,6 +253,14 @@ const filteredProjects = [...projects]
           new Date(a.created_at).getTime() -
           new Date(b.created_at).getTime()
         );
+
+      case "panos":
+        return ivionOf(b.project_no).reduce((x, y) => x + y.panoramas, 0) - ivionOf(a.project_no).reduce((x, y) => x + y.panoramas, 0);
+
+      case "waiting": {
+        const w = (no: string) => ivionOf(no).reduce((x, y) => x + y.processing * 100 + y.ready * 10 + y.toDownload + y.toAlign, 0);
+        return w(b.project_no) - w(a.project_no);
+      }
 
       case "newest":
       default:
@@ -308,19 +374,15 @@ for (const entry of topLevel) {
     </div>
   );
 
-  const Statuses = ({ project }: { project: any }) => {
-    const iv = ivionView(project.ivion_status, project.bundle_saved);
-    return (
-      <>
-        <Pill tone={dataTone(project.data_status)}>{project.data_status || "—"}</Pill>
-        <Pill tone={iv.tone}>{iv.label}</Pill>
-      </>
-    );
-  };
+  const Statuses = ({ project }: { project: any }) => (
+    <>
+      <Pill tone={dataTone(project.data_status)}>{project.data_status || "—"}</Pill>
+      <IvionCell sites={ivion[project.project_no]} manual={project} />
+    </>
+  );
 
   // Desktop row
   const Row = ({ project, isChild }: { project: any; isChild?: boolean }) => {
-    const iv = ivionView(project.ivion_status, project.bundle_saved);
     return (
       <tr className={`border-b border-[var(--border)] hover:bg-[var(--surface-2)] ${isChild ? "bg-[var(--bg)]/40" : ""}`}>
         <td className={`num whitespace-nowrap px-4 py-3 font-semibold ${isChild ? "pl-10 font-medium text-[var(--muted)]" : ""}`}>
@@ -335,7 +397,7 @@ for (const entry of topLevel) {
           <Pill tone={dataTone(project.data_status)}>{project.data_status || "—"}</Pill>
         </td>
         <td className="px-4 py-3">
-          <Pill tone={iv.tone}>{iv.label}</Pill>
+          <IvionCell sites={ivion[project.project_no]} manual={project} />
         </td>
         <td className="px-4 py-3">
           <Actions project={project} />
@@ -368,7 +430,7 @@ for (const entry of topLevel) {
   return (
     <PageShell
       title="Projects"
-      subtitle="Active projects with their data and IVION status."
+      subtitle="Active projects with their data status and their live IVION state (read by SyncHub). Revit alignment status links in later, with the Data page."
       action={
         <Button variant="primary" onClick={() => setShowModal(true)}>
           <Plus size={16} />
@@ -376,30 +438,76 @@ for (const entry of topLevel) {
         </Button>
       }
     >
-      <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center">
-        <SearchBox value={searchTerm} onChange={setSearchTerm} placeholder="Search number, client or name" />
-        <div className="grid grid-cols-2 gap-2 md:flex">
-          <Select value={statusFilter} onChange={setStatusFilter} label="Data status">
-            <option value="all">All data statuses</option>
-            <option value="Pending Alignment">Pending Alignment</option>
-            <option value="Pending QC">Pending QC</option>
-            <option value="Ready for Handover">Ready for Handover</option>
-            <option value="Missing Scan">Missing Scan</option>
-            <option value="Missing Area">Missing Area</option>
-            <option value="Data Slips">Data Slips</option>
-          </Select>
-          <Select value={sortBy} onChange={setSortBy} label="Sort">
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="az">Name A–Z</option>
-            <option value="za">Name Z–A</option>
-            <option value="projectAsc">Number ascending</option>
-            <option value="projectDesc">Number descending</option>
-          </Select>
+      <div className="mb-4 space-y-3">
+        <div className="flex flex-col gap-2 md:flex-row md:items-center">
+          <SearchBox value={searchTerm} onChange={setSearchTerm} placeholder="Search number, client or name" />
+          <div className="grid grid-cols-2 gap-2 md:flex">
+            <Select value={clientFilter} onChange={setClientFilter} label="Client">
+              <option value="">All clients</option>
+              {clientList.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </Select>
+            <Select value={createdFilter} onChange={setCreatedFilter} label="Created">
+              <option value="all">Created any time</option>
+              <option value="7">Created in the last 7 days</option>
+              <option value="30">Created in the last 30 days</option>
+              <option value="90">Created in the last 90 days</option>
+              <option value="year">Created this year</option>
+            </Select>
+            <Select value={sortBy} onChange={setSortBy} label="Sort">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="az">Name A–Z</option>
+              <option value="za">Name Z–A</option>
+              <option value="projectAsc">Number ascending</option>
+              <option value="projectDesc">Number descending</option>
+              <option value="panos">Most panoramas live in IVION</option>
+              <option value="waiting">Most waiting in IVION</option>
+            </Select>
+          </div>
+          <span className="flex items-center gap-3 text-sm text-[var(--faint)] md:ml-auto">
+            {filteredProjects.length === projects.length ? `${projects.length} projects` : `${filteredProjects.length} of ${projects.length} projects`}
+            {anyFilter && (
+              <button type="button" onClick={clearFilters} className="text-xs text-[var(--accent)] hover:underline">
+                Clear filters
+              </button>
+            )}
+          </span>
         </div>
-        <span className="text-sm text-[var(--faint)] md:ml-auto">
-          {filteredProjects.length} project{filteredProjects.length === 1 ? "" : "s"}
-        </span>
+
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-4">
+          <span className="w-24 shrink-0 text-xs text-[var(--faint)]">IVION</span>
+          <ChipRow>
+            {([
+              ["all", "All"],
+              ["live", "Live"],
+              ["unloaded", "Unloaded"],
+              ["processing", "Processing now"],
+              ["ready", "Ready for processing"],
+              ["waiting", "To download / align"],
+              ["none", "Not on IVION"],
+            ] as const).map(([f, label]) => (
+              <Chip key={f} active={ivionFilter === f} onClick={() => setIvionFilter(f)} count={ivionCount(f)} tone={f === "ready" ? "red" : "accent"}>
+                {label}
+              </Chip>
+            ))}
+          </ChipRow>
+        </div>
+
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:gap-4">
+          <span className="w-24 shrink-0 text-xs text-[var(--faint)]">Data status</span>
+          <ChipRow>
+            <Chip active={statusFilter === "all"} onClick={() => setStatusFilter("all")} count={dataCount("all")}>
+              All
+            </Chip>
+            {dataStatuses.map((st) => (
+              <Chip key={st} active={statusFilter === st} onClick={() => setStatusFilter(st)} count={dataCount(st)}>
+                {st}
+              </Chip>
+            ))}
+          </ChipRow>
+        </div>
       </div>
 
       <Panel className="overflow-hidden">
@@ -411,7 +519,7 @@ for (const entry of topLevel) {
               <col />
               <col className="w-[130px]" />
               <col className="w-[170px]" />
-              <col className="w-[160px]" />
+              <col className="w-[230px]" />
               <col className="w-[120px]" />
             </colgroup>
             <thead className="sticky top-0 z-10 bg-[var(--surface-2)]">
@@ -420,7 +528,7 @@ for (const entry of topLevel) {
                 <th className="px-4 py-2.5 font-medium">Project</th>
                 <th className="px-4 py-2.5 font-medium">Created</th>
                 <th className="px-4 py-2.5 font-medium">Data status</th>
-                <th className="px-4 py-2.5 font-medium">IVION status</th>
+                <th className="px-4 py-2.5 font-medium">IVION (live)</th>
                 <th className="px-4 py-2.5 text-right font-medium">Actions</th>
               </tr>
             </thead>
@@ -445,11 +553,14 @@ for (const entry of topLevel) {
                         <Name text={entry.parent.client} className="mt-0.5 text-xs text-[var(--muted)]" />
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-[var(--muted)]">{fmtCreated(entry.parent.created_at)}</td>
-                      <td colSpan={2} className="px-4 py-3">
+                      <td className="px-4 py-3">
                         <span className="inline-flex items-center gap-1.5 text-xs text-[var(--accent)]">
                           <Layers size={14} />
                           {entry.children.length} sub-project{entry.children.length === 1 ? "" : "s"}
                         </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <IvionGroup sites={[entry.parent, ...entry.children].flatMap((c: any) => ivion[c.project_no] || [])} />
                       </td>
                       <td className="px-4 py-3 text-right text-xs text-[var(--faint)]">{isOpen ? "Hide" : "Show"}</td>
                     </tr>
@@ -511,5 +622,65 @@ for (const entry of topLevel) {
         </div>
       </Modal>
     </PageShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The live IVION state of a project's sites (from SyncHub's reads): live or
+// unloaded, and what is processing or waiting. Opens the site on the IVION
+// page. Projects without an IVION site keep their manual status, greyed.
+
+type IvSum = { site: string; live: string; panoramas: number; storage: string; processing: number; uploading: number; ready: number; toDownload: number; toAlign: number };
+
+function IvionCell({ sites, manual }: { sites?: IvSum[]; manual: any }) {
+  if (!sites || !sites.length) {
+    const iv = ivionView(manual.ivion_status, manual.bundle_saved);
+    return (
+      <span className="flex flex-col items-start gap-0.5" title="No IVION site linked to this project">
+        <span className="text-xs text-[var(--faint)]">Not on IVION</span>
+        {manual.ivion_status && <span className="text-[10px] text-[var(--faint)]">set by hand: {iv.label}</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="flex flex-col items-start gap-1">
+      {sites.map((x) => {
+        const waiting = [
+          x.processing ? `${x.processing} processing` : "",
+          x.ready ? `${x.ready} ready for processing` : "",
+          x.toDownload ? `${x.toDownload} to download & align` : "",
+          x.toAlign ? `${x.toAlign} to align` : "",
+        ].filter(Boolean);
+        return (
+          <a key={x.site} href={`/ivion?site=${encodeURIComponent(x.site)}`} title={`IVION site: ${x.site}`} className="group flex max-w-full flex-col items-start">
+            <span className="flex items-center gap-1.5">
+              {x.live === "live" ? <Pill tone="green">Live</Pill> : x.live === "unloaded" ? <Pill tone="amber">Unloaded</Pill> : x.live === "empty" ? <Pill tone="neutral">Empty</Pill> : <Pill tone="neutral">On IVION</Pill>}
+              {x.processing > 0 && <Pill tone="amber">Processing</Pill>}
+            </span>
+            <span className="mt-0.5 max-w-full truncate text-[11px] text-[var(--muted)] group-hover:text-[var(--text)]">
+              {x.live === "live" ? `${x.panoramas.toLocaleString("en-US")} panos · ${x.storage}` : x.storage ? `${x.storage} stored` : x.site}
+              {waiting.length ? ` · ${waiting.join(" · ")}` : ""}
+            </span>
+          </a>
+        );
+      })}
+    </span>
+  );
+}
+
+// A project with sub-projects: how many of their sites are live / unloaded.
+function IvionGroup({ sites }: { sites: IvSum[] }) {
+  if (!sites.length) return <span className="text-xs text-[var(--faint)]">Not on IVION</span>;
+  const live = sites.filter((x) => x.live === "live").length;
+  const unloaded = sites.filter((x) => x.live === "unloaded").length;
+  const proc = sites.reduce((a, x) => a + x.processing, 0);
+  const wait = sites.reduce((a, x) => a + x.ready + x.toDownload + x.toAlign, 0);
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-xs">
+      {live > 0 && <Pill tone="green">{live} live</Pill>}
+      {unloaded > 0 && <Pill tone="amber">{unloaded} unloaded</Pill>}
+      {proc > 0 && <Pill tone="amber">{proc} processing</Pill>}
+      {wait > 0 && <span className="text-[var(--muted)]">{wait} waiting</span>}
+    </span>
   );
 }
