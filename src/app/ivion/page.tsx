@@ -218,6 +218,10 @@ export default function IvionPage() {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
+  // Processing tasks: which period to show.
+  const [taskRange, setTaskRange] = useState<"7" | "14" | "30" | "all" | "custom">("7");
+  const [taskFrom, setTaskFrom] = useState("");
+  const [taskTo, setTaskTo] = useState("");
   const [linking, setLinking] = useState<Site | null>(null);
   const [asked, setAsked] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -238,6 +242,18 @@ export default function IvionPage() {
       setError(e instanceof Error ? e.message : "Could not load IVION");
     }
   }, [router]);
+
+  // /ivion?site=NAME (from Time Tracking or a notification) opens that site.
+  useEffect(() => {
+    const site = new URLSearchParams(window.location.search).get("site");
+    if (!site) return;
+    const t = setTimeout(() => {
+      setSearch(site);
+      setOpen(site);
+      setTimeout(() => document.getElementById("iv-projects")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     load();
@@ -301,13 +317,24 @@ export default function IvionPage() {
   const doneTasks = useMemo(
     () =>
       sites
-        .flatMap((s) => (s.detail?.tasks || []).filter((t) => !running(t) && t.startedAt && now - Date.parse(t.startedAt) < 7 * DAY).map((t) => ({ s, t })))
-        .sort((a, b) => Date.parse(b.t.startedAt!) - Date.parse(a.t.startedAt!)),
-    [sites, now]
-  );
-  const recent = useMemo(
-    () => recs.filter((x) => x.r.processedAt && now - Date.parse(x.r.processedAt) < 7 * DAY),
-    [recs, now]
+        .flatMap((s) =>
+          (s.detail?.tasks || [])
+            .filter((t) => {
+              if (running(t)) return false;
+              const at = Date.parse(t.startedAt || "");
+              if (taskRange === "all") return true;
+              if (!Number.isFinite(at)) return false;
+              if (taskRange === "custom") {
+                const from = taskFrom ? Date.parse(taskFrom + "T00:00:00") : -Infinity;
+                const to = taskTo ? Date.parse(taskTo + "T23:59:59") : Infinity;
+                return at >= from && at <= to;
+              }
+              return now - at < Number(taskRange) * DAY;
+            })
+            .map((t) => ({ s, t }))
+        )
+        .sort((a, b) => (Date.parse(b.t.startedAt || "") || 0) - (Date.parse(a.t.startedAt || "") || 0)),
+    [sites, now, taskRange, taskFrom, taskTo]
   );
   const unloadList = useMemo(
     () => sites.filter((s) => ["aligned", "unload"].includes(stageOf.get(s.name)!)).sort((a, b) => loadedPanos(b) - loadedPanos(a)),
@@ -393,7 +420,8 @@ export default function IvionPage() {
       {sites.length > 0 && (
         <>
           {/* Instance: what is live, from IVION's Subscription page. */}
-          <Panel className="mb-5 p-4">
+          <Panel className="relative mb-5 overflow-hidden p-4">
+            <span aria-hidden className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: TONE.teal }} />
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="text-sm font-semibold">Instance</h2>
               <span className="text-xs text-[var(--muted)]">
@@ -446,49 +474,11 @@ export default function IvionPage() {
             </ol>
           </Panel>
 
+          {/* Processing now: the live part of the page. */}
+          <ProcessingNow runningTasks={runningTasks} dmTasks={dmTasks} now={now} />
+
           <div className="mb-5 grid gap-4 xl:grid-cols-2">
-            <Section title="Processing now" count={runningTasks.length + dmTasks.length} empty="Nothing is processing in IVION.">
-              {runningTasks.map(({ s, t }) => (
-                <div key={s.name + t.name} className="px-4 py-3">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <SiteName s={s} />
-                    <Pill tone="amber">{t.status}</Pill>
-                  </div>
-                  <p className="mt-0.5 truncate text-xs text-[var(--muted)]">
-                    {t.name} · {t.datasets ?? "?"} datasets{t.size ? ` · ${t.size}` : ""} · started {when(t.startedAt)}
-                  </p>
-                  <Bar pct={t.percent ?? null} tone="amber" label={t.percent != null ? `${Math.round(t.percent)}%` : t.duration || "running"} />
-                </div>
-              ))}
-              {dmTasks.map((s) => (
-                <div key={"dm" + s.name} className="px-4 py-3">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <SiteName s={s} />
-                    <Pill tone="blue">Dataset management</Pill>
-                  </div>
-                  <ul className="mt-1 space-y-0.5 text-xs text-[var(--muted)]">
-                    {dmRunning(s).slice(0, 6).map((x, i) => (
-                      <li key={i} className="truncate">{dmText(x)}</li>
-                    ))}
-                  </ul>
-                  <Bar pct={pctIn(dmRunning(s).join(" "))} tone="accent" />
-                </div>
-              ))}
-            </Section>
-
-            <Section title="Processing tasks finished (7 days)" count={doneTasks.length} empty="No processing task finished in the last 7 days.">
-              {doneTasks.map(({ s, t }) => (
-                <Row
-                  key={s.name + t.name}
-                  s={s}
-                  line={t.name}
-                  right={<Pill tone={t.status === "FINISHED" ? "green" : "red"}>{t.status}</Pill>}
-                  sub={`started ${when(t.startedAt)}${t.duration ? `, took ${t.duration}` : ""} · ${t.datasets ?? "?"} datasets${t.failed ? `, ${t.failed} failed` : ""}${t.size ? ` · ${t.size}` : ""}`}
-                />
-              ))}
-            </Section>
-
-            <Section title="Ready for processing: uploaded, in no task" count={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).length} empty="Every uploaded dataset is in a processing task.">
+            <Section tone="red" title="Ready for processing" sub="Uploaded and complete, but in no processing task" count={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).length} empty="Every uploaded dataset is in a processing task.">
               <Grouped
                 rows={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
                 id="up"
@@ -498,17 +488,37 @@ export default function IvionPage() {
               />
             </Section>
 
-            <Section title="Ready for alignment: in dataset management, no bundle" count={dCount.dm} empty="Every dataset in dataset management is in a bundle.">
-              <Grouped
-                rows={recs.filter((x) => x.st === "dm").map(({ s, r }) => ({ s, key: r.key, at: r.addedSeen || r.processedAt, isNew: fresh(r.addedSeen, now), panoramas: r.panoramas || 0 }))}
-                id="dm"
-                open={openGroup}
-                setOpen={setOpenGroup}
-                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
-              />
+            <Section
+              tone="blue"
+              title={`Processing tasks (${taskRange === "all" ? "all time" : taskRange === "custom" ? "custom dates" : `${taskRange} days`})`}
+              sub="Finished tasks; open one to see its datasets"
+              count={doneTasks.length}
+              empty="No processing task finished in this period."
+              action={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select value={taskRange} onChange={(e) => setTaskRange(e.target.value as typeof taskRange)} aria-label="Period" className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)]">
+                    <option value="7">Last 7 days</option>
+                    <option value="14">Last 14 days</option>
+                    <option value="30">Last 30 days</option>
+                    <option value="all">All time</option>
+                    <option value="custom">Custom…</option>
+                  </select>
+                  {taskRange === "custom" && (
+                    <>
+                      <input type="date" value={taskFrom} onChange={(e) => setTaskFrom(e.target.value)} aria-label="From" className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)] [color-scheme:dark]" />
+                      <span className="text-xs text-[var(--faint)]">to</span>
+                      <input type="date" value={taskTo} onChange={(e) => setTaskTo(e.target.value)} aria-label="To" className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)] [color-scheme:dark]" />
+                    </>
+                  )}
+                </div>
+              }
+            >
+              {doneTasks.map(({ s, t }) => (
+                <TaskRow key={s.name + t.name} s={s} t={t} now={now} open={openGroup === `task:${s.name}:${t.name}`} onToggle={() => setOpenGroup(openGroup === `task:${s.name}:${t.name}` ? null : `task:${s.name}:${t.name}`)} />
+              ))}
             </Section>
 
-            <Section title="Ready to download & align: processed, not added" count={dCount.processed} empty="Every processed dataset has been added.">
+            <Section tone="violet" title="Ready to download & align" sub="Processed, not added to dataset management yet" count={dCount.processed} empty="Every processed dataset has been added.">
               <Grouped
                 rows={recs.filter((x) => x.st === "processed").map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
                 id="wait"
@@ -518,17 +528,17 @@ export default function IvionPage() {
               />
             </Section>
 
-            <Section title="Recently processed (7 days)" count={recent.length} empty="Nothing processed in the last 7 days.">
+            <Section tone="violet" title="Ready for alignment" sub="In dataset management, not in a bundle yet" count={dCount.dm} empty="Every dataset in dataset management is in a bundle.">
               <Grouped
-                rows={recent.map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
-                id="recent"
+                rows={recs.filter((x) => x.st === "dm").map(({ s, r }) => ({ s, key: r.key, at: r.addedSeen || r.processedAt, isNew: fresh(r.addedSeen, now), panoramas: r.panoramas || 0 }))}
+                id="dm"
                 open={openGroup}
                 setOpen={setOpenGroup}
                 render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
               />
             </Section>
 
-            <Section title="Loaded bundles: aligned, waiting to unload" count={unloadList.length} empty="No aligned site has a loaded bundle.">
+            <Section tone="green" title="Loaded bundles: aligned, waiting to unload" sub="Biggest panorama users first" count={unloadList.length} empty="No aligned site has a loaded bundle.">
               {unloadList.map((s) => {
                 const h = s.handover || {};
                 const done = [h.cropped, h.cerqa, h.nas].filter(Boolean).length;
@@ -544,7 +554,25 @@ export default function IvionPage() {
               })}
             </Section>
 
-            <Section title="New sites (last 24 h)" count={newSites.length} empty="No new sites since the last day.">
+            <Section tone="pink" title="Not linked to a Tijori project" sub="Link each one so both pages show the same project" count={k.unlinked} empty="Every IVION site is linked to a Tijori project.">
+              {sites
+                .filter((s) => !s.link)
+                .map((s) => (
+                  <div key={s.name} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm">{s.name}</p>
+                      <p className="truncate text-xs text-[var(--faint)]">
+                        {s.description || "No description"} · <LiveText v={liveMap.get(s.name)} />
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setLinking(s)} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E879A6]/40 px-2 py-1 text-xs text-[#E879A6] hover:bg-[#E879A6]/10">
+                      <Link2 size={12} /> Link
+                    </button>
+                  </div>
+                ))}
+            </Section>
+
+            <Section tone="slate" title="New sites (last 24 h)" count={newSites.length} empty="No new sites since the last day.">
               {newSites.map((s) => (
                 <Row key={s.name} s={s} line={s.description || "No description"} right={<span className="text-xs text-[var(--muted)]">{ago(s.firstSeen, now)}</span>} />
               ))}
@@ -819,12 +847,41 @@ function Meter({ label, text, pct, warnAt = 85 }: { label: string; text: string;
   );
 }
 
-function Section({ title, count, empty, children }: { title: string; count: number; empty: string; children: React.ReactNode }) {
+// Each kind of section has its own colour (a thin bar on top, a dot by the
+// title), so the page reads at a glance:
+//  amber processing · red ready for processing · blue tasks and processed ·
+//  violet download/align · green bundles · pink not linked · teal instance · slate new
+const TONE = {
+  amber: "var(--amber)",
+  red: "var(--red)",
+  blue: "var(--accent)",
+  violet: "#8B7CF6",
+  green: "var(--green)",
+  pink: "#E879A6",
+  teal: "#2DB5A8",
+  slate: "#7C8BA1",
+} as const;
+type Tone = keyof typeof TONE;
+
+function Section({ title, count, empty, children, tone = "slate", sub, wide, action }: { title: string; count: number; empty: string; children: React.ReactNode; tone?: Tone; sub?: string; wide?: boolean; action?: React.ReactNode }) {
+  const c = TONE[tone];
   return (
-    <Panel className="flex max-h-[26rem] flex-col overflow-hidden">
-      <div className="flex items-baseline justify-between border-b border-[var(--border)] px-4 py-3">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <span className="num text-xs text-[var(--muted)]">{count}</span>
+    <Panel className={`relative flex flex-col overflow-hidden ${wide ? "" : "max-h-[26rem]"}`}>
+      <span aria-hidden className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: c }} />
+      <div className="flex items-baseline justify-between gap-3 border-b border-[var(--border)] px-4 py-3" style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${c} 9%, transparent), transparent)` }}>
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c }} />
+            {title}
+          </h2>
+          {sub && <p className="mt-0.5 pl-4 text-xs text-[var(--faint)]">{sub}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {action}
+          <span className="num rounded-full px-2 py-0.5 text-xs" style={{ color: c, backgroundColor: `color-mix(in srgb, ${c} 14%, transparent)` }}>
+            {count}
+          </span>
+        </div>
       </div>
       <div className="flex-1 divide-y divide-[var(--border)] overflow-y-auto">
         {count ? children : <p className="px-4 py-6 text-sm text-[var(--faint)]">{empty}</p>}
@@ -901,7 +958,13 @@ function DatasetLine({ name, isNew, pill, children }: { name: string; isNew: boo
 function SiteName({ s }: { s: Site }) {
   return (
     <span className="min-w-0 truncate text-sm font-medium">
-      {s.link ? <span className="num mr-1.5 text-[var(--accent)]">P{s.link.no}</span> : null}
+      {s.link ? (
+        <a href={`/time-tracking?project=${encodeURIComponent(s.link.no)}`} onClick={(e) => e.stopPropagation()} title="Open this project on Time Tracking" className="num mr-1.5 text-[var(--accent)] hover:underline">
+          P{s.link.no}
+        </a>
+      ) : (
+        <span className="mr-1.5 rounded bg-[#E879A6]/15 px-1 text-[11px] text-[#E879A6]">not linked</span>
+      )}
       {s.link?.name || s.name}
       {s.link?.name && s.link.name !== s.name && <span className="ml-1.5 text-xs font-normal text-[var(--faint)]">IVION: {s.name}</span>}
     </span>
@@ -1260,5 +1323,134 @@ function LinkModal({
         ))}
       </ul>
     </Modal>
+  );
+}
+
+function LiveText({ v }: { v?: { state: Live; panoramas: number; storage: string } }) {
+  if (!v || v.state === "unknown") return <span>not read yet</span>;
+  if (v.state === "live") return <span className="text-[var(--green)]">Live · {num(v.panoramas)} panos</span>;
+  if (v.state === "unloaded") return <span className="text-[var(--amber)]">Unloaded · {v.storage}</span>;
+  return <span>Empty</span>;
+}
+
+// Running tasks as cards: a large bar (striped while IVION gives no
+// percentage), how long it has run, its datasets, and the project.
+function ProcessingNow({ runningTasks, dmTasks, now }: { runningTasks: { s: Site; t: Task }[]; dmTasks: Site[]; now: number }) {
+  const n = runningTasks.length + dmTasks.length;
+  const c = TONE.amber;
+  return (
+    <Panel className="relative mb-5 overflow-hidden p-0">
+      <span aria-hidden className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: c }} />
+      <div className="flex items-center justify-between gap-3 px-4 py-3" style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${c} 10%, transparent), transparent)` }}>
+        <h2 className="flex items-center gap-2 text-sm font-semibold">
+          <span className="relative flex h-2.5 w-2.5">
+            {n > 0 && <span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 motion-reduce:hidden" style={{ backgroundColor: c }} />}
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full" style={{ backgroundColor: n ? c : "var(--faint)" }} />
+          </span>
+          Processing now
+        </h2>
+        <span className="text-xs text-[var(--muted)]">{n ? `${n} running · these sites are read again every 5 minutes` : "Nothing is processing in IVION"}</span>
+      </div>
+      {n > 0 && (
+        <div className="grid gap-3 p-4 pt-1 md:grid-cols-2 2xl:grid-cols-3">
+          {runningTasks.map(({ s, t }) => {
+            const ran = t.startedAt ? Math.max(0, now - Date.parse(t.startedAt)) : null;
+            const ranText = ran == null ? t.duration || "running" : ran < 3600000 ? `${Math.round(ran / 60000)} min` : `${(ran / 3600000).toFixed(1)} h`;
+            return (
+              <div key={s.name + t.name} className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <SiteName s={s} />
+                    <p className="mt-0.5 truncate text-xs text-[var(--muted)]" title={t.name}>{t.name}</p>
+                  </div>
+                  <Pill tone="amber">{t.status}</Pill>
+                </div>
+                <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                  {t.percent != null ? (
+                    <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${Math.max(3, t.percent)}%`, backgroundColor: c }} />
+                  ) : (
+                    <div className="iv-stripes h-full w-full rounded-full" />
+                  )}
+                </div>
+                <div className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+                  <span>{t.percent != null ? <span className="num text-[var(--text)]">{Math.round(t.percent)}%</span> : "In progress"} · running {ranText}</span>
+                  <span>started {when(t.startedAt)}</span>
+                </div>
+                <p className="mt-1 text-xs text-[var(--faint)]">
+                  {t.datasets ?? t.datasetNames?.length ?? "?"} datasets{t.size ? ` · ${t.size}` : ""}
+                  {t.datasetNames && t.datasetNames.length > 0 && `: ${t.datasetNames.slice(0, 3).map((x) => x.split(" ")[0]).join(", ")}${t.datasetNames.length > 3 ? " …" : ""}`}
+                </p>
+              </div>
+            );
+          })}
+          {dmTasks.map((s) => (
+            <div key={"dm" + s.name} className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <SiteName s={s} />
+                <Pill tone="blue">Dataset management</Pill>
+              </div>
+              <ul className="mt-1 space-y-0.5 text-xs text-[var(--muted)]">
+                {dmRunning(s).slice(0, 4).map((x, i) => (
+                  <li key={i} className="truncate">{dmText(x)}</li>
+                ))}
+              </ul>
+              <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                {pctIn(dmRunning(s).join(" ")) != null ? (
+                  <div className="h-full rounded-full" style={{ width: `${pctIn(dmRunning(s).join(" "))}%`, backgroundColor: TONE.blue }} />
+                ) : (
+                  <div className="iv-stripes h-full w-full rounded-full" />
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <style>{`.iv-stripes{background-image:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--amber) 85%,transparent) 0 10px,color-mix(in srgb,var(--amber) 45%,transparent) 10px 20px);background-size:28px 28px;animation:ivstripes 1s linear infinite}@keyframes ivstripes{from{background-position:0 0}to{background-position:28px 0}}@media (prefers-reduced-motion: reduce){.iv-stripes{animation:none}}`}</style>
+    </Panel>
+  );
+}
+
+// A finished task; opened, the datasets it processed (from the task's own
+// list, or else the site's datasets processed in the task's time).
+function TaskRow({ s, t, now, open, onToggle }: { s: Site; t: Task; now: number; open: boolean; onToggle: () => void }) {
+  const start = Date.parse(t.startedAt || "");
+  const recs = t.datasetNames?.length
+    ? s.ledger.filter((r) => inList(t.datasetNames, r))
+    : s.ledger.filter((r) => r.processedAt && Number.isFinite(start) && Date.parse(r.processedAt) >= start - 3600000 && Date.parse(r.processedAt) <= start + 3 * DAY);
+  const pano = recs.reduce((a, r) => a + (r.panoramas || 0), 0);
+  const nNew = recs.filter((r) => fresh(r.processedSeen || r.firstSeen, now)).length;
+  const ok = t.status === "FINISHED";
+  return (
+    <div>
+      <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full px-4 py-3 text-left hover:bg-[var(--surface-2)]">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {open ? <ChevronDown size={14} className="shrink-0 text-[var(--faint)]" /> : <ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />}
+            <SiteName s={s} />
+          </span>
+          <Pill tone={ok ? "green" : "red"}>{t.status}</Pill>
+        </div>
+        <p className="mt-0.5 truncate pl-5 text-xs text-[var(--muted)]" title={t.name}>{t.name}</p>
+        <p className="pl-5 text-xs text-[var(--faint)]">
+          started {when(t.startedAt)}
+          {t.duration ? `, took ${t.duration}` : ""} · {t.datasets ?? recs.length} datasets{pano ? ` · ${num(pano)} panos` : ""}
+          {t.size ? ` · ${t.size}` : ""}
+          {nNew ? <span className="ml-2 text-[var(--accent)]">{nNew} new</span> : null}
+        </p>
+      </button>
+      {open && (
+        <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--bg)]/40 pl-9 pr-4 text-xs">
+          {recs.length ? (
+            recs.map((r) => (
+              <li key={r.key} className="py-2">
+                <RecLine r={r} s={s} now={now} />
+              </li>
+            ))
+          ) : (
+            <li className="py-2 text-[var(--faint)]">{(t.datasetNames || []).map((x) => x.split(" ")[0]).join(", ") || "Its datasets are read with SyncHub 0.10 on the next round."}</li>
+          )}
+        </ul>
+      )}
+    </div>
   );
 }
