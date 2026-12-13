@@ -21,6 +21,7 @@ export type IvTask = {
   area?: string;
   units?: string;
   percent?: number | null;
+  datasetNames?: string[]; // the datasets in this task (from the task's own list)
 };
 export type IvDataset = {
   name: string;
@@ -57,6 +58,7 @@ export type IvSiteDetail = {
   uploadsTotal?: number;
   bundles?: IvBundle[] | null; // null: not read
   unbundled?: number;
+  unbundledNames?: string[]; // in dataset management, not in a bundle yet
   bundleTasks?: string[];
   error?: string | null;
 };
@@ -104,7 +106,17 @@ type IvionStore = {
   scan?: { startedAt?: string; finishedAt?: string; done?: number; total?: number; kind?: "full" | "busy" };
   links: Record<string, string | null>; // site → Tijori project number (set by you)
   refreshAt?: string | null; // "Refresh now" pressed on the dashboard
-  ledger?: Record<string, Record<string, IvRecord>>; // site → scan key → record
+  ledger?: Record<string, Record<string, IvRecord>>;
+  // IVION's Subscription page: every site's panoramas and storage.
+  usage?: {
+    readAt: string;
+    plan?: string | null;
+    instanceStorage?: string | null;
+    panoramas?: { used: number; total: number } | null;
+    users?: { used: number; total: number } | null;
+    sites: Record<string, { panoramas: number; storage: string }>;
+    error?: string | null;
+  }; // site → scan key → record
   handover?: Record<string, IvHandover>; // site → steps done outside IVION (ticked by you)
 };
 
@@ -182,6 +194,7 @@ export async function saveIvionSite(d: Record<string, unknown>) {
     area: str(t.area, 30),
     units: str(t.units, 30),
     percent: typeof t.percent === "number" ? Math.max(0, Math.min(100, t.percent)) : null,
+    datasetNames: Array.isArray(t.datasetNames) ? (t.datasetNames as unknown[]).slice(0, 100).map((x) => String(x).slice(0, 300)) : undefined,
   }));
   const processed = (Array.isArray(d.processed) ? d.processed : []).slice(0, 400).map((p: Record<string, unknown>) => ({
     name: str(p.name, 300) || "",
@@ -265,6 +278,7 @@ export async function saveIvionSite(d: Record<string, unknown>) {
     uploadsTotal: Array.isArray(d.uploads) ? num(d.uploadsTotal) ?? uploads.length : prev?.uploadsTotal,
     bundles,
     unbundled: Array.isArray(d.bundles) ? num(d.unbundled) ?? 0 : prev?.unbundled,
+    unbundledNames: Array.isArray(d.bundles) ? (Array.isArray(d.unbundledNames) ? (d.unbundledNames as unknown[]).slice(0, 200).map((x) => String(x).slice(0, 300)) : undefined) : prev?.unbundledNames,
     bundleTasks: Array.isArray(d.bundleTasks) ? (d.bundleTasks as unknown[]).slice(0, 30).map((x) => String(x).slice(0, 200)) : prev?.bundleTasks || [],
     error: str(d.error, 200) ?? null,
   };
@@ -316,6 +330,49 @@ function siteChanges(site: string, a: IvSiteDetail, b: IvSiteDetail): Omit<Note,
     if (loadedNow.length) out.push({ ...base, level: "info", title: `Bundle loaded on ${site}`, body: listOf(loadedNow.map((x) => x.name)), key: `iv-ld-${site}-${loadedNow.map((x) => x.name).join("|")}` });
   }
   return out;
+}
+
+// SyncHub: IVION's sites usage page.
+export async function saveIvionUsage(u: Record<string, unknown>) {
+  const store = await getIvionStore();
+  const prev = store.usage;
+  if (typeof u.error === "string") {
+    store.usage = { ...(prev || { sites: {}, readAt: new Date().toISOString() }), error: u.error.slice(0, 200) };
+    await writeJson(FILE, store);
+    return { ok: false };
+  }
+  const sites: Record<string, { panoramas: number; storage: string }> = {};
+  for (const x of (Array.isArray(u.sites) ? u.sites : []).slice(0, 3000) as Record<string, unknown>[]) {
+    const name = str(x?.name, 200)?.trim();
+    if (name) sites[name] = { panoramas: num(x.panoramas) || 0, storage: str(x.storage, 20) || "" };
+  }
+  const pano = u.panoramas as { used?: unknown; total?: unknown } | null;
+  const users = u.users as { used?: unknown; total?: unknown } | null;
+  store.usage = {
+    readAt: new Date().toISOString(),
+    plan: str(u.plan, 80) ?? null,
+    instanceStorage: str(u.instanceStorage, 20) ?? null,
+    panoramas: pano && num(pano.total) ? { used: num(pano.used) || 0, total: num(pano.total) || 0 } : null,
+    users: users && num(users.total) ? { used: num(users.used) || 0, total: num(users.total) || 0 } : null,
+    sites,
+    error: null,
+  };
+  if (store.usage.panoramas) (store.instance ||= {}).panoramas = store.usage.panoramas;
+  await writeJson(FILE, store);
+  // A site going live (bundle loaded) or being unloaded.
+  if (prev && Object.keys(prev.sites || {}).length) {
+    const notes: Omit<Note, "id" | "at">[] = [];
+    for (const [name, now] of Object.entries(sites)) {
+      const was = prev.sites[name];
+      if (!was) continue;
+      if (was.panoramas === 0 && now.panoramas > 0)
+        notes.push({ kind: "ivion", level: "success", title: `${name} is live`, body: `${now.panoramas} panoramas loaded`, href: "/ivion", key: `iv-live-${name}-${now.panoramas}` });
+      else if (was.panoramas > 0 && now.panoramas === 0)
+        notes.push({ kind: "ivion", level: "info", title: `${name} unloaded`, body: `${was.panoramas} panoramas freed · ${now.storage} still stored`, href: "/ivion", key: `iv-unloaded-${name}-${was.panoramas}` });
+    }
+    await notify(notes);
+  }
+  return { ok: true };
 }
 
 export async function saveIvionScan(scan: Record<string, unknown>) {
@@ -489,6 +546,7 @@ export async function buildIvion() {
     refreshAt: store.refreshAt || null,
     instance: store.instance || null,
     sites,
+    usage: store.usage || null,
     projects: projects.map((p) => ({ no: p.no, name: p.name, client: p.client })),
   };
 }

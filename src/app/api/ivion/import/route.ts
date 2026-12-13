@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
-import { getIvionStore, saveIvionScan, saveIvionSite, saveIvionSites } from "@/lib/ivion";
+import { getIvionStore, saveIvionScan, saveIvionSite, saveIvionSites, saveIvionUsage } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -22,6 +22,7 @@ export async function POST(req: Request) {
   try {
     if (body.kind === "sites") return NextResponse.json({ ok: true, ...(await saveIvionSites(body.sites)) });
     if (body.kind === "site") return NextResponse.json(await saveIvionSite(body));
+    if (body.kind === "usage") return NextResponse.json(await saveIvionUsage(body));
     if (body.kind === "scan") return NextResponse.json(await saveIvionScan({ ...body, kind: body.scanKind }));
     return NextResponse.json({ error: "Unknown kind" }, { status: 400 });
   } catch (e) {

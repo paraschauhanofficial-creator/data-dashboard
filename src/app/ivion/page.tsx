@@ -20,11 +20,11 @@ import { authFetch } from "@/lib/auth-fetch";
 const IVION = "https://bimstream.iv.navvis.com";
 const DONE = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
 
-type Task = { firstSeen?: string | null; name: string; startedAt?: string | null; started?: string; duration?: string | null; status: string; datasets?: number; failed?: number; size?: string; area?: string; units?: string; percent?: number | null };
+type Task = { firstSeen?: string | null; name: string; startedAt?: string | null; started?: string; duration?: string | null; status: string; datasets?: number; failed?: number; size?: string; area?: string; units?: string; percent?: number | null; datasetNames?: string[] };
 type Dataset = { firstSeen?: string | null; capturedAt?: string | null; name: string; status: string; processedAt?: string | null; panoramas?: number; area?: string; size?: string; units?: string };
 type Bundle = { name: string; loaded: boolean | null; datasets?: number; maps?: number; panoramas?: number | null; panoramasTotal?: number | null };
 type Upload = { name: string; status: string; recordedAt?: string | null; panoramas?: number; area?: string; size?: string; firstSeen?: string | null; processed?: boolean };
-type Detail = { id?: string | null; readAt: string; tasks: Task[]; processed: Dataset[]; processedTotal?: number; uploads?: Upload[]; uploadsTotal?: number; bundles?: Bundle[] | null; unbundled?: number; bundleTasks?: string[]; error?: string | null };
+type Detail = { id?: string | null; readAt: string; tasks: Task[]; processed: Dataset[]; processedTotal?: number; uploads?: Upload[]; uploadsTotal?: number; bundles?: Bundle[] | null; unbundled?: number; unbundledNames?: string[]; bundleTasks?: string[]; error?: string | null };
 type Link = { no: string; name?: string; client?: string; how: "you" | "number" | "dataset" | "code" | "name"; sure: boolean } | null;
 type Rec = {
   key: string;
@@ -45,12 +45,22 @@ type Rec = {
 };
 type Handover = { cropped?: string | null; cerqa?: string | null; nas?: string | null };
 type Site = { name: string; description?: string | null; lastPublished?: string | null; lastPublishedText?: string | null; firstSeen: string; detail: Detail | null; link: Link; ledger: Rec[]; handover: Handover };
+type Usage = {
+  readAt: string;
+  plan?: string | null;
+  instanceStorage?: string | null;
+  panoramas?: { used: number; total: number } | null;
+  users?: { used: number; total: number } | null;
+  sites: Record<string, { panoramas: number; storage: string }>;
+  error?: string | null;
+};
 type Data = {
   sitesReadAt?: string;
   scan: { startedAt?: string; finishedAt?: string; done?: number; total?: number; kind?: string } | null;
   refreshAt?: string | null;
   instance: { storage?: { used: string; total: string }; balance?: { used: number; total: number }; panoramas?: { used: number; total: number }; readAt?: string } | null;
   sites: Site[];
+  usage: Usage | null;
   projects: { no: string; name?: string; client?: string }[];
 };
 
@@ -94,14 +104,23 @@ const fmtGb = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(2)} TB` : `${n.t
 
 // ---- stages ----------------------------------------------------------------
 
-type DStage = "uploading" | "failed" | "ready" | "processing" | "processed" | "added";
+// One scan from upload to bundle:
+//  uploading → ready for processing (uploaded, in no processing task) →
+//  processing (in a running task) → processed (ready to download and to add)
+//  → in dataset management without a bundle (ready for alignment) → in a bundle.
+// "Processed earlier": it was in a finished task but its processed data was
+// deleted to save space.
+type DStage = "uploading" | "failed" | "ready" | "processing" | "processed" | "dm" | "bundled" | "added" | "earlier";
 const D_LABEL: Record<DStage, string> = {
   uploading: "Uploading / validating",
   failed: "Upload failed",
-  ready: "Ready to process",
+  ready: "Ready for processing",
   processing: "Processing",
-  processed: "Processed, not added",
-  added: "Added to dataset management",
+  processed: "Ready to download & align",
+  dm: "Ready for alignment (no bundle)",
+  bundled: "In a bundle",
+  added: "In dataset management",
+  earlier: "Processed earlier",
 };
 const D_TONE: Record<DStage, "amber" | "red" | "blue" | "green" | "neutral"> = {
   uploading: "amber",
@@ -109,19 +128,52 @@ const D_TONE: Record<DStage, "amber" | "red" | "blue" | "green" | "neutral"> = {
   ready: "red",
   processing: "amber",
   processed: "blue",
+  dm: "blue",
+  bundled: "green",
   added: "green",
+  earlier: "neutral",
 };
 
+// "VLX_P_ext_01_TW_12.8.26 2026-12-09_00.42.57 VLX 2" and the processed
+// "…_00.42.57_c9d VLX 2" are one scan.
+const scanKey = (name: string) => {
+  const m = (name || "").match(/(\S+)\s+(\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2})/);
+  return m ? `${m[1]}|${m[2]}`.toLowerCase() : (name || "").toLowerCase().trim();
+};
+const inList = (list: string[] | undefined, r: Rec) => !!list && list.some((n) => scanKey(n) === r.key.toLowerCase() || scanKey(n) === scanKey(r.name));
+
 function dStage(r: Rec, s: Site): DStage {
-  if (r.processedAt || r.status) return isAdded(r.status) ? "added" : "processed";
+  const tasks = s.detail?.tasks || [];
+  const known = tasks.some((t) => t.datasetNames); // SyncHub 0.10+ reads each task's datasets
+  if (r.processedAt || r.status) {
+    if (!isAdded(r.status)) return "processed";
+    if (!s.detail?.unbundledNames) return "added";
+    return inList(s.detail.unbundledNames, r) ? "dm" : "bundled";
+  }
   const up = (r.uploadStatus || "").toUpperCase();
   if (/FAIL|ERROR|CORRUPT/.test(up)) return "failed";
   if (/INCOMPLETE|VALIDAT|UPLOADING|PENDING/.test(up)) return "uploading";
-  // Uploaded, not processed: is a task running that started after it was recorded?
+  if (known) {
+    if (tasks.some((t) => running(t) && inList(t.datasetNames, r))) return "processing";
+    if (tasks.some((t) => inList(t.datasetNames, r))) return "earlier";
+    return "ready";
+  }
+  // Older reads without task contents: a task running since it was recorded.
   const rec = Date.parse(r.recordedAt || "");
-  const run = (s.detail?.tasks || []).filter(running);
+  const run = tasks.filter(running);
   if (run.some((t) => !Number.isFinite(rec) || !t.startedAt || Date.parse(t.startedAt) >= rec - DAY)) return "processing";
   return "ready";
+}
+
+// Live or not, from IVION's sites usage page: panoramas counted = the bundle
+// is loaded and the site is live; 0 panoramas but storage used = unloaded,
+// the data is kept; nothing = empty.
+type Live = "live" | "unloaded" | "empty" | "unknown";
+function liveOf(s: Site, usage: Usage | null): { state: Live; panoramas: number; storage: string } {
+  const u = usage?.sites[s.name];
+  if (!u) return { state: "unknown", panoramas: 0, storage: "" };
+  if (u.panoramas > 0) return { state: "live", ...u };
+  return { state: gb(u.storage) > 0.001 ? "unloaded" : "empty", ...u };
 }
 
 type SStage = "unload" | "aligned" | "unloaded" | "direct" | "working" | "none";
@@ -143,7 +195,7 @@ function sStage(s: Site): SStage {
   const live = s.ledger.filter((r) => !r.gone);
   const latestAdded = Math.max(0, ...live.filter((r) => isAdded(r.status)).map((r) => Date.parse(r.processedAt || "") || 0));
   const published = !!s.lastPublished && Date.parse(s.lastPublished) >= latestAdded;
-  const open = live.some((r) => dStage(r, s) !== "added");
+  const open = live.some((r) => !["added", "bundled", "earlier"].includes(dStage(r, s)));
   if (loaded(s).length) {
     const h = s.handover || {};
     if (!busy(s) && published && !open) return h.cropped && h.cerqa && h.nas ? "unload" : "aligned";
@@ -154,7 +206,7 @@ function sStage(s: Site): SStage {
   return s.ledger.length ? "working" : "none";
 }
 
-type Filter = "all" | DStage | "aligned" | "unload" | "unloaded" | "direct" | "unpublished" | "new" | "unlinked";
+type Filter = "all" | DStage | "aligned" | "unload" | "unloaded" | "live" | "empty" | "direct" | "unpublished" | "new" | "unlinked";
 
 export default function IvionPage() {
   const router = useRouter();
@@ -201,7 +253,7 @@ export default function IvionPage() {
   const stageOf = useMemo(() => new Map(sites.map((s) => [s.name, sStage(s)])), [sites]);
 
   const dCount = useMemo(() => {
-    const c: Record<DStage, number> = { uploading: 0, failed: 0, ready: 0, processing: 0, processed: 0, added: 0 };
+    const c: Record<DStage, number> = { uploading: 0, failed: 0, ready: 0, processing: 0, processed: 0, dm: 0, bundled: 0, added: 0, earlier: 0 };
     for (const x of recs) c[x.st]++;
     return c;
   }, [recs]);
@@ -222,6 +274,22 @@ export default function IvionPage() {
     }),
     [sites, now]
   );
+
+  // Live / unloaded / empty, from IVION's sites usage page.
+  const usage = data?.usage || null;
+  const liveMap = useMemo(() => new Map(sites.map((s) => [s.name, liveOf(s, usage)])), [sites, usage]);
+  const live = useMemo(() => {
+    const c = { live: 0, unloaded: 0, empty: 0, unknown: 0, livePanos: 0, unloadedGb: 0, liveGb: 0 };
+    for (const v of liveMap.values()) {
+      c[v.state]++;
+      if (v.state === "live") {
+        c.livePanos += v.panoramas;
+        c.liveGb += gb(v.storage);
+      }
+      if (v.state === "unloaded") c.unloadedGb += gb(v.storage);
+    }
+    return c;
+  }, [liveMap]);
 
   const clients = useMemo(() => [...new Set(sites.map((s) => s.link?.client).filter(Boolean) as string[])].sort(), [sites]);
 
@@ -254,7 +322,8 @@ export default function IvionPage() {
       .filter((s) => {
         const st = stageOf.get(s.name);
         if (filter in D_LABEL && !s.ledger.some((r) => !r.gone && dStage(r, s) === filter)) return false;
-        if ((filter === "aligned" || filter === "unload" || filter === "unloaded" || filter === "direct") && st !== filter) return false;
+        if ((filter === "aligned" || filter === "unload" || filter === "direct") && st !== filter) return false;
+        if ((filter === "live" || filter === "unloaded" || filter === "empty") && liveMap.get(s.name)?.state !== filter) return false;
         if (filter === "unpublished" && s.lastPublished) return false;
         if (filter === "new" && !isNew(s, now) && !freshData(s, now)) return false;
         if (filter === "unlinked" && s.link) return false;
@@ -264,7 +333,7 @@ export default function IvionPage() {
         return [s.name, s.description, s.link?.no, s.link?.name, s.link?.client, ...s.ledger.map((r) => r.name)].some((x) => x && x.toLowerCase().includes(q));
       })
       .sort((a, b) => Number(busy(b)) - Number(busy(a)) || latest(b) - latest(a));
-  }, [sites, filter, client, since, search, now, stageOf]);
+  }, [sites, filter, client, since, search, now, stageOf, liveMap]);
 
   async function post(body: Record<string, unknown>) {
     await authFetch("/api/ivion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -323,6 +392,39 @@ export default function IvionPage() {
 
       {sites.length > 0 && (
         <>
+          {/* Instance: what is live, from IVION's Subscription page. */}
+          <Panel className="mb-5 p-4">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold">Instance</h2>
+              <span className="text-xs text-[var(--muted)]">
+                {usage?.plan || "NavVis IVION"}
+                {usage?.users ? ` · ${usage.users.used} of ${usage.users.total} users` : ""}
+                {usage?.readAt ? ` · sites usage read ${ago(usage.readAt, now)}` : " · sites usage not read yet (SyncHub 0.10)"}
+              </span>
+            </div>
+            <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <Step label="Live sites (bundle loaded)" n={live.live} unit="sites" tone="green" active={filter === "live"} onClick={() => pick("live")} note={`${num(live.livePanos)} panoramas · ${fmtGb(live.liveGb)}`} />
+              <Step label="Unloaded sites (data kept)" n={live.unloaded} unit="sites" tone="amber" active={filter === "unloaded"} onClick={() => pick("unloaded")} note={`${fmtGb(live.unloadedGb)} still stored`} />
+              <Step label="Empty sites" n={live.empty} unit="sites" tone="neutral" active={filter === "empty"} onClick={() => pick("empty")} note="no panoramas, no storage" />
+            </ol>
+            <div className="mt-4 grid gap-4 border-t border-[var(--border)] pt-4 md:grid-cols-2 xl:grid-cols-4">
+              {(usage?.panoramas || inst?.panoramas) && (
+                <Meter label="Panoramas counted" text={`${num((usage?.panoramas || inst!.panoramas!).used)} of ${num((usage?.panoramas || inst!.panoramas!).total)}`} pct={((usage?.panoramas || inst!.panoramas!).used / (usage?.panoramas || inst!.panoramas!).total) * 100} />
+              )}
+              {inst?.storage && <Meter label="Cloud storage" text={`${inst.storage.used} of ${inst.storage.total}`} pct={pctOf(inst.storage.used, inst.storage.total)} />}
+              {usage?.instanceStorage && (
+                <div>
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="text-[var(--muted)]">Instance storage</span>
+                    <span className="num text-xs">{usage.instanceStorage}</span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[var(--faint)]">Data of the loaded sites</p>
+                </div>
+              )}
+              {inst?.balance && <Meter label="Processing balance used" text={`${num(inst.balance.used)} of ${num(inst.balance.total)} units`} pct={(inst.balance.used / inst.balance.total) * 100} warnAt={95} />}
+            </div>
+          </Panel>
+
           {/* The pipeline: each step is a filter. */}
           <Panel className="mb-5 p-4">
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -334,21 +436,14 @@ export default function IvionPage() {
             </div>
             <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
               <Step label="Uploading / validating" n={dCount.uploading + dCount.failed} unit="datasets" tone="amber" active={filter === "uploading"} onClick={() => pick("uploading")} note={dCount.failed ? `${dCount.failed} failed` : undefined} />
-              <Step label="Ready to process" n={dCount.ready} unit="datasets" tone="red" active={filter === "ready"} onClick={() => pick("ready")} />
+              <Step label="Ready for processing" n={dCount.ready} unit="datasets: in no task" tone="red" active={filter === "ready"} onClick={() => pick("ready")} />
               <Step label="Processing" n={dCount.processing} unit="datasets" tone="amber" active={filter === "processing"} onClick={() => pick("processing")} note={runningTasks.length ? `${runningTasks.length} tasks running` : undefined} />
-              <Step label="Processed, not added" n={dCount.processed} unit="datasets" tone="blue" active={filter === "processed"} onClick={() => pick("processed")} />
-              <Step label="Added to dataset mgmt" n={dCount.added} unit="datasets" tone="green" active={filter === "added"} onClick={() => pick("added")} />
+              <Step label="Ready to download & align" n={dCount.processed} unit="processed, not added" tone="blue" active={filter === "processed"} onClick={() => pick("processed")} />
+              <Step label="Ready for alignment" n={dCount.dm} unit="in dataset mgmt, no bundle" tone="blue" active={filter === "dm"} onClick={() => pick("dm")} />
+              <Step label="In a bundle" n={dCount.bundled + dCount.added} unit="datasets" tone="green" active={filter === "bundled"} onClick={() => pick("bundled")} note={dCount.added ? `${dCount.added} not checked yet` : undefined} />
               <Step label="Aligned, ready for CERQA" n={sCount.aligned} unit="sites" tone="blue" active={filter === "aligned"} onClick={() => pick("aligned")} />
-              <Step label="Ready to unload" n={sCount.unload} unit="sites" tone="red" active={filter === "unload"} onClick={() => pick("unload")} />
-              <Step label="Unloaded" n={sCount.unloaded} unit="sites" tone="neutral" active={filter === "unloaded"} onClick={() => pick("unloaded")} note={sCount.direct ? `${sCount.direct} loaded directly` : undefined} />
+              <Step label="Ready to unload" n={sCount.unload} unit="sites" tone="red" active={filter === "unload"} onClick={() => pick("unload")} note={sCount.direct ? `${sCount.direct} loaded directly` : undefined} />
             </ol>
-            {inst && (inst.storage || inst.balance || inst.panoramas) && (
-              <div className="mt-4 grid gap-4 border-t border-[var(--border)] pt-4 md:grid-cols-3">
-                {inst.panoramas && <Meter label="Panoramas loaded" text={`${num(inst.panoramas.used)} of ${num(inst.panoramas.total)}`} pct={(inst.panoramas.used / inst.panoramas.total) * 100} />}
-                {inst.storage && <Meter label="Cloud storage" text={`${inst.storage.used} of ${inst.storage.total}`} pct={pctOf(inst.storage.used, inst.storage.total)} />}
-                {inst.balance && <Meter label="Processing balance used" text={`${num(inst.balance.used)} of ${num(inst.balance.total)} units`} pct={(inst.balance.used / inst.balance.total) * 100} warnAt={95} />}
-              </div>
-            )}
           </Panel>
 
           <div className="mb-5 grid gap-4 xl:grid-cols-2">
@@ -393,7 +488,7 @@ export default function IvionPage() {
               ))}
             </Section>
 
-            <Section title="Waiting: uploaded, not processed" count={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).length} empty="Every upload has been processed.">
+            <Section title="Ready for processing: uploaded, in no task" count={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).length} empty="Every uploaded dataset is in a processing task.">
               <Grouped
                 rows={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
                 id="up"
@@ -403,7 +498,17 @@ export default function IvionPage() {
               />
             </Section>
 
-            <Section title="Waiting: processed, not added" count={dCount.processed} empty="Every processed dataset has been added.">
+            <Section title="Ready for alignment: in dataset management, no bundle" count={dCount.dm} empty="Every dataset in dataset management is in a bundle.">
+              <Grouped
+                rows={recs.filter((x) => x.st === "dm").map(({ s, r }) => ({ s, key: r.key, at: r.addedSeen || r.processedAt, isNew: fresh(r.addedSeen, now), panoramas: r.panoramas || 0 }))}
+                id="dm"
+                open={openGroup}
+                setOpen={setOpenGroup}
+                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
+              />
+            </Section>
+
+            <Section title="Ready to download & align: processed, not added" count={dCount.processed} empty="Every processed dataset has been added.">
               <Grouped
                 rows={recs.filter((x) => x.st === "processed").map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
                 id="wait"
@@ -487,7 +592,7 @@ export default function IvionPage() {
             <div className="hidden grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_8rem_minmax(0,1.3fr)_9rem] gap-4 border-b border-[var(--border)] px-4 py-2.5 text-xs text-[var(--faint)] lg:grid">
               <span>Project</span>
               <span>Data received</span>
-              <span>Latest data</span>
+              <span>In IVION now</span>
               <span>Where it is</span>
               <span>Bundles</span>
             </div>
@@ -525,9 +630,18 @@ export default function IvionPage() {
                       {isNew(s, now) ? <Pill tone="blue">New site</Pill> : freshData(s, now) ? <Pill tone="blue">New data</Pill> : null}
                     </span>
                     <span className="pl-6 text-xs text-[var(--muted)] lg:pl-0">
-                      {s.ledger.length ? `${s.ledger.length} datasets · ${num(pano)} panos · ${fmtGb(size)}` : <span className="text-[var(--faint)]">{s.detail ? "no datasets" : "not read yet"}</span>}
+                      {s.ledger.length ? (
+                        <>
+                          {s.ledger.length} datasets · {num(pano)} panos · {fmtGb(size)}
+                          <span className="block text-[var(--faint)]">latest {last ? day(new Date(last).toISOString()) : "—"}</span>
+                        </>
+                      ) : (
+                        <span className="text-[var(--faint)]">{s.detail ? "no datasets" : "not read yet"}</span>
+                      )}
                     </span>
-                    <span className="pl-6 text-xs text-[var(--muted)] lg:pl-0">{last ? day(new Date(last).toISOString()) : "—"}</span>
+                    <span className="pl-6 text-xs lg:pl-0">
+                      <LiveBadge v={liveMap.get(s.name)} />
+                    </span>
                     <span className="flex flex-wrap gap-1 pl-6 lg:pl-0">
                       {open_.length ? (
                         open_.map(([x, n]) => (
@@ -582,6 +696,25 @@ export default function IvionPage() {
       />
     </PageShell>
   );
+}
+
+function LiveBadge({ v }: { v?: { state: Live; panoramas: number; storage: string } }) {
+  if (!v || v.state === "unknown") return <span className="text-[var(--faint)]">—</span>;
+  if (v.state === "live")
+    return (
+      <span className="flex flex-col gap-0.5">
+        <Pill tone="green">Live</Pill>
+        <span className="num text-[var(--muted)]">{num(v.panoramas)} panos · {v.storage}</span>
+      </span>
+    );
+  if (v.state === "unloaded")
+    return (
+      <span className="flex flex-col gap-0.5">
+        <Pill tone="amber">Unloaded</Pill>
+        <span className="num text-[var(--muted)]">{v.storage} stored</span>
+      </span>
+    );
+  return <Pill tone="neutral">Empty</Pill>;
 }
 
 function latest(s: Site) {
@@ -858,7 +991,7 @@ function SiteDetail({ s, now, stage, onLink, onTick }: { s: Site; now: number; s
     ["A bundle is loaded", loaded(s).length > 0],
     ["Site published after the newest data", !!s.lastPublished && Date.parse(s.lastPublished) >= latestAdded],
     ["Nothing processing", !busy(s)],
-    ["All data added to dataset management", live.every((r) => dStage(r, s) === "added")],
+    ["All data in a bundle", live.every((r) => ["added", "bundled", "earlier"].includes(dStage(r, s)))],
   ];
   const ticks: [keyof Handover, string][] = [
     ["cropped", "Cropped & downloaded"],

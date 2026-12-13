@@ -27,7 +27,11 @@ export type Summary = {
     published: number;
     newToday: number;
     linked: number;
-    stage: { uploading: number; ready: number; processing: number; processed: number; added: number };
+    stage: { uploading: number; ready: number; processing: number; processed: number; dm?: number; added: number };
+    live?: number;
+    unloaded?: number;
+    empty?: number;
+    usageReadAt?: string | null;
     running: { site: string; project?: string; no?: string; task: string; startedAt?: string | null; duration?: string | null; percent?: number | null; datasets?: number }[];
     finishedTasks7d: number;
     loadedBundles: number;
@@ -136,13 +140,14 @@ export function Overview({ sum }: { sum: Summary | null }) {
   const stages: Slice[] = iv
     ? [
         { label: "Uploading", value: iv.stage.uploading, color: "#C98A3A" },
-        { label: "Ready to process", value: iv.stage.ready, color: "var(--red)" },
+        { label: "Ready for processing", value: iv.stage.ready, color: "var(--red)" },
         { label: "Processing", value: iv.stage.processing, color: "var(--amber)" },
-        { label: "Processed, not added", value: iv.stage.processed, color: "var(--accent)" },
-        { label: "In dataset management", value: iv.stage.added, color: "var(--green)" },
+        { label: "Ready to download & align", value: iv.stage.processed, color: "var(--accent)" },
+        { label: "Ready for alignment", value: iv.stage.dm || 0, color: "#8B7CF6" },
+        { label: "In a bundle", value: iv.stage.added, color: "var(--green)" },
       ]
     : [];
-  const waiting = iv ? iv.stage.ready + iv.stage.uploading + iv.stage.processed : 0;
+  const waiting = iv ? iv.stage.ready + iv.stage.uploading + iv.stage.processed + (iv.stage.dm || 0) : 0;
   const tr = tj.trackers;
   const attention = [
     ...teams.noTeamWorking.slice(0, 5).map((p) => ({ key: `t${p.no}`, no: p.no, text: p.name || "", tone: "amber" as const, pill: "No team" })),
@@ -180,16 +185,16 @@ export function Overview({ sum }: { sum: Summary | null }) {
         <Kpi label="Projects in work" value={tj.working} of={tj.total} hint="Awaiting data, in production or on hold" color="var(--accent)" href="/time-tracking" delay={0} />
         <Kpi label="Teams in Teams" value={teams.active} hint={teams.noTeamWorkingCount ? `${teams.noTeamWorkingCount} projects in work without a team` : "Every project in work has a team"} color="var(--green)" href="/time-tracking" delay={60} />
         <Kpi label="Time Trackers complete" value={tr.complete} of={tr.evaluated} hint={`${tr.withIssues} with gaps · ${tr.hours.toLocaleString("en-US")} h logged`} color="var(--amber)" href="/time-tracking" delay={120} />
-        <Kpi label="IVION sites" value={iv?.sites || 0} hint={iv ? `${iv.published} published${iv.newToday ? ` · ${iv.newToday} new today` : ""}` : "Not read yet"} color="#7C8BA1" href="/ivion" delay={180} />
+        <Kpi label="IVION sites" value={iv?.sites || 0} hint={iv ? (iv.live != null && iv.usageReadAt ? `${iv.live} live · ${iv.unloaded} unloaded${iv.newToday ? ` · ${iv.newToday} new today` : ""}` : `${iv.published} published${iv.newToday ? ` · ${iv.newToday} new today` : ""}`) : "Not read yet"} color="#7C8BA1" href="/ivion" delay={180} />
         <Kpi label="Processing in IVION" value={iv?.running.length || 0} hint={iv ? `${iv.finishedTasks7d} tasks finished this week` : undefined} color="var(--amber)" href="/ivion" delay={240} />
-        <Kpi label="Waiting in IVION" value={waiting} hint={iv ? `${iv.stage.ready} ready to process · ${iv.stage.processed} to add` : undefined} color="var(--red)" href="/ivion" delay={300} />
+        <Kpi label="Waiting in IVION" value={waiting} hint={iv ? `${iv.stage.ready} ready for processing · ${iv.stage.processed} to download & align` : undefined} color="var(--red)" href="/ivion" delay={300} />
       </div>
 
       {iv && (
         <section className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <Panel title="IVION pipeline" sub="Every dataset received, by where it is now" href="/ivion">
             <StageBar stages={stages} />
-            <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-5">
+            <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
               {stages.map((s) => (
                 <li key={s.label}>
                   <p className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
