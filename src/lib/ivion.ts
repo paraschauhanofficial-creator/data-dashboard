@@ -169,8 +169,16 @@ export async function saveIvionSites(sitesIn: unknown) {
   await writeJson(FILE, store);
   const added = [...seen].filter((n) => store.sites[n].firstSeen === now);
   if (!initial) {
+    // New sites that cannot be linked to a Tijori project by themselves.
+    let unlinked = new Set<string>();
+    if (added.length) {
+      const tj = await getTijoriStore().catch(() => null);
+      const projects = tj ? tj.projects.map((p) => ({ no: p.no, name: p.name, client: p.client })) : [];
+      unlinked = new Set(added.filter((n) => projects.length && !store.links[n] && !linkSite(store.sites[n], undefined, projects, null)));
+    }
     await notify([
-      ...added.map((n) => ({ kind: "ivion" as const, level: "info" as const, title: `New IVION site: ${n}`, body: store.sites[n].description || undefined, href: "/ivion", key: `iv-site-${n}` })),
+      ...added.map((n) => ({ kind: "ivion" as const, level: "info" as const, title: `New IVION site: ${n}`, body: store.sites[n].description || undefined, href: `/ivion?site=${encodeURIComponent(n)}`, key: `iv-site-${n}` })),
+      ...[...unlinked].map((n) => ({ kind: "ivion" as const, level: "warning" as const, title: `IVION site not linked to a Tijori project: ${n}`, body: "Open it on the IVION page and link it to its project.", href: `/ivion?site=${encodeURIComponent(n)}`, key: `iv-unlinked-${n}` })),
       ...gone.map((n) => ({ kind: "ivion" as const, level: "warning" as const, title: `IVION site removed: ${n}`, href: "/ivion", key: `iv-gone-${n}` })),
     ]);
   }
@@ -549,4 +557,59 @@ export async function buildIvion() {
     usage: store.usage || null,
     projects: projects.map((p) => ({ no: p.no, name: p.name, client: p.client })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// One line per IVION site for other pages (Time Tracking): live or not, and
+// what is waiting. Same rules as the IVION page.
+// ---------------------------------------------------------------------------
+const DONE_T = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
+const keyOf = (n: string) => {
+  const m = (n || "").match(/(\S+)\s+(\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2})/);
+  return m ? `${m[1]}|${m[2]}`.toLowerCase() : (n || "").toLowerCase().trim();
+};
+export type IvSiteSummary = {
+  site: string;
+  live: "live" | "unloaded" | "empty" | "unknown";
+  panoramas: number;
+  storage: string;
+  processing: number; // tasks running
+  uploading: number;
+  ready: number; // uploaded, in no task
+  toDownload: number; // processed, not added
+  toAlign: number; // in dataset management, no bundle
+};
+export function summarizeSite(
+  name: string,
+  detail: IvSiteDetail | undefined,
+  ledger: IvRecord[],
+  usage: IvionStore["usage"] | undefined
+): IvSiteSummary {
+  const u = usage?.sites?.[name];
+  const live = !u ? "unknown" : u.panoramas > 0 ? "live" : /[1-9]/.test(u.storage) ? "unloaded" : "empty";
+  const tasks = detail?.tasks || [];
+  const known = tasks.some((t) => t.datasetNames);
+  const unb = new Set((detail?.unbundledNames || []).map(keyOf));
+  const out: IvSiteSummary = { site: name, live, panoramas: u?.panoramas || 0, storage: u?.storage || "", processing: tasks.filter((t) => t.status && !DONE_T.test(t.status)).length, uploading: 0, ready: 0, toDownload: 0, toAlign: 0 };
+  for (const r of ledger.filter((x) => !x.gone)) {
+    const k = keyOf(r.name);
+    if (r.processedAt || r.status) {
+      if (!(r.status || "").startsWith("ADDED")) out.toDownload++;
+      else if (unb.has(k)) out.toAlign++;
+    } else if (/INCOMPLETE|VALIDAT|UPLOADING|PENDING/.test((r.uploadStatus || "").toUpperCase())) out.uploading++;
+    else if (known ? !tasks.some((t) => (t.datasetNames || []).some((n) => keyOf(n) === k)) : !out.processing) out.ready++;
+  }
+  return out;
+}
+
+// Project number → its IVION sites (for the Time Tracking page).
+export async function ivionByProject() {
+  const data = await buildIvion();
+  const store = await getIvionStore();
+  const map: Record<string, IvSiteSummary[]> = {};
+  for (const s of data.sites) {
+    if (!s.link?.no) continue;
+    (map[s.link.no] ||= []).push(summarizeSite(s.name, store.details[s.name], Object.values(store.ledger?.[s.name] || {}), store.usage));
+  }
+  return map;
 }

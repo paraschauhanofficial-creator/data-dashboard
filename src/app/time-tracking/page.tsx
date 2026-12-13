@@ -449,6 +449,8 @@ export default function TimeTrackingPage() {
   const [teamConfirm, setTeamConfirm] = useState<string | null>(null);
   const [teamJobs, setTeamJobs] = useState<(TeamJobView & { log?: string[] })[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
+  // Each project's IVION sites (live or not, what is waiting).
+  const [ivion, setIvion] = useState<Record<string, IvSum[]>>({});
 
   const load = useCallback(async () => {
     try {
@@ -471,6 +473,27 @@ export default function TimeTrackingPage() {
     const id = setInterval(load, 60_000);
     return () => clearInterval(id);
   }, [load]);
+
+  useEffect(() => {
+    const get = async () => {
+      const res = await authFetch("/api/ivion/projects").catch(() => null);
+      if (res && res.ok) setIvion((await res.json()).projects || {});
+    };
+    get();
+    const id = setInterval(get, 120_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // /time-tracking?project=NO (from the IVION page) shows that project, open.
+  useEffect(() => {
+    const no = new URLSearchParams(window.location.search).get("project");
+    if (!no) return;
+    const t = setTimeout(() => {
+      setSearch(no);
+      setOpen((o) => ({ ...o, [no]: true }));
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
 
   // Any filter change starts the list from the top again.
   const filterKey = [statuses.join(","), onlyIssues, source, client, person, issue, updated, category, sort, search].join("|");
@@ -878,6 +901,7 @@ export default function TimeTrackingPage() {
               <div className="mt-1 text-[11px] text-[var(--faint)]">Projects page: {p.projectStatus}</div>
             )}
             <TeamCell p={p} kids={[]} child={child} />
+            <IvionChip sites={ivion[p.no]} />
           </td>
           <td className="px-3 py-2.5">{teamLine(p)}</td>
           <td className="whitespace-nowrap px-3 py-2.5">
@@ -987,6 +1011,7 @@ export default function TimeTrackingPage() {
           <td className="px-3 py-2.5">
             <StatusPill status={p.status} />
             <TeamCell p={p} kids={kids} />
+            <IvionChip sites={ivion[p.no]} />
           </td>
           <td className="px-3 py-2.5">{teamLine(p)}</td>
           <td className="whitespace-nowrap px-3 py-2.5">
@@ -1107,6 +1132,7 @@ export default function TimeTrackingPage() {
           ) : null}
         </button>
         <TeamCell p={p} kids={[]} child={child} />
+            <IvionChip sites={ivion[p.no]} />
 
         {isOpen && (
           <div className="mt-3 space-y-3">
@@ -1162,6 +1188,7 @@ export default function TimeTrackingPage() {
         </button>
         <div className="px-4 pb-2 empty:hidden">
           <TeamCell p={p} kids={kids} />
+            <IvionChip sites={ivion[p.no]} />
         </div>
         {isOpen && (
           <div className="border-t border-[var(--border)]">
@@ -1599,5 +1626,45 @@ function NoTeamTag() {
     >
       Team not created yet
     </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A project's IVION sites in one line: live or unloaded, and anything
+// processing or waiting. Opens the site on the IVION page.
+
+type IvSum = { site: string; live: string; panoramas: number; storage: string; processing: number; uploading: number; ready: number; toDownload: number; toAlign: number };
+
+function IvionChip({ sites }: { sites?: IvSum[] }) {
+  if (!sites || !sites.length) return null;
+  return (
+    <div className="mt-1 flex flex-col gap-0.5">
+      {sites.map((x) => {
+        const parts = [
+          x.processing ? `${x.processing} processing` : "",
+          x.uploading ? `${x.uploading} uploading` : "",
+          x.ready ? `${x.ready} ready for processing` : "",
+          x.toDownload ? `${x.toDownload} to download & align` : "",
+          x.toAlign ? `${x.toAlign} to align` : "",
+        ].filter(Boolean);
+        const color = x.processing ? "var(--amber)" : x.ready ? "var(--red)" : x.live === "live" ? "var(--green)" : x.live === "unloaded" ? "var(--amber)" : "var(--faint)";
+        const state = x.live === "live" ? `Live · ${x.panoramas.toLocaleString("en-US")} panos` : x.live === "unloaded" ? `Unloaded · ${x.storage}` : x.live === "empty" ? "Empty" : "IVION";
+        return (
+          <a
+            key={x.site}
+            href={`/ivion?site=${encodeURIComponent(x.site)}`}
+            onClick={(e) => e.stopPropagation()}
+            title={`IVION site: ${x.site}`}
+            className="inline-flex max-w-full items-center gap-1.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+          >
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${x.processing ? "animate-pulse" : ""}`} style={{ backgroundColor: color }} />
+            <span className="truncate">
+              IVION: {state}
+              {parts.length ? ` · ${parts.join(" · ")}` : ""}
+            </span>
+          </a>
+        );
+      })}
+    </div>
   );
 }
