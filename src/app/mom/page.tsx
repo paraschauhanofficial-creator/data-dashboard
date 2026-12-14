@@ -266,7 +266,7 @@ export default function MomPage() {
             {dueDay.status === "shared" && (
               <p className="text-sm text-[var(--muted)]">
                 Shared in {s?.postChat.title}
-                {dueDay.byHand ? " (made and posted by hand)" : dueDay.sharedAt ? ` on ${time(dueDay.sharedAt)}` : ""}.
+                {dueDay.byHand ? " (posted by hand)" : dueDay.sharedAt ? ` on ${time(dueDay.sharedAt)}` : ""}.
               </p>
             )}
             <Links day={dueDay} />
@@ -314,7 +314,7 @@ export default function MomPage() {
                       {d.error && <p className="text-sm text-[var(--red)]">{d.error}</p>}
                       {d.status === "shared" && (
                         <p className="text-sm text-[var(--muted)]">
-                          {d.byHand ? "Made and posted by hand." : d.sharedAt ? `Shared on ${time(d.sharedAt)}.` : "Shared."}
+                          {d.byHand ? "Posted by hand." : d.sharedAt ? `Shared on ${time(d.sharedAt)}.` : "Shared."}
                         </p>
                       )}
                       <Links day={d} />
@@ -337,6 +337,7 @@ export default function MomPage() {
                 BIMstream Inc can view and edit. An &quot;anyone with the link can view&quot; link is made too, for people outside BIMstream.
               </p>
               <p className="mt-1 text-[var(--faint)]">
+                It starts when Teams shows &quot;Recap ready: {s.recapChat.title}&quot; for that day, then checks the recap&apos;s date again before reading it.
                 Only the latest meeting is ever made, until the next meeting starts. A day without a MOM is never made later on its own.
               </p>
             </div>

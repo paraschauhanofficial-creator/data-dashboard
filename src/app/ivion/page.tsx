@@ -24,7 +24,7 @@ type Task = { firstSeen?: string | null; name: string; startedAt?: string | null
 type Dataset = { firstSeen?: string | null; capturedAt?: string | null; name: string; status: string; processedAt?: string | null; panoramas?: number; area?: string; size?: string; units?: string };
 type Bundle = { name: string; loaded: boolean | null; datasets?: number; maps?: number; panoramas?: number | null; panoramasTotal?: number | null };
 type Upload = { name: string; status: string; recordedAt?: string | null; panoramas?: number; area?: string; size?: string; firstSeen?: string | null; processed?: boolean };
-type Detail = { id?: string | null; readAt: string; tasks: Task[]; processed: Dataset[]; processedTotal?: number; uploads?: Upload[]; uploadsTotal?: number; bundles?: Bundle[] | null; unbundled?: number; unbundledNames?: string[]; bundleTasks?: string[]; error?: string | null };
+type Detail = { id?: string | null; readAt: string; tasks: Task[]; processed: Dataset[]; processedTotal?: number; uploads?: Upload[]; uploadsTotal?: number; bundles?: Bundle[] | null; unbundled?: number; unbundledNames?: string[]; unbundledLoaded?: Record<string, boolean | null>; bundleTasks?: string[]; error?: string | null };
 type Link = { no: string; name?: string; client?: string; how: "you" | "number" | "dataset" | "code" | "name"; sure: boolean } | null;
 type Rec = {
   key: string;
@@ -218,10 +218,13 @@ export default function IvionPage() {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
-  // Processing tasks: which period to show.
-  const [taskRange, setTaskRange] = useState<"7" | "14" | "30" | "all" | "custom">("7");
-  const [taskFrom, setTaskFrom] = useState("");
-  const [taskTo, setTaskTo] = useState("");
+  // Upload → processing → processed, as three tabs.
+  const [flowTab, setFlowTab] = useState<FlowTab>("uploaded");
+  // Dataset management: tab and period.
+  const [dmTab, setDmTab] = useState<DmTab>("notLoaded");
+  const [dmRange, setDmRange] = useState<"7" | "14" | "30" | "all">("all");
+  // The period shown in the three tabs: 7, 14 or 30 days, or all time.
+  const [taskRange, setTaskRange] = useState<"7" | "14" | "30" | "all">("all");
   const [linking, setLinking] = useState<Site | null>(null);
   const [asked, setAsked] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -314,32 +317,78 @@ export default function IvionPage() {
     [sites]
   );
   const dmTasks = useMemo(() => sites.filter((s) => dmRunning(s).length), [sites]);
-  const doneTasks = useMemo(
-    () =>
-      sites
-        .flatMap((s) =>
-          (s.detail?.tasks || [])
-            .filter((t) => {
-              if (running(t)) return false;
-              const at = Date.parse(t.startedAt || "");
-              if (taskRange === "all") return true;
-              if (!Number.isFinite(at)) return false;
-              if (taskRange === "custom") {
-                const from = taskFrom ? Date.parse(taskFrom + "T00:00:00") : -Infinity;
-                const to = taskTo ? Date.parse(taskTo + "T23:59:59") : Infinity;
-                return at >= from && at <= to;
-              }
-              return now - at < Number(taskRange) * DAY;
-            })
-            .map((t) => ({ s, t }))
-        )
-        .sort((a, b) => (Date.parse(b.t.startedAt || "") || 0) - (Date.parse(a.t.startedAt || "") || 0)),
-    [sites, now, taskRange, taskFrom, taskTo]
+  // Upload → processing → processed. Each tab holds only what is still at
+  // that step: anything that moves on leaves it (and is counted as moved).
+  const inRange = useCallback(
+    (iso?: string | null) => {
+      if (taskRange === "all") return true;
+      const at = Date.parse(iso || "");
+      return Number.isFinite(at) && now - at < Number(taskRange) * DAY;
+    },
+    [taskRange, now]
   );
-  const unloadList = useMemo(
-    () => sites.filter((s) => ["aligned", "unload"].includes(stageOf.get(s.name)!)).sort((a, b) => loadedPanos(b) - loadedPanos(a)),
-    [sites, stageOf]
-  );
+  const flow = useMemo(() => {
+    const uploaded = recs.filter((x) => (x.st === "uploading" || x.st === "failed") && inRange(x.r.recordedAt || x.r.firstSeen));
+    const ready = recs.filter((x) => x.st === "ready" && inRange(x.r.recordedAt || x.r.firstSeen));
+    const processed = recs.filter((x) => x.st === "processed" && inRange(x.r.processedAt));
+    const day = (iso?: string | null) => !!iso && now - Date.parse(iso) < DAY;
+    const later = (st: DStage) => !["uploading", "failed"].includes(st);
+    const taskOf = (s: Site, r: Rec) => (s.detail?.tasks || []).find((t) => inList(t.datasetNames, r));
+    return {
+      uploaded,
+      ready,
+      processed,
+      // Moved on in the last 24 hours.
+      upDone: recs.filter((x) => later(x.st) && day(x.r.uploadedSeen)).length,
+      toTask: recs.filter((x) => !["uploading", "failed", "ready"].includes(x.st) && day(taskOf(x.s, x.r)?.startedAt)).length,
+      toDm: recs.filter((x) => ["dm", "bundled", "added"].includes(x.st) && day(x.r.addedSeen)).length,
+    };
+  }, [recs, now, inRange]);
+
+  // Finished processing tasks in the period, by the day they finished
+  // (newest processed dataset, else start + duration, else start).
+  const history = useMemo(() => {
+    const inPeriod = (at: number) => taskRange === "all" || (Number.isFinite(at) && now - at < Number(taskRange) * DAY);
+    const doneAt = (s: Site, t: Task) => {
+      const ps = s.ledger.filter((r) => r.processedAt && inList(t.datasetNames, r)).map((r) => Date.parse(r.processedAt!));
+      if (ps.length) return Math.max(...ps);
+      const st = Date.parse(t.startedAt || "");
+      return st;
+    };
+    const items = sites
+      .flatMap((s) => (s.detail?.tasks || []).filter((t) => !running(t)).map((t) => ({ s, t, at: doneAt(s, t) })))
+      .filter((x) => inPeriod(x.at))
+      .sort((a, b) => (b.at || 0) - (a.at || 0));
+    const days = new Map<string, typeof items>();
+    for (const x of items) {
+      const k = Number.isFinite(x.at) ? new Date(x.at).toDateString() : "Unknown date";
+      days.set(k, [...(days.get(k) || []), x]);
+    }
+    return { count: items.length, days: [...days.entries()] };
+  }, [sites, now, taskRange]);
+
+  // Dataset management, step by step: scans not loaded → scans loaded (no
+  // bundle) → in a bundle that is not loaded → bundle loaded (live).
+  const dm = useMemo(() => {
+    const inR = (iso?: string | null) => dmRange === "all" || (!!iso && now - Date.parse(iso) < Number(dmRange) * DAY);
+    const scansLoaded = (s: Site, r: Rec): boolean | null => {
+      const m = s.detail?.unbundledLoaded;
+      if (!m) return null;
+      for (const [n, v] of Object.entries(m)) if (scanKey(n) === r.key.toLowerCase() || scanKey(n) === scanKey(r.name)) return v;
+      return null;
+    };
+    const inDm = recs.filter((x) => x.st === "dm" && inR(x.r.addedSeen || x.r.processedAt)).map((x) => ({ ...x, loaded: scansLoaded(x.s, x.r) }));
+    const notLoaded = inDm.filter((x) => x.loaded !== true);
+    const loadedNoBundle = inDm.filter((x) => x.loaded === true);
+    const done = (s: Site) => !!(s.handover?.cropped && s.handover?.cerqa && s.handover?.nas);
+    // Sites with bundles but none loaded; finished ones (unloaded after the
+    // handover) are counted apart, not listed as waiting.
+    const unloadedSites = sites.filter((s) => (s.detail?.bundles || []).length && !loaded(s).length);
+    const bundleNotLoaded = unloadedSites.filter((s) => !done(s));
+    const finished = unloadedSites.filter(done).length;
+    const live = sites.filter((s) => loaded(s).length).sort((a, b) => loadedPanos(b) - loadedPanos(a));
+    return { notLoaded, loadedNoBundle, bundleNotLoaded, finished, live };
+  }, [recs, sites, now, dmRange]);
   const newSites = useMemo(() => sites.filter((s) => isNew(s, now)), [sites, now]);
 
   const shown = useMemo(() => {
@@ -477,83 +526,192 @@ export default function IvionPage() {
           {/* Processing now: the live part of the page. */}
           <ProcessingNow runningTasks={runningTasks} dmTasks={dmTasks} now={now} />
 
-          <div className="mb-5 grid gap-4 xl:grid-cols-2">
-            <Section tone="red" title="Ready for processing" sub="Uploaded and complete, but in no processing task" count={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).length} empty="Every uploaded dataset is in a processing task.">
-              <Grouped
-                rows={recs.filter((x) => ["uploading", "failed", "ready"].includes(x.st)).map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
-                id="up"
-                open={openGroup}
-                setOpen={setOpenGroup}
-                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
-              />
-            </Section>
-
-            <Section
-              tone="blue"
-              title={`Processing tasks (${taskRange === "all" ? "all time" : taskRange === "custom" ? "custom dates" : `${taskRange} days`})`}
-              sub="Finished tasks; open one to see its datasets"
-              count={doneTasks.length}
-              empty="No processing task finished in this period."
-              action={
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select value={taskRange} onChange={(e) => setTaskRange(e.target.value as typeof taskRange)} aria-label="Period" className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)]">
-                    <option value="7">Last 7 days</option>
-                    <option value="14">Last 14 days</option>
-                    <option value="30">Last 30 days</option>
-                    <option value="all">All time</option>
-                    <option value="custom">Custom…</option>
-                  </select>
-                  {taskRange === "custom" && (
-                    <>
-                      <input type="date" value={taskFrom} onChange={(e) => setTaskFrom(e.target.value)} aria-label="From" className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)] [color-scheme:dark]" />
-                      <span className="text-xs text-[var(--faint)]">to</span>
-                      <input type="date" value={taskTo} onChange={(e) => setTaskTo(e.target.value)} aria-label="To" className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--text)] [color-scheme:dark]" />
-                    </>
+          {/* Upload → processing → processed: the first stretch of the pipeline. */}
+          <Panel className="relative mb-5 overflow-hidden p-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-2 pt-3">
+              <div>
+                <h2 className="text-sm font-semibold">From upload to processed</h2>
+                <p className="mt-0.5 text-xs text-[var(--faint)]">Only what is still at each step: anything that moves on to the next step leaves its tab</p>
+              </div>
+              <PeriodPick value={taskRange} onChange={setTaskRange} />
+            </div>
+            <FlowTabs
+              tab={flowTab}
+              setTab={setFlowTab}
+              steps={[
+                { id: "uploaded", label: "Uploaded", n: flow.uploaded.length, note: flow.uploaded.length ? "still uploading or validating" : "every upload is complete" },
+                { id: "ready", label: "Ready for processing", n: flow.ready.length, note: flow.ready.length ? "complete, in no processing task" : "nothing waiting for a task" },
+                { id: "processed", label: "Processed", n: flow.processed.length, note: flow.processed.length ? "not in dataset management yet" : "all moved to dataset management" },
+              ]}
+            />
+            <div role="tabpanel" className="max-h-[32rem] divide-y divide-[var(--border)] overflow-y-auto">
+              {flowTab === "uploaded" && (
+                <>
+                  <Moved n={flow.upDone} text="finished uploading and moved to Ready for processing" />
+                  {flow.uploaded.length ? (
+                    <Grouped
+                      rows={flow.uploaded.map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
+                      id="up"
+                      open={openGroup}
+                      setOpen={setOpenGroup}
+                      render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
+                    />
+                  ) : (
+                    <p className="px-4 py-6 text-sm text-[var(--faint)]">Every upload is complete.</p>
                   )}
-                </div>
-              }
-            >
-              {doneTasks.map(({ s, t }) => (
-                <TaskRow key={s.name + t.name} s={s} t={t} now={now} open={openGroup === `task:${s.name}:${t.name}`} onToggle={() => setOpenGroup(openGroup === `task:${s.name}:${t.name}` ? null : `task:${s.name}:${t.name}`)} />
-              ))}
-            </Section>
+                </>
+              )}
+              {flowTab === "ready" && (
+                <>
+                  <Moved n={flow.toTask} text="went into a processing task" />
+                  {flow.ready.length ? (
+                    <Grouped
+                      rows={flow.ready.map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
+                      id="ready"
+                      open={openGroup}
+                      setOpen={setOpenGroup}
+                      render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
+                    />
+                  ) : (
+                    <p className="px-4 py-6 text-sm text-[var(--faint)]">Every uploaded dataset is in a processing task.</p>
+                  )}
+                </>
+              )}
+              {flowTab === "processed" && (
+                <>
+                  <Moved n={flow.toDm} text="moved to dataset management" />
+                  <SubHead title={`Waiting for dataset management · ${flow.processed.length}`} note="Processed, not added yet" />
+                  {flow.processed.length ? (
+                    <Grouped
+                      rows={flow.processed.map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
+                      id="done"
+                      open={openGroup}
+                      setOpen={setOpenGroup}
+                      render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
+                    />
+                  ) : (
+                    <p className="px-4 py-6 text-sm text-[var(--faint)]">Every processed dataset is in dataset management.</p>
+                  )}
+                  <SubHead title={`Processed by date · ${history.count} task${history.count === 1 ? "" : "s"}`} note={taskRange === "all" ? "All time" : `Last ${taskRange} days`} />
+                  {history.count ? (
+                    history.days.map(([d, list]) => (
+                      <div key={d}>
+                        <div className="flex items-baseline justify-between gap-3 px-4 pb-1 pt-3">
+                          <span className="text-xs font-semibold text-[var(--text)]">
+                            {d === "Unknown date" ? d : new Date(d).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
+                          </span>
+                          <span className="text-xs text-[var(--faint)]">
+                            {list.length} task{list.length === 1 ? "" : "s"} · {list.reduce((a, x) => a + (x.t.datasets ?? x.t.datasetNames?.length ?? 0), 0)} datasets
+                          </span>
+                        </div>
+                        {list.map(({ s, t }) => (
+                          <TaskRow key={s.name + t.name} s={s} t={t} now={now} open={openGroup === `task:${s.name}:${t.name}`} onToggle={() => setOpenGroup(openGroup === `task:${s.name}:${t.name}` ? null : `task:${s.name}:${t.name}`)} />
+                        ))}
+                      </div>
+                    ))
+                  ) : (
+                    <p className="px-4 py-6 text-sm text-[var(--faint)]">No processing task finished in this period.</p>
+                  )}
+                </>
+              )}
+            </div>
+          </Panel>
 
-            <Section tone="violet" title="Ready to download & align" sub="Processed, not added to dataset management yet" count={dCount.processed} empty="Every processed dataset has been added.">
-              <Grouped
-                rows={recs.filter((x) => x.st === "processed").map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
-                id="wait"
-                open={openGroup}
-                setOpen={setOpenGroup}
-                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
-              />
-            </Section>
-
-            <Section tone="violet" title="Ready for alignment" sub="In dataset management, not in a bundle yet" count={dCount.dm} empty="Every dataset in dataset management is in a bundle.">
-              <Grouped
-                rows={recs.filter((x) => x.st === "dm").map(({ s, r }) => ({ s, key: r.key, at: r.addedSeen || r.processedAt, isNew: fresh(r.addedSeen, now), panoramas: r.panoramas || 0 }))}
-                id="dm"
-                open={openGroup}
-                setOpen={setOpenGroup}
-                render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
-              />
-            </Section>
-
-            <Section tone="green" title="Loaded bundles: aligned, waiting to unload" sub="Biggest panorama users first" count={unloadList.length} empty="No aligned site has a loaded bundle.">
-              {unloadList.map((s) => {
-                const h = s.handover || {};
-                const done = [h.cropped, h.cerqa, h.nas].filter(Boolean).length;
-                return (
-                  <Row
-                    key={s.name}
-                    s={s}
-                    line={`${loaded(s).length} bundle${loaded(s).length === 1 ? "" : "s"} loaded · ${num(loadedPanos(s))} panoramas`}
-                    right={stageOf.get(s.name) === "unload" ? <Pill tone="red">Ready to unload</Pill> : <Pill tone="neutral">{done} of 3 done</Pill>}
-                    sub={["Cropped & downloaded", "CERQA tour live", "Backed up on NAS"].filter((_, i) => ![h.cropped, h.cerqa, h.nas][i]).map((x) => `waiting: ${x}`).join(" · ") || "all steps done, unload it in IVION"}
+          {/* Dataset management: from added to live. */}
+          <Panel className="relative mb-5 overflow-hidden p-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-2 pt-3">
+              <div>
+                <h2 className="text-sm font-semibold">Dataset management</h2>
+                <p className="mt-0.5 text-xs text-[var(--faint)]">From added to live: scans loaded, bundled, bundle loaded. Anything that moves on leaves its tab</p>
+              </div>
+              <PeriodPick value={dmRange} onChange={setDmRange} />
+            </div>
+            <StepTabs
+              tab={dmTab}
+              setTab={(t) => setDmTab(t as DmTab)}
+              cols={4}
+              steps={[
+                { id: "notLoaded", label: "Added, scans not loaded", n: dm.notLoaded.length, note: dm.notLoaded.length ? "datasets in dataset management" : "every added scan is loaded", tone: TONE.amber },
+                { id: "loadedNoBundle", label: "Scans loaded, no bundle", n: dm.loadedNoBundle.length, note: dm.loadedNoBundle.length ? "ready for a bundle and alignment" : "every loaded scan is in a bundle", tone: TONE.violet },
+                { id: "bundleNotLoaded", label: "Bundle not loaded", n: dm.bundleNotLoaded.length, note: dm.finished ? `sites · ${dm.finished} more finished and unloaded` : "sites with a bundle, none loaded", tone: TONE.red },
+                { id: "live", label: "Bundle loaded", n: dm.live.length, note: `sites · ${num(live.livePanos)} panoramas live`, tone: TONE.green },
+              ]}
+            />
+            <div role="tabpanel" className="max-h-[32rem] divide-y divide-[var(--border)] overflow-y-auto">
+              {(dmTab === "notLoaded" || dmTab === "loadedNoBundle") &&
+                ((dmTab === "notLoaded" ? dm.notLoaded : dm.loadedNoBundle).length ? (
+                  <Grouped
+                    rows={(dmTab === "notLoaded" ? dm.notLoaded : dm.loadedNoBundle).map(({ s, r }) => ({ s, key: r.key, at: r.addedSeen || r.processedAt, isNew: fresh(r.addedSeen, now), panoramas: r.panoramas || 0 }))}
+                    id={dmTab}
+                    open={openGroup}
+                    setOpen={setOpenGroup}
+                    extra={dmTab === "notLoaded" ? (rows) => (rows.some((g) => g.s.detail?.unbundledLoaded == null) ? "scan loading read on the next round" : "") : undefined}
+                    render={(g) => {
+                      const r = g.s.ledger.find((x) => x.key === g.key)!;
+                      const l = dmTab === "loadedNoBundle";
+                      return (
+                        <DatasetLine name={r.name} isNew={fresh(r.addedSeen, now)} pill={<Pill tone={l ? "blue" : "amber"}>{l ? "Scans loaded" : "Scans not loaded"}</Pill>}>
+                          processed {when(r.processedAt)}
+                          {r.addedSeen ? ` · added ${when(r.addedSeen)}` : ""}
+                          {r.panoramas ? ` · ${r.panoramas} panoramas` : ""}
+                          {r.size ? ` · ${r.size}` : ""}
+                        </DatasetLine>
+                      );
+                    }}
                   />
-                );
-              })}
-            </Section>
+                ) : (
+                  <p className="px-4 py-6 text-sm text-[var(--faint)]">{dmTab === "notLoaded" ? "Every dataset in dataset management has its scans loaded." : "Every loaded scan is in a bundle."}</p>
+                ))}
+              {dmTab === "bundleNotLoaded" &&
+                (dm.bundleNotLoaded.length ? (
+                  dm.bundleNotLoaded.map((s) => {
+                    const b = s.detail?.bundles || [];
+                    const v = liveMap.get(s.name);
+                    return (
+                      <Row
+                        key={s.name}
+                        s={s}
+                        line={b.map((x) => `${x.name}${x.datasets ? ` (${x.datasets} datasets)` : ""}`).join(" · ")}
+                        right={<Pill tone="red">{b.length} bundle{b.length === 1 ? "" : "s"} not loaded</Pill>}
+                        sub={v?.state === "unloaded" ? `Not live · ${v.storage} of data kept` : v?.state === "empty" ? "Not live · no data stored" : "Not live"}
+                      />
+                    );
+                  })
+                ) : (
+                  <p className="px-4 py-6 text-sm text-[var(--faint)]">No site is waiting with an unloaded bundle.</p>
+                ))}
+              {dmTab === "live" &&
+                (dm.live.length ? (
+                  dm.live.map((s) => {
+                    const h = s.handover || {};
+                    const doneN = [h.cropped, h.cerqa, h.nas].filter(Boolean).length;
+                    const v = liveMap.get(s.name);
+                    const st = stageOf.get(s.name);
+                    return (
+                      <Row
+                        key={s.name}
+                        s={s}
+                        line={`${loaded(s).length} bundle${loaded(s).length === 1 ? "" : "s"} loaded · ${num(loadedPanos(s))} panoramas${v?.state === "live" ? ` · live on the Subscription page (${num(v.panoramas)} panos, ${v.storage})` : ""}${s.lastPublished ? ` · published ${day(s.lastPublished)}` : " · not published"}`}
+                        right={
+                          st === "unload" ? (
+                            <Pill tone="red">Ready to unload</Pill>
+                          ) : st === "aligned" ? (
+                            <Pill tone="green">{doneN} of 3 handover steps</Pill>
+                          ) : (
+                            <Pill tone="amber">Still working</Pill>
+                          )
+                        }
+                        sub={["Cropped & downloaded", "CERQA tour live", "Backed up on NAS"].filter((_, i) => ![h.cropped, h.cerqa, h.nas][i]).map((x) => `waiting: ${x}`).join(" · ") || "all handover steps done: unload it in IVION to free panoramas"}
+                      />
+                    );
+                  })
+                ) : (
+                  <p className="px-4 py-6 text-sm text-[var(--faint)]">No bundle is loaded.</p>
+                ))}
+            </div>
+          </Panel>
 
+          <div className="mb-5 grid gap-4 xl:grid-cols-2">
             <Section tone="pink" title="Not linked to a Tijori project" sub="Link each one so both pages show the same project" count={k.unlinked} empty="Every IVION site is linked to a Tijori project.">
               {sites
                 .filter((s) => !s.link)
@@ -890,10 +1048,131 @@ function Section({ title, count, empty, children, tone = "slate", sub, wide, act
   );
 }
 
+type FlowTab = "uploaded" | "ready" | "processed";
+type DmTab = "notLoaded" | "loadedNoBundle" | "bundleNotLoaded" | "live";
+
+function PeriodPick({ value, onChange }: { value: "7" | "14" | "30" | "all"; onChange: (v: "7" | "14" | "30" | "all") => void }) {
+  return (
+    <div role="group" aria-label="Period" className="flex rounded-lg border border-[var(--border)] p-0.5">
+      {(["7", "14", "30", "all"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={value === v}
+          onClick={() => onChange(v)}
+          className={`rounded-md px-2.5 py-1 text-xs transition-colors ${value === v ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--text)]"}`}
+        >
+          {v === "all" ? "All time" : `${v} days`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Steps as tabs, read left to right like a timeline.
+function StepTabs({ tab, setTab, steps, cols = 3 }: { tab: string; setTab: (t: string) => void; steps: { id: string; label: string; n: number; note: string; tone: string }[]; cols?: 3 | 4 }) {
+  return (
+    <div role="tablist" className={`grid grid-cols-1 border-y border-[var(--border)] ${cols === 4 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
+      {steps.map((st, i) => {
+        const on = tab === st.id;
+        const c = st.tone;
+        return (
+          <button
+            key={st.id}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => setTab(st.id)}
+            className={`relative flex items-center gap-3 px-4 py-3 text-left transition-colors ${i ? "sm:border-l sm:border-[var(--border)]" : ""} ${on ? "" : "hover:bg-[var(--surface-2)]"}`}
+            style={on ? { background: `color-mix(in srgb, ${c} 10%, transparent)` } : undefined}
+          >
+            <span className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold" style={on ? { backgroundColor: c, color: "#0B1017" } : { color: c, boxShadow: `inset 0 0 0 1.5px ${c}` }}>
+              {i + 1}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className={`block text-sm ${on ? "font-semibold text-[var(--text)]" : "text-[var(--muted)]"}`}>{st.label}</span>
+              <span className="block truncate text-xs text-[var(--faint)]">{st.note}</span>
+            </span>
+            <span className="num text-2xl font-semibold leading-none" style={{ color: st.n ? c : "var(--faint)" }}>
+              {st.n}
+            </span>
+            {i < steps.length - 1 && <ChevronRight size={16} aria-hidden className="absolute -right-2 top-1/2 z-10 hidden -translate-y-1/2 rounded-full bg-[var(--surface)] text-[var(--faint)] sm:block" />}
+            {on && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px]" style={{ backgroundColor: c }} />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+const FLOW_TONE: Record<FlowTab, string> = { uploaded: TONE.slate, ready: TONE.red, processed: TONE.violet };
+
+// The three steps as tabs, read left to right like a timeline.
+function FlowTabs({ tab, setTab, steps }: { tab: FlowTab; setTab: (t: FlowTab) => void; steps: { id: FlowTab; label: string; n: number; note: string }[] }) {
+  return (
+    <div role="tablist" aria-label="Upload to processed" className="grid grid-cols-1 border-y border-[var(--border)] sm:grid-cols-3">
+      {steps.map((st, i) => {
+        const on = tab === st.id;
+        const c = FLOW_TONE[st.id];
+        return (
+          <button
+            key={st.id}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => setTab(st.id)}
+            className={`relative flex items-center gap-3 px-4 py-3 text-left transition-colors ${i ? "sm:border-l sm:border-[var(--border)]" : ""} ${on ? "" : "hover:bg-[var(--surface-2)]"}`}
+            style={on ? { background: `color-mix(in srgb, ${c} 10%, transparent)` } : undefined}
+          >
+            <span
+              className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+              style={on ? { backgroundColor: c, color: "#0B1017" } : { color: c, boxShadow: `inset 0 0 0 1.5px ${c}` }}
+            >
+              {i + 1}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className={`block text-sm ${on ? "font-semibold text-[var(--text)]" : "text-[var(--muted)]"}`}>{st.label}</span>
+              <span className="block truncate text-xs text-[var(--faint)]">{st.note}</span>
+            </span>
+            <span className="num text-2xl font-semibold leading-none" style={{ color: st.n ? c : "var(--faint)" }}>
+              {st.n}
+            </span>
+            {i < steps.length - 1 && (
+              <ChevronRight size={16} aria-hidden className="absolute -right-2 top-1/2 z-10 hidden -translate-y-1/2 rounded-full bg-[var(--surface)] text-[var(--faint)] sm:block" />
+            )}
+            {on && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px]" style={{ backgroundColor: c }} />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// What left this step in the last 24 hours.
+function Moved({ n, text }: { n: number; text: string }) {
+  if (!n) return null;
+  return (
+    <div className="flex items-center gap-2 bg-[var(--green)]/10 px-4 py-2 text-xs text-[var(--green)]">
+      <Check size={14} className="shrink-0" />
+      <span>
+        <span className="num font-semibold">{n}</span> dataset{n === 1 ? "" : "s"} {text} in the last 24 h
+      </span>
+    </div>
+  );
+}
+
+function SubHead({ title, note }: { title: string; note?: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 bg-[var(--surface-2)]/50 px-4 py-2">
+      <span className="text-xs font-medium text-[var(--muted)]">{title}</span>
+      {note && <span className="text-xs text-[var(--faint)]">{note}</span>}
+    </div>
+  );
+}
+
 type GRow = { s: Site; key: string; at?: string | null; isNew: boolean; panoramas: number };
 
 // Datasets grouped by project: one line per project, opened to list them.
-function Grouped({ rows, id, open, setOpen, render }: { rows: GRow[]; id: string; open: string | null; setOpen: (v: string | null) => void; render: (r: GRow) => React.ReactNode }) {
+function Grouped({ rows, id, open, setOpen, render, extra }: { rows: GRow[]; id: string; open: string | null; setOpen: (v: string | null) => void; render: (r: GRow) => React.ReactNode; extra?: (rows: GRow[]) => string }) {
   const groups = new Map<string, { s: Site; rows: GRow[]; latest: number }>();
   for (const r of rows) {
     const g = groups.get(r.s.name) || { s: r.s, rows: [], latest: 0 };
@@ -923,6 +1202,7 @@ function Grouped({ rows, id, open, setOpen, render }: { rows: GRow[]; id: string
               <p className="mt-0.5 pl-5 text-xs text-[var(--muted)]">
                 {g.rows.length} dataset{g.rows.length === 1 ? "" : "s"}
                 {pano ? ` · ${num(pano)} panoramas` : ""}
+                {extra && extra(g.rows) ? <span className="text-[var(--faint)]"> · {extra(g.rows)}</span> : null}
                 {nNew ? <span className="ml-2 text-[var(--accent)]">{nNew} new</span> : null}
               </p>
             </button>

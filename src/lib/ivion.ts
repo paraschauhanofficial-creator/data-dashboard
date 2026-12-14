@@ -59,6 +59,8 @@ export type IvSiteDetail = {
   bundles?: IvBundle[] | null; // null: not read
   unbundled?: number;
   unbundledNames?: string[]; // in dataset management, not in a bundle yet
+  // Of those: scans loaded (IVION shows "Unload") or not ("Load"); missing: not read.
+  unbundledLoaded?: Record<string, boolean | null>;
   bundleTasks?: string[];
   error?: string | null;
 };
@@ -287,6 +289,15 @@ export async function saveIvionSite(d: Record<string, unknown>) {
     bundles,
     unbundled: Array.isArray(d.bundles) ? num(d.unbundled) ?? 0 : prev?.unbundled,
     unbundledNames: Array.isArray(d.bundles) ? (Array.isArray(d.unbundledNames) ? (d.unbundledNames as unknown[]).slice(0, 200).map((x) => String(x).slice(0, 300)) : undefined) : prev?.unbundledNames,
+    unbundledLoaded: Array.isArray(d.bundles)
+      ? d.unbundledLoaded && typeof d.unbundledLoaded === "object"
+        ? Object.fromEntries(
+            Object.entries(d.unbundledLoaded as Record<string, unknown>)
+              .slice(0, 200)
+              .map(([k, v]) => [String(k).slice(0, 300), v === true ? true : v === false ? false : null])
+          )
+        : undefined
+      : prev?.unbundledLoaded,
     bundleTasks: Array.isArray(d.bundleTasks) ? (d.bundleTasks as unknown[]).slice(0, 30).map((x) => String(x).slice(0, 200)) : prev?.bundleTasks || [],
     error: str(d.error, 200) ?? null,
   };

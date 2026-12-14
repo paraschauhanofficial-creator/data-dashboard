@@ -15,7 +15,8 @@ const pretty = (d: string) =>
 
 // SyncHub reports on the MOM it is making.
 //  kind: "step"     still working (step)
-//        "waiting"  no recap yet: try again later (releases the run)
+//        "waiting"  no recap yet: try again later (releases the run);
+//                   with attention: true it needs a person (sign in to Teams)
 //        "account"  this Chrome profile is not the MOM account (releases it)
 //        "manual"   the MOM file already exists but SyncHub did not make it
 //        "built"    file in OneDrive with its links, not posted yet
@@ -86,13 +87,28 @@ export async function POST(req: Request) {
   await saveMomStore(s);
 
   const file = (day.fileName || "MOM").replace(/\.docx$/, "");
+  // Waiting on something only a person can do (sign in to Teams): say it once.
+  if (kind === "waiting" && b.attention === true) {
+    await notify([
+      {
+        kind: "mom",
+        level: "warning",
+        title: `MOM for ${pretty(date)} is waiting for you`,
+        body: day.step,
+        href: "/mom",
+        key: `mom-attention-${date}-${(day.step || "").slice(0, 40)}`,
+      },
+    ]);
+  }
   if (kind === "shared" && b.byHand === true) {
     await notify([
       {
         kind: "mom",
         level: "info",
         title: `${file} is shared in ${s.settings.postChat.title}`,
-        body: `It was made and posted by hand for the ${pretty(date)} meeting; SyncHub found it and recorded it.`,
+        body: day.momNo
+          ? `SyncHub made it for the ${pretty(date)} meeting, but it was posted by hand before SyncHub could; it was not posted twice.`
+          : `It was made and posted by hand for the ${pretty(date)} meeting; SyncHub found it and recorded it.`,
         href: "/mom",
         key: `mom-shared-${date}`,
       },
