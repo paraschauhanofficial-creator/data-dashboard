@@ -162,15 +162,21 @@ export default function MomPage() {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 
+  // A refresh that fails (offline, server restarting) keeps what is shown;
+  // the next one, 20 seconds later, tries again.
   const load = useCallback(async () => {
-    const r = await authFetch("/api/mom");
-    if (!r) return;
-    if (!r.ok) {
-      setError(`Could not load (${r.status})`);
-      return;
+    try {
+      const r = await authFetch("/api/mom");
+      if (!r) return;
+      if (!r.ok) {
+        setError(`Could not load (${r.status})`);
+        return;
+      }
+      setData(await r.json());
+      setError(null);
+    } catch {
+      // Network hiccup: keep the last data.
     }
-    setData(await r.json());
-    setError(null);
   }, []);
 
   useEffect(() => {
@@ -188,6 +194,8 @@ export default function MomPage() {
         setError(j.error || `Failed (${r.status})`);
       } else setError(null);
       await load();
+    } catch {
+      setError("Could not reach the dashboard. Check the connection and try again.");
     } finally {
       setBusy(false);
     }
