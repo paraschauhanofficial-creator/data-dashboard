@@ -16,6 +16,7 @@ const TABS = [
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },
+  { href: "/mom", label: "MOM" },
   { href: "/time-tracking", label: "Time Tracking" },
   { href: "/synchub", label: "SyncHub" },
 ];
@@ -34,6 +35,7 @@ const KIND_LABEL: Record<string, string> = {
   "teams-create": "Team creation",
   "teams-post": "Teams post",
   sync: "Sync",
+  mom: "MOM",
 };
 
 // When it happened: "5 min ago" today, otherwise its date and time.
@@ -199,13 +201,14 @@ function ProcessMenu({ processes }: { processes: Process[] }) {
 }
 
 type BellProps = ReturnType<typeof useNotifications>;
-type Filter = "all" | "attention" | "ivion" | "tijori" | "process" | "synchub";
+type Filter = "all" | "attention" | "ivion" | "tijori" | "process" | "mom" | "synchub";
 const FILTERS: [Filter, string][] = [
   ["all", "All"],
   ["attention", "Needs you"],
   ["ivion", "IVION"],
   ["tijori", "Projects"],
   ["process", "Processes"],
+  ["mom", "MOM"],
   ["synchub", "SyncHub"],
 ];
 const inFilter = (f: Filter, kind: string, level: string) =>
@@ -214,6 +217,7 @@ const inFilter = (f: Filter, kind: string, level: string) =>
   (f === "ivion" && kind === "ivion") ||
   (f === "tijori" && kind === "tijori") ||
   (f === "process" && ["teams-create", "teams-post", "sync"].includes(kind)) ||
+  (f === "mom" && kind === "mom") ||
   (f === "synchub" && kind === "synchub");
 
 function BellMenu({ notes, alerts, unread, urgent, seenAt, markAllRead }: BellProps) {

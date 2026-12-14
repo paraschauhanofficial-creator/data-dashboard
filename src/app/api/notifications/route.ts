@@ -5,6 +5,7 @@ import { getIvionStore } from "@/lib/ivion";
 import { getJobs } from "@/lib/teams-create-store";
 import { getJob as getPostJob } from "@/lib/teams-post-store";
 import { SYNCHUB_VERSION } from "@/lib/synchub-package";
+import { getMomStore, CLAIM_MS } from "@/lib/mom-store";
 
 export const dynamic = "force-dynamic";
 
@@ -27,12 +28,13 @@ export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
   const now = Date.now();
-  const [notes, presence, ivion, jobs, post] = await Promise.all([
+  const [notes, presence, ivion, jobs, post, mom] = await Promise.all([
     getNotes(),
     getPresence(),
     getIvionStore().catch(() => null),
     getJobs().catch(() => []),
     getPostJob().catch(() => null),
+    getMomStore().catch(() => null),
   ]);
 
   const alerts: Alert[] = [];
@@ -71,5 +73,9 @@ export async function GET(req: Request) {
   if (post && (post.status === "queued" || post.status === "posting"))
     processes.push({ id: `tp-${post.id}`, kind: "teams-post", title: "Posting the report on Teams", step: post.status === "queued" ? "Waiting for SyncHub" : "Typing the post in Teams", href: "/time-tracking" });
 
+  for (const d of Object.values(mom?.days || {})) {
+    if (d.status === "working" && d.claimedAt && now - Date.parse(d.claimedAt) < CLAIM_MS)
+      processes.push({ id: `mom-${d.date}`, kind: "mom", title: `Making ${(d.fileName || "the MOM").replace(/\.docx$/, "")}`, step: d.step || "Reading the recap", href: "/mom" });
+  }
   return NextResponse.json({ notes: notes.slice(-150).reverse(), alerts, processes, now: new Date(now).toISOString() });
 }

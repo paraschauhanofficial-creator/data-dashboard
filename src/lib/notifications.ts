@@ -5,7 +5,7 @@ import { readJson, writeJson } from "@/lib/synchub-store";
 // navbar bell reads it. Live states (SyncHub offline, update available,
 // something running) are not stored: /api/notifications works them out.
 
-export type NoteKind = "ivion" | "tijori" | "synchub" | "teams-create" | "teams-post" | "sync";
+export type NoteKind = "ivion" | "tijori" | "synchub" | "teams-create" | "teams-post" | "sync" | "mom";
 export type NoteLevel = "info" | "success" | "warning" | "error";
 export type Note = {
   id: string;
