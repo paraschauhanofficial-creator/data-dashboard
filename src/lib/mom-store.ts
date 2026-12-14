@@ -47,6 +47,7 @@ export type MomDay = {
   error?: string;
   claimedAt?: string;
   sharedAt?: string;
+  byHand?: boolean; // made and posted by hand, found in the chat by SyncHub
   updatedAt: string;
   runRequested?: string; // "Create & share now" pressed
 };

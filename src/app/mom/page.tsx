@@ -30,6 +30,7 @@ type Day = {
   prevTasks?: { text: string; done: boolean | null }[];
   error?: string;
   sharedAt?: string;
+  byHand?: boolean;
   updatedAt: string;
 };
 type Chat = { title: string; thread: string };
@@ -254,9 +255,10 @@ export default function MomPage() {
             {(dueDay.step || dueDay.error) && (
               <p className={`text-sm ${dueDay.error ? "text-[var(--red)]" : "text-[var(--muted)]"}`}>{dueDay.error || dueDay.step}</p>
             )}
-            {dueDay.status === "shared" && dueDay.sharedAt && (
+            {dueDay.status === "shared" && (
               <p className="text-sm text-[var(--muted)]">
-                Shared in {s?.postChat.title} on {time(dueDay.sharedAt)}.
+                Shared in {s?.postChat.title}
+                {dueDay.byHand ? " (made and posted by hand)" : dueDay.sharedAt ? ` on ${time(dueDay.sharedAt)}` : ""}.
               </p>
             )}
             <Links day={dueDay} />
@@ -302,7 +304,11 @@ export default function MomPage() {
                   {isOpen && (
                     <div className="space-y-4 px-5 pb-5 pl-12">
                       {d.error && <p className="text-sm text-[var(--red)]">{d.error}</p>}
-                      {d.sharedAt && <p className="text-sm text-[var(--muted)]">Shared on {time(d.sharedAt)}.</p>}
+                      {d.status === "shared" && (
+                        <p className="text-sm text-[var(--muted)]">
+                          {d.byHand ? "Made and posted by hand." : d.sharedAt ? `Shared on ${time(d.sharedAt)}.` : "Shared."}
+                        </p>
+                      )}
                       <Links day={d} />
                       {(d.tasks?.length || d.notes?.length) ? <Contents day={d} /> : null}
                     </div>

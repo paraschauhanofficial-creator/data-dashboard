@@ -68,7 +68,10 @@ export async function POST(req: Request) {
     } else if (kind === "shared") {
       day.status = "shared";
       day.error = undefined;
-      day.sharedAt = nowIso;
+      if (b.byHand === true) {
+        day.byHand = true;
+        day.sharedAt = undefined;
+      } else day.sharedAt = nowIso;
     } else if (kind === "manual") {
       day.status = "manual";
     } else if (kind === "failed") {
@@ -83,7 +86,18 @@ export async function POST(req: Request) {
   await saveMomStore(s);
 
   const file = (day.fileName || "MOM").replace(/\.docx$/, "");
-  if (kind === "shared") {
+  if (kind === "shared" && b.byHand === true) {
+    await notify([
+      {
+        kind: "mom",
+        level: "info",
+        title: `${file} is shared in ${s.settings.postChat.title}`,
+        body: `It was made and posted by hand for the ${pretty(date)} meeting; SyncHub found it and recorded it.`,
+        href: "/mom",
+        key: `mom-shared-${date}`,
+      },
+    ]);
+  } else if (kind === "shared") {
     await notify([
       {
         kind: "mom",
