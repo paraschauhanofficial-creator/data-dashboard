@@ -88,8 +88,8 @@ function Links({ day }: { day: Day }) {
           <ExternalLink size={13} /> Open {day.fileName}
         </a>
       )}
-      {day.anyoneUrl && <CopyLink url={day.anyoneUrl} label="Copy view link (anyone)" />}
-      {day.orgUrl && <CopyLink url={day.orgUrl} label="Copy edit link (BIMstream)" />}
+      {day.orgUrl && <CopyLink url={day.orgUrl} label="Copy BIMstream link (view & edit)" />}
+      {day.anyoneUrl && <CopyLink url={day.anyoneUrl} label="Copy outside link (anyone, view only)" />}
     </div>
   );
 }
@@ -325,8 +325,8 @@ export default function MomPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm text-[var(--muted)]">
               <p>
-                Runs in the Chrome profile signed in as <span className="text-[var(--text)]">{s.account}</span>. Each MOM gets two links: anyone with the
-                link can view (the one posted), and people in BIMstream Inc with the link can edit.
+                Runs in the Chrome profile signed in as <span className="text-[var(--text)]">{s.account}</span>. The MOM is posted with the link people in
+                BIMstream Inc can view and edit. An &quot;anyone with the link can view&quot; link is made too, for people outside BIMstream.
               </p>
               <p className="mt-1 text-[var(--faint)]">
                 Only the latest meeting is ever made, until the next meeting starts. A day without a MOM is never made later on its own.
