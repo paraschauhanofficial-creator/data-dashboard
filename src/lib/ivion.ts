@@ -129,6 +129,18 @@ export async function getIvionStore(): Promise<IvionStore> {
   return { sites: s.sites || {}, details: s.details || {}, links: s.links || {}, ...s } as IvionStore;
 }
 
+// For pages and status checks that only read: the store as read in the last
+// `maxAgeMs` by this server instance, instead of downloading it again on
+// every call. Never used before a change is saved.
+let recent: { at: number; store: Promise<IvionStore> } | null = null;
+export function getIvionStoreRecent(maxAgeMs = 60_000): Promise<IvionStore> {
+  if (recent && Date.now() - recent.at < maxAgeMs) return recent.store;
+  const store = getIvionStore();
+  recent = { at: Date.now(), store };
+  store.catch(() => (recent = null));
+  return store;
+}
+
 const str = (v: unknown, n = 200) => (typeof v === "string" ? v.slice(0, n) : undefined);
 const num = (v: unknown) => {
   const n = Number(String(v ?? "").replace(/[^\d.-]/g, ""));
@@ -169,6 +181,7 @@ export async function saveIvionSites(sitesIn: unknown) {
     }
   store.sitesReadAt = now;
   await writeJson(FILE, store);
+  recent = null;
   const added = [...seen].filter((n) => store.sites[n].firstSeen === now);
   if (!initial) {
     // New sites that cannot be linked to a Tijori project by themselves.
@@ -188,10 +201,10 @@ export async function saveIvionSites(sitesIn: unknown) {
 }
 
 // SyncHub: one site's details.
-export async function saveIvionSite(d: Record<string, unknown>) {
+export async function saveIvionSite(d: Record<string, unknown>, batch?: { store: IvionStore; notes: Parameters<typeof notify>[0] }) {
   const name = str(d?.name, 200)?.trim();
   if (!name) return { ok: false };
-  const store = await getIvionStore();
+  const store = batch ? batch.store : await getIvionStore();
   const tasks = (Array.isArray(d.tasks) ? d.tasks : []).slice(0, 100).map((t: Record<string, unknown>) => ({
     name: str(t.name, 200) || "",
     startedAt: iso(t.startedAt),
@@ -309,9 +322,28 @@ export async function saveIvionSite(d: Record<string, unknown>) {
   const pano = d.panoramas as { used?: unknown; total?: unknown } | undefined;
   if (pano && num(pano.total)) inst.panoramas = { used: num(pano.used) || 0, total: num(pano.total) || 0 };
   inst.readAt = new Date().toISOString();
+  if (batch) {
+    if (!first && prev) batch.notes.push(...siteChanges(name, prev, store.details[name]));
+    return { ok: true };
+  }
   await writeJson(FILE, store);
+  recent = null;
   if (!first && prev) await notify(siteChanges(name, prev, store.details[name]));
   return { ok: true };
+}
+
+// SyncHub: several sites at once: one read and one write of the store.
+export async function saveIvionSiteBatch(list: unknown) {
+  if (!Array.isArray(list) || !list.length) return { ok: true, sites: 0 };
+  const batch = { store: await getIvionStore(), notes: [] as Parameters<typeof notify>[0] };
+  let n = 0;
+  for (const d of list.slice(0, 40)) {
+    if (d && typeof d === "object" && (await saveIvionSite(d as Record<string, unknown>, batch)).ok) n++;
+  }
+  await writeJson(FILE, batch.store);
+  recent = null;
+  if (batch.notes.length) await notify(batch.notes);
+  return { ok: true, sites: n };
 }
 
 const DONE_TASK = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
@@ -372,6 +404,7 @@ export async function saveIvionUsage(u: Record<string, unknown>) {
   if (typeof u.error === "string") {
     store.usage = { ...(prev || { sites: {}, readAt: new Date().toISOString() }), error: u.error.slice(0, 200) };
     await writeJson(FILE, store);
+  recent = null;
     return { ok: false };
   }
   const sites: Record<string, { panoramas: number; storage: string }> = {};
@@ -392,6 +425,7 @@ export async function saveIvionUsage(u: Record<string, unknown>) {
   };
   if (store.usage.panoramas) (store.instance ||= {}).panoramas = store.usage.panoramas;
   await writeJson(FILE, store);
+  recent = null;
   // A site going live (bundle loaded) or being unloaded.
   if (prev && Object.keys(prev.sites || {}).length) {
     const notes: Omit<Note, "id" | "at">[] = [];
@@ -421,6 +455,7 @@ export async function saveIvionScan(scan: Record<string, unknown>) {
     await notify([{ kind: "sync", level: "info", title: "IVION read finished", body: `${store.scan.total ?? "?"} sites read`, href: "/ivion", key: `iv-scan-${store.scan.finishedAt}` }]);
   if (store.scan.kind === "full" && store.scan.finishedAt && store.refreshAt && store.scan.startedAt && store.refreshAt < store.scan.startedAt) store.refreshAt = null;
   await writeJson(FILE, store);
+  recent = null;
   return { ok: true };
 }
 
@@ -428,6 +463,7 @@ export async function requestIvionRefresh() {
   const store = await getIvionStore();
   store.refreshAt = new Date().toISOString();
   await writeJson(FILE, store);
+  recent = null;
 }
 
 export async function setIvionHandover(site: string, field: keyof IvHandover, on: boolean) {
@@ -435,6 +471,7 @@ export async function setIvionHandover(site: string, field: keyof IvHandover, on
   const h = ((store.handover ||= {})[site] ||= {});
   h[field] = on ? new Date().toISOString() : null;
   await writeJson(FILE, store);
+  recent = null;
 }
 
 export async function setIvionLink(site: string, no: string | null) {
@@ -442,6 +479,7 @@ export async function setIvionLink(site: string, no: string | null) {
   if (no === null) delete store.links[site];
   else store.links[site] = no;
   await writeJson(FILE, store);
+  recent = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -548,7 +586,8 @@ function scanKey(name: string): string | null {
 
 // Everything the IVION page shows.
 export async function buildIvion() {
-  const [store, tj] = await Promise.all([getIvionStore(), getTijoriStore()]);
+  // Pages only read: the copy read in the last 30 s does.
+  const [store, tj] = await Promise.all([getIvionStoreRecent(30_000), getTijoriStore()]);
   const projects: TP[] = tj.projects.map((p) => ({ no: p.no, name: p.name, client: p.client }));
   // Sub-projects only in the Production Tracker are added too.
   for (const r of [...tj.rows, ...tj.archiveRows]) if (!projects.some((p) => p.no === r.no)) projects.push({ no: r.no, name: r.name, client: r.client });
@@ -630,7 +669,7 @@ export function summarizeSite(
 // Project number → its IVION sites (for the Time Tracking page).
 export async function ivionByProject() {
   const data = await buildIvion();
-  const store = await getIvionStore();
+  const store = await getIvionStoreRecent(30_000);
   const map: Record<string, IvSiteSummary[]> = {};
   for (const s of data.sites) {
     if (!s.link?.no) continue;

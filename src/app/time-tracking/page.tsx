@@ -471,7 +471,7 @@ export default function TimeTrackingPage() {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, 60_000);
+    const id = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
     return () => clearInterval(id);
   }, [load]);
 
@@ -481,7 +481,7 @@ export default function TimeTrackingPage() {
       if (res && res.ok) setIvion((await res.json()).projects || {});
     };
     get();
-    const id = setInterval(get, 120_000);
+    const id = setInterval(() => document.visibilityState === "visible" && get(), 120_000);
     return () => clearInterval(id);
   }, []);
 

@@ -162,6 +162,8 @@ export default function MomPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  // The latest meeting's tasks and notes: shown only when asked.
+  const [dueOpen, setDueOpen] = useState(false);
 
   // A refresh that fails (offline, server restarting) keeps what is shown;
   // the next one, 20 seconds later, tries again.
@@ -182,7 +184,7 @@ export default function MomPage() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 20000);
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 60000);
     return () => clearInterval(t);
   }, [load]);
 
@@ -272,7 +274,25 @@ export default function MomPage() {
               </p>
             )}
             <Links day={dueDay} />
-            {(dueDay.tasks?.length || dueDay.notes?.length) && <Contents day={dueDay} />}
+            {!!(dueDay.tasks?.length || dueDay.notes?.length) && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={dueOpen}
+                  onClick={() => setDueOpen(!dueOpen)}
+                  className="inline-flex items-center gap-1.5 text-sm text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  {dueOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  {dueOpen ? "Hide details" : "Show details"}
+                  <span className="text-[var(--faint)]">
+                    · {dueDay.tasks?.length ?? 0} follow-up tasks
+                    {dueDay.prevTasks?.length ? ` · ${dueDay.prevTasks.filter((t) => t.done).length} of ${dueDay.prevTasks.length} carried tasks done` : ""}
+                    {dueDay.notes?.length ? ` · ${dueDay.notes.filter((n) => n.level === 0).length} topics` : ""}
+                  </span>
+                </button>
+                {dueOpen && <Contents day={dueDay} />}
+              </>
+            )}
           </div>
         ) : (
           <div>

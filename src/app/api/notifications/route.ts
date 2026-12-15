@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize, getPresence } from "@/lib/synchub-store";
 import { getNotes } from "@/lib/notifications";
-import { getIvionStore } from "@/lib/ivion";
+import { getIvionStoreRecent } from "@/lib/ivion";
 import { getJobs } from "@/lib/teams-create-store";
 import { getJob as getPostJob } from "@/lib/teams-post-store";
 import { SYNCHUB_VERSION } from "@/lib/synchub-package";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 type Alert = { id: string; level: "info" | "warning" | "error"; title: string; body?: string; href?: string };
 type Process = { id: string; kind: string; title: string; step?: string; done?: number; total?: number; href?: string };
 
-const ONLINE_MS = 150_000;
+const ONLINE_MS = 300_000; // SyncHub checks in every 2 minutes
 const SOURCE: Record<string, string> = { tijori: "Tijori", navvis: "IVION", teams: "Teams" };
 const newer = (a?: string, b?: string) => {
   if (!a || !b) return false;
@@ -24,14 +24,18 @@ const newer = (a?: string, b?: string) => {
 // The navbar's bell and process indicator: stored notifications, plus what
 // is true right now (SyncHub offline or out of date, a source signed out,
 // and every process that is running).
+let lastAnswer: { at: number; body: unknown } | null = null;
+
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  // Every open page asks; the same answer serves all of them for 15 s.
+  if (lastAnswer && Date.now() - lastAnswer.at < 15_000) return NextResponse.json(lastAnswer.body);
   const now = Date.now();
   const [notes, presence, ivion, jobs, post, mom] = await Promise.all([
     getNotes(),
     getPresence(),
-    getIvionStore().catch(() => null),
+    getIvionStoreRecent().catch(() => null),
     getJobs().catch(() => []),
     getPostJob().catch(() => null),
     getMomStore().catch(() => null),
@@ -77,5 +81,7 @@ export async function GET(req: Request) {
     if (d.status === "working" && d.claimedAt && now - Date.parse(d.claimedAt) < CLAIM_MS)
       processes.push({ id: `mom-${d.date}`, kind: "mom", title: `Making ${(d.fileName || "the MOM").replace(/\.docx$/, "")}`, step: d.step || "Reading the recap", href: "/mom" });
   }
-  return NextResponse.json({ notes: notes.slice(-150).reverse(), alerts, processes, now: new Date(now).toISOString() });
+  const body = { notes: notes.slice(-150).reverse(), alerts, processes, now: new Date(now).toISOString() };
+  lastAnswer = { at: now, body };
+  return NextResponse.json(body);
 }

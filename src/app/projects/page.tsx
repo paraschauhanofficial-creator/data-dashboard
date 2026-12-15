@@ -80,7 +80,7 @@ export default function ProjectsPage() {
       if (res && res.ok) setIvion((await res.json()).projects || {});
     };
     get();
-    const id = setInterval(get, 120_000);
+    const id = setInterval(() => document.visibilityState === "visible" && get(), 120_000);
     return () => clearInterval(id);
   }, []);
 

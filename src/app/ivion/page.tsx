@@ -11,7 +11,7 @@ import { Chip, ChipRow, SearchBox, Select, inputClass } from "@/components/ui/Co
 import { authFetch } from "@/lib/auth-fetch";
 import SubTabs from "@/components/ui/SubTabs";
 
-// Live view of NavVis IVION, read every hour by SyncHub through your own
+// Live view of NavVis IVION, read by SyncHub (6, 9, 12 and 17 h IST) through your own
 // signed-in browser (sites with something processing every 5 minutes).
 //
 // The life of a scan:  uploading → ready to process → processing → processed
@@ -277,7 +277,7 @@ export default function IvionPage() {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, 30_000);
+    const id = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
     return () => clearInterval(id);
   }, [load]);
 
@@ -446,7 +446,7 @@ export default function IvionPage() {
       title="IVION"
       subtitle={
         data?.sitesReadAt
-          ? `Read from IVION by SyncHub every hour, and every 5 minutes for sites that are processing. ${lastFull ? `Last full read ${ago(lastFull, now)}.` : "First full read in progress."}`
+          ? `Read from IVION by SyncHub at 6 AM, 9 AM, 12 PM and 5 PM IST, and every 5 minutes for sites that are processing. ${lastFull ? `Last full read ${ago(lastFull, now)}.` : "First full read in progress."}`
           : "Waiting for SyncHub's first read of IVION."
       }
       action={

@@ -23,7 +23,7 @@ const SOURCES = [
 ];
 
 // The extension checks in every minute; allow a little slack before "offline".
-const ONLINE_WINDOW_MS = 150_000;
+const ONLINE_WINDOW_MS = 300_000; // SyncHub checks in every 2 minutes
 
 const STATE_TEXT: Record<SourceState, string> = {
   in: "signed in",

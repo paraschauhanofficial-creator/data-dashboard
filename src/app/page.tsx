@@ -36,7 +36,7 @@ export default function Home() {
       if (res && res.ok && alive) setSum(await res.json());
     };
     load();
-    const id = setInterval(load, 60_000);
+    const id = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
     return () => {
       alive = false;
       clearInterval(id);

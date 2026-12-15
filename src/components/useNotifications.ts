@@ -60,7 +60,7 @@ export function useNotifications() {
   useEffect(() => {
     setSeenAt(readSeen());
     poll();
-    const id = setInterval(poll, 20_000);
+    const id = setInterval(() => document.visibilityState === "visible" && poll(), 60_000);
     window.addEventListener("focus", poll);
     return () => {
       clearInterval(id);

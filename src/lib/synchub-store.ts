@@ -97,7 +97,8 @@ export async function writeJson(file: string, value: unknown) {
   await ensureBucket();
   const { error } = await adminSupabase.storage
     .from(BUCKET)
-    .upload(file, JSON.stringify(value, null, 2), {
+    // Compact (no indenting): smaller files, less work to read and write.
+    .upload(file, JSON.stringify(value), {
       upsert: true,
       contentType: "application/json",
     });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
-import { getIvionStore, saveIvionScan, saveIvionSite, saveIvionSites, saveIvionUsage } from "@/lib/ivion";
+import { getIvionStoreRecent, saveIvionScan, saveIvionSite, saveIvionSiteBatch, saveIvionSites, saveIvionUsage } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -8,6 +8,7 @@ export const maxDuration = 30;
 // SyncHub (extension only) sends what it read from IVION:
 //   { kind: "sites", sites }       the All sites list
 //   { kind: "site", ...detail }    one site: tasks, processed data, bundles
+//   { kind: "site-batch", sites }  several sites in one save
 //   { kind: "scan", startedAt, finishedAt?, done, total, kind2 }
 // GET tells SyncHub whether someone pressed "Refresh now" on the dashboard.
 export async function POST(req: Request) {
@@ -22,6 +23,7 @@ export async function POST(req: Request) {
   try {
     if (body.kind === "sites") return NextResponse.json({ ok: true, ...(await saveIvionSites(body.sites)) });
     if (body.kind === "site") return NextResponse.json(await saveIvionSite(body));
+    if (body.kind === "site-batch") return NextResponse.json(await saveIvionSiteBatch(body.sites));
     if (body.kind === "usage") return NextResponse.json(await saveIvionUsage(body));
     if (body.kind === "scan") return NextResponse.json(await saveIvionScan({ ...body, kind: body.scanKind }));
     return NextResponse.json({ error: "Unknown kind" }, { status: 400 });
@@ -33,6 +35,6 @@ export async function POST(req: Request) {
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "extension") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
-  const s = await getIvionStore();
+  const s = await getIvionStoreRecent(30_000);
   return NextResponse.json({ refreshAt: s.refreshAt || null, lastFull: s.scan?.kind === "full" ? s.scan.finishedAt || null : null });
 }
