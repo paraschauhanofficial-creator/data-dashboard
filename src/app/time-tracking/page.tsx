@@ -1,5 +1,6 @@
 "use client";
 
+import SubTabs, { TEAMS_TABS } from "@/components/ui/SubTabs";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet, Send } from "lucide-react";
@@ -1234,6 +1235,7 @@ export default function TimeTrackingPage() {
         </>
       }
     >
+      <SubTabs tabs={TEAMS_TABS} active="time-tracking" label="Teams" />
       <SyncProgressBar />
 
       {error && !data && (

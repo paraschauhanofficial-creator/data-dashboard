@@ -11,13 +11,13 @@ import { useNotifications, type Alert, type Note, type Process } from "@/compone
 // The bar at the top of every page: sections, what is running, the
 // notification bell, SyncHub's state and the account menu.
 
-const TABS = [
+const TABS: { href: string; label: string; also?: string[] }[] = [
   { href: "/", label: "Dashboard" },
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },
-  { href: "/mom", label: "MOM" },
-  { href: "/time-tracking", label: "Time Tracking" },
+  // Teams: Time Tracking and MOM, as sub-tabs.
+  { href: "/time-tracking", label: "Teams", also: ["/mom"] },
   { href: "/synchub", label: "SyncHub" },
 ];
 
@@ -101,7 +101,8 @@ export default function TopBar() {
 
 function Tabs({ className = "" }: { className?: string }) {
   const pathname = usePathname();
-  const active = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"));
+  const one = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"));
+  const active = (href: string) => one(href) || (TABS.find((t) => t.href === href)?.also || []).some(one);
   return (
     <nav aria-label="Sections" className={`scroll-x items-center gap-1 ${className}`}>
       {TABS.map((t) => {

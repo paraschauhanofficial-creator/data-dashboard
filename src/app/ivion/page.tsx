@@ -9,6 +9,7 @@ import Pill from "@/components/ui/Pill";
 import { PageShell, Panel, EmptyState } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox, Select, inputClass } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
+import SubTabs from "@/components/ui/SubTabs";
 
 // Live view of NavVis IVION, read every hour by SyncHub through your own
 // signed-in browser (sites with something processing every 5 minutes).
@@ -218,6 +219,21 @@ export default function IvionPage() {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
+  // The page's sub-tabs (?tab= keeps the choice in the address).
+  const [ivTab, setIvTabState] = useState<IvTab>("processing");
+  const setIvTab = useCallback((t: IvTab) => {
+    setIvTabState(t);
+    const u = new URL(window.location.href);
+    u.searchParams.set("tab", t);
+    window.history.replaceState(null, "", u.toString());
+  }, []);
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab") as IvTab | null;
+    if (t && ["processing", "dm", "health", "projects"].includes(t)) {
+      const x = setTimeout(() => setIvTabState(t), 0);
+      return () => clearTimeout(x);
+    }
+  }, []);
   // Upload → processing → processed, as three tabs.
   const [flowTab, setFlowTab] = useState<FlowTab>("uploaded");
   // Dataset management: tab and period.
@@ -251,6 +267,7 @@ export default function IvionPage() {
     const site = new URLSearchParams(window.location.search).get("site");
     if (!site) return;
     const t = setTimeout(() => {
+      setIvTabState("projects");
       setSearch(site);
       setOpen(site);
       setTimeout(() => document.getElementById("iv-projects")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
@@ -420,7 +437,8 @@ export default function IvionPage() {
   const lastFull = data?.scan?.kind === "full" ? data.scan.finishedAt : null;
   const pick = (f: Filter) => {
     setFilter((cur) => (cur === f ? "all" : f));
-    document.getElementById("iv-projects")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setIvTab("projects");
+    setTimeout(() => document.getElementById("iv-projects")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   return (
@@ -468,61 +486,20 @@ export default function IvionPage() {
 
       {sites.length > 0 && (
         <>
-          {/* Instance: what is live, from IVION's Subscription page. */}
-          <Panel className="relative mb-5 overflow-hidden p-4">
-            <span aria-hidden className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: TONE.teal }} />
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-semibold">Instance</h2>
-              <span className="text-xs text-[var(--muted)]">
-                {usage?.plan || "NavVis IVION"}
-                {usage?.users ? ` · ${usage.users.used} of ${usage.users.total} users` : ""}
-                {usage?.readAt ? ` · sites usage read ${ago(usage.readAt, now)}` : " · sites usage not read yet (SyncHub 0.10)"}
-              </span>
-            </div>
-            <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <Step label="Live sites (bundle loaded)" n={live.live} unit="sites" tone="green" active={filter === "live"} onClick={() => pick("live")} note={`${num(live.livePanos)} panoramas · ${fmtGb(live.liveGb)}`} />
-              <Step label="Unloaded sites (data kept)" n={live.unloaded} unit="sites" tone="amber" active={filter === "unloaded"} onClick={() => pick("unloaded")} note={`${fmtGb(live.unloadedGb)} still stored`} />
-              <Step label="Empty sites" n={live.empty} unit="sites" tone="neutral" active={filter === "empty"} onClick={() => pick("empty")} note="no panoramas, no storage" />
-            </ol>
-            <div className="mt-4 grid gap-4 border-t border-[var(--border)] pt-4 md:grid-cols-2 xl:grid-cols-4">
-              {(usage?.panoramas || inst?.panoramas) && (
-                <Meter label="Panoramas counted" text={`${num((usage?.panoramas || inst!.panoramas!).used)} of ${num((usage?.panoramas || inst!.panoramas!).total)}`} pct={((usage?.panoramas || inst!.panoramas!).used / (usage?.panoramas || inst!.panoramas!).total) * 100} />
-              )}
-              {inst?.storage && <Meter label="Cloud storage" text={`${inst.storage.used} of ${inst.storage.total}`} pct={pctOf(inst.storage.used, inst.storage.total)} />}
-              {usage?.instanceStorage && (
-                <div>
-                  <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="text-[var(--muted)]">Instance storage</span>
-                    <span className="num text-xs">{usage.instanceStorage}</span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-[var(--faint)]">Data of the loaded sites</p>
-                </div>
-              )}
-              {inst?.balance && <Meter label="Processing balance used" text={`${num(inst.balance.used)} of ${num(inst.balance.total)} units`} pct={(inst.balance.used / inst.balance.total) * 100} warnAt={95} />}
-            </div>
-          </Panel>
+          <SubTabs
+            label="IVION"
+            active={ivTab}
+            onPick={(t) => setIvTab(t as IvTab)}
+            tabs={[
+              { id: "processing", label: "Processing", count: runningTasks.length + flow.uploaded.length + flow.ready.length + flow.processed.length || null, dot: runningTasks.length ? "amber" : undefined },
+              { id: "dm", label: "Dataset management", count: dm.notLoaded.length + dm.loadedNoBundle.length + dm.bundleNotLoaded.length || null },
+              { id: "health", label: "Overall health", dot: sCount.unload ? "red" : undefined },
+              { id: "projects", label: "Projects", count: k.total, dot: k.unlinked ? "red" : undefined },
+            ]}
+          />
 
-          {/* The pipeline: each step is a filter. */}
-          <Panel className="mb-5 p-4">
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-semibold">Pipeline</h2>
-              <span className="text-xs text-[var(--muted)]">
-                {k.total} sites · {k.published} published · {k.loadedBundles} bundles loaded
-                {k.newSites ? ` · ${k.newSites} new today` : ""}
-              </span>
-            </div>
-            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
-              <Step label="Uploading / validating" n={dCount.uploading + dCount.failed} unit="datasets" tone="amber" active={filter === "uploading"} onClick={() => pick("uploading")} note={dCount.failed ? `${dCount.failed} failed` : undefined} />
-              <Step label="Ready for processing" n={dCount.ready} unit="datasets: in no task" tone="red" active={filter === "ready"} onClick={() => pick("ready")} />
-              <Step label="Processing" n={dCount.processing} unit="datasets" tone="amber" active={filter === "processing"} onClick={() => pick("processing")} note={runningTasks.length ? `${runningTasks.length} tasks running` : undefined} />
-              <Step label="Ready to download & align" n={dCount.processed} unit="processed, not added" tone="blue" active={filter === "processed"} onClick={() => pick("processed")} />
-              <Step label="Ready for alignment" n={dCount.dm} unit="in dataset mgmt, no bundle" tone="blue" active={filter === "dm"} onClick={() => pick("dm")} />
-              <Step label="In a bundle" n={dCount.bundled + dCount.added} unit="datasets" tone="green" active={filter === "bundled"} onClick={() => pick("bundled")} note={dCount.added ? `${dCount.added} not checked yet` : undefined} />
-              <Step label="Aligned, ready for CERQA" n={sCount.aligned} unit="sites" tone="blue" active={filter === "aligned"} onClick={() => pick("aligned")} />
-              <Step label="Ready to unload" n={sCount.unload} unit="sites" tone="red" active={filter === "unload"} onClick={() => pick("unload")} note={sCount.direct ? `${sCount.direct} loaded directly` : undefined} />
-            </ol>
-          </Panel>
-
+          {ivTab === "processing" && (
+            <>
           {/* Processing now: the live part of the page. */}
           <ProcessingNow runningTasks={runningTasks} dmTasks={dmTasks} now={now} />
 
@@ -617,6 +594,11 @@ export default function IvionPage() {
             </div>
           </Panel>
 
+            </>
+          )}
+
+          {ivTab === "dm" && (
+            <>
           {/* Dataset management: from added to live. */}
           <Panel className="relative mb-5 overflow-hidden p-0">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-2 pt-3">
@@ -711,6 +693,72 @@ export default function IvionPage() {
             </div>
           </Panel>
 
+            </>
+          )}
+
+          {ivTab === "health" && (
+            <>
+          {/* Instance: what is live, from IVION's Subscription page. */}
+          <Panel className="relative mb-5 overflow-hidden p-4">
+            <span aria-hidden className="absolute inset-x-0 top-0 h-[3px]" style={{ backgroundColor: TONE.teal }} />
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold">Instance</h2>
+              <span className="text-xs text-[var(--muted)]">
+                {usage?.plan || "NavVis IVION"}
+                {usage?.users ? ` · ${usage.users.used} of ${usage.users.total} users` : ""}
+                {usage?.readAt ? ` · sites usage read ${ago(usage.readAt, now)}` : " · sites usage not read yet (SyncHub 0.10)"}
+              </span>
+            </div>
+            <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <Step label="Live sites (bundle loaded)" n={live.live} unit="sites" tone="green" active={filter === "live"} onClick={() => pick("live")} note={`${num(live.livePanos)} panoramas · ${fmtGb(live.liveGb)}`} />
+              <Step label="Unloaded sites (data kept)" n={live.unloaded} unit="sites" tone="amber" active={filter === "unloaded"} onClick={() => pick("unloaded")} note={`${fmtGb(live.unloadedGb)} still stored`} />
+              <Step label="Empty sites" n={live.empty} unit="sites" tone="neutral" active={filter === "empty"} onClick={() => pick("empty")} note="no panoramas, no storage" />
+            </ol>
+            <div className="mt-4 grid gap-4 border-t border-[var(--border)] pt-4 md:grid-cols-2 xl:grid-cols-4">
+              {(usage?.panoramas || inst?.panoramas) && (
+                <Meter label="Panoramas counted" text={`${num((usage?.panoramas || inst!.panoramas!).used)} of ${num((usage?.panoramas || inst!.panoramas!).total)}`} pct={((usage?.panoramas || inst!.panoramas!).used / (usage?.panoramas || inst!.panoramas!).total) * 100} />
+              )}
+              {inst?.storage && <Meter label="Cloud storage" text={`${inst.storage.used} of ${inst.storage.total}`} pct={pctOf(inst.storage.used, inst.storage.total)} />}
+              {usage?.instanceStorage && (
+                <div>
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="text-[var(--muted)]">Instance storage</span>
+                    <span className="num text-xs">{usage.instanceStorage}</span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[var(--faint)]">Data of the loaded sites</p>
+                </div>
+              )}
+              {inst?.balance && <Meter label="Processing balance used" text={`${num(inst.balance.used)} of ${num(inst.balance.total)} units`} pct={(inst.balance.used / inst.balance.total) * 100} warnAt={95} />}
+            </div>
+          </Panel>
+
+          {/* The pipeline: each step is a filter. */}
+          <Panel className="mb-5 p-4">
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold">Pipeline</h2>
+              <span className="text-xs text-[var(--muted)]">
+                {k.total} sites · {k.published} published · {k.loadedBundles} bundles loaded
+                {k.newSites ? ` · ${k.newSites} new today` : ""}
+              </span>
+            </div>
+            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+              <Step label="Uploading / validating" n={dCount.uploading + dCount.failed} unit="datasets" tone="amber" active={filter === "uploading"} onClick={() => pick("uploading")} note={dCount.failed ? `${dCount.failed} failed` : undefined} />
+              <Step label="Ready for processing" n={dCount.ready} unit="datasets: in no task" tone="red" active={filter === "ready"} onClick={() => pick("ready")} />
+              <Step label="Processing" n={dCount.processing} unit="datasets" tone="amber" active={filter === "processing"} onClick={() => pick("processing")} note={runningTasks.length ? `${runningTasks.length} tasks running` : undefined} />
+              <Step label="Ready to download & align" n={dCount.processed} unit="processed, not added" tone="blue" active={filter === "processed"} onClick={() => pick("processed")} />
+              <Step label="Ready for alignment" n={dCount.dm} unit="in dataset mgmt, no bundle" tone="blue" active={filter === "dm"} onClick={() => pick("dm")} />
+              <Step label="In a bundle" n={dCount.bundled + dCount.added} unit="datasets" tone="green" active={filter === "bundled"} onClick={() => pick("bundled")} note={dCount.added ? `${dCount.added} not checked yet` : undefined} />
+              <Step label="Aligned, ready for CERQA" n={sCount.aligned} unit="sites" tone="blue" active={filter === "aligned"} onClick={() => pick("aligned")} />
+              <Step label="Ready to unload" n={sCount.unload} unit="sites" tone="red" active={filter === "unload"} onClick={() => pick("unload")} note={sCount.direct ? `${sCount.direct} loaded directly` : undefined} />
+            </ol>
+          </Panel>
+
+          <SiteHealth sites={sites} liveMap={liveMap} stageOf={stageOf} onOpen={(name) => { setIvTab("projects"); setSearch(name); setOpen(name); }} />
+            </>
+          )}
+
+          {ivTab === "projects" && (
+            <>
           <div className="mb-5 grid gap-4 xl:grid-cols-2">
             <Section tone="pink" title="Not linked to a Tijori project" sub="Link each one so both pages show the same project" count={k.unlinked} empty="Every IVION site is linked to a Tijori project.">
               {sites
@@ -866,6 +914,8 @@ export default function IvionPage() {
               );
             })}
           </Panel>
+            </>
+          )}
           {inst?.readAt && <p className="mt-3 text-xs text-[var(--faint)]">Last read from IVION {ago(inst.readAt, now)}.</p>}
         </>
       )}
@@ -1048,8 +1098,82 @@ function Section({ title, count, empty, children, tone = "slate", sub, wide, act
   );
 }
 
+type IvTab = "processing" | "dm" | "health" | "projects";
 type FlowTab = "uploaded" | "ready" | "processed";
 type DmTab = "notLoaded" | "loadedNoBundle" | "bundleNotLoaded" | "live";
+
+// Every site with what it holds in IVION now (from the Subscription page):
+// live sites by panoramas, then unloaded ones by the storage they keep.
+function SiteHealth({ sites, liveMap, stageOf, onOpen }: { sites: Site[]; liveMap: Map<string, { state: Live; panoramas: number; storage: string }>; stageOf: Map<string, SStage>; onOpen: (name: string) => void }) {
+  const [show, setShow] = useState<"all" | Live>("all");
+  const rows = sites
+    .map((s) => ({ s, v: liveMap.get(s.name) || { state: "unknown" as Live, panoramas: 0, storage: "" } }))
+    .filter((x) => show === "all" || x.v.state === show)
+    .sort((a, b) => {
+      const o = { live: 0, unloaded: 1, empty: 2, unknown: 3 } as const;
+      return o[a.v.state] - o[b.v.state] || b.v.panoramas - a.v.panoramas || gb(b.v.storage) - gb(a.v.storage);
+    });
+  const totalPanos = rows.reduce((a, x) => a + x.v.panoramas, 0) || 1;
+  const n = (st: Live) => sites.filter((s) => liveMap.get(s.name)?.state === st).length;
+  return (
+    <Panel className="overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-2 pt-3">
+        <div>
+          <h2 className="text-sm font-semibold">Sites in IVION now</h2>
+          <p className="mt-0.5 text-xs text-[var(--faint)]">Panoramas and storage per site, from IVION&apos;s Subscription page</p>
+        </div>
+        <div role="group" aria-label="Show" className="flex rounded-lg border border-[var(--border)] p-0.5">
+          {(
+            [
+              ["all", `All ${sites.length}`],
+              ["live", `Live ${n("live")}`],
+              ["unloaded", `Unloaded ${n("unloaded")}`],
+              ["empty", `Empty ${n("empty")}`],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} type="button" aria-pressed={show === v} onClick={() => setShow(v)} className={`rounded-md px-2.5 py-1 text-xs ${show === v ? "bg-[var(--accent-soft)] font-medium text-[var(--accent)]" : "text-[var(--muted)] hover:text-[var(--text)]"}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_7rem_6rem_11rem] gap-3 border-y border-[var(--border)] bg-[var(--surface-2)]/50 px-4 py-2 text-xs text-[var(--faint)]">
+        <span>Site</span>
+        <span>State</span>
+        <span className="text-right">Storage</span>
+        <span>Panoramas loaded</span>
+      </div>
+      <ul className="max-h-[34rem] divide-y divide-[var(--border)] overflow-y-auto">
+        {rows.map(({ s, v }) => (
+          <li key={s.name}>
+            <button type="button" onClick={() => onOpen(s.name)} className="grid w-full grid-cols-[minmax(0,1fr)_7rem_6rem_11rem] items-center gap-3 px-4 py-2.5 text-left hover:bg-[var(--surface-2)]">
+              <span className="min-w-0">
+                <span className="block truncate text-sm">
+                  {s.link ? <span className="num mr-1.5 text-[var(--accent)]">P{s.link.no}</span> : null}
+                  {s.link?.name || s.name}
+                </span>
+                <span className="block truncate text-xs text-[var(--faint)]">
+                  IVION: {s.name}
+                  {stageOf.get(s.name) === "unload" ? " · ready to unload" : ""}
+                </span>
+              </span>
+              <span>
+                {v.state === "live" ? <Pill tone="green">Live</Pill> : v.state === "unloaded" ? <Pill tone="amber">Unloaded</Pill> : v.state === "empty" ? <Pill tone="neutral">Empty</Pill> : <span className="text-xs text-[var(--faint)]">not read</span>}
+              </span>
+              <span className="num text-right text-xs text-[var(--muted)]">{v.storage || "—"}</span>
+              <span className="flex items-center gap-2">
+                <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                  <span className="block h-full rounded-full bg-[var(--green)]" style={{ width: `${v.panoramas ? Math.max(3, (v.panoramas / totalPanos) * 100) : 0}%` }} />
+                </span>
+                <span className="num w-12 text-right text-xs">{v.panoramas ? num(v.panoramas) : "0"}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
 
 function PeriodPick({ value, onChange }: { value: "7" | "14" | "30" | "all"; onChange: (v: "7" | "14" | "30" | "all") => void }) {
   return (

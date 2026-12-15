@@ -1,5 +1,6 @@
 "use client";
 
+import SubTabs, { TEAMS_TABS } from "@/components/ui/SubTabs";
 import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, Play, RefreshCw } from "lucide-react";
 import Button from "@/components/ui/Button";
@@ -224,6 +225,7 @@ export default function MomPage() {
         </Button>
       }
     >
+      <SubTabs tabs={TEAMS_TABS} active="mom" label="Teams" />
       {error && <p className="mb-4 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-2.5 text-sm text-[var(--red)]">{error}</p>}
 
       <Panel className="mb-6 p-5">
