@@ -11,6 +11,7 @@ const ROLES = ["staff", "admin"];
 // - { action: "active", userId, active }  switch the account on or off
 // - { action: "reset-2fa", userId }       remove their authenticator, so they set it up again
 // - { action: "delete", userId }          delete the account and its sign-in (not yourself)
+// - { action: "set-password", userId, password }  give the account a new password
 // Only a signed-in, active admin whose session passed the two-factor code.
 export async function POST(req: Request) {
   const auth = await authorize(req);
@@ -21,7 +22,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Only admins can do this" }, { status: 403 });
   }
 
-  let body: { action?: string; userId?: string; role?: string; active?: boolean };
+  let body: { action?: string; userId?: string; role?: string; active?: boolean; password?: string };
   try {
     body = await req.json();
   } catch {
@@ -73,6 +74,16 @@ export async function POST(req: Request) {
       if (delError) return NextResponse.json({ error: delError.message }, { status: 500 });
     }
     return NextResponse.json({ ok: true, removed: data.factors.length });
+  }
+
+  if (body.action === "set-password") {
+    const password = String(body.password ?? "");
+    if (password.length < 12 || password.length > 72) {
+      return NextResponse.json({ error: "Use a password of 12 to 72 characters." }, { status: 400 });
+    }
+    const { error } = await adminSupabase.auth.admin.updateUserById(userId, { password });
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
   }
 
   if (body.action === "delete") {

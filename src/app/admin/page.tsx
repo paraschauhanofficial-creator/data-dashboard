@@ -11,6 +11,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import { Check, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import AccessRequests from "./AccessRequests";
+import ChangePassword from "./ChangePassword";
 
 type Profile = {
   id: string;
@@ -248,7 +249,7 @@ async function createUser() {
               <div>User</div>
               <div>Role</div>
               <div>Status</div>
-              <div className="text-right">Access</div>
+              <div className="text-right">Password</div>
               <div className="text-right">Two-factor</div>
               <div className="text-right">Remove</div>
             </div>
@@ -285,8 +286,8 @@ async function createUser() {
                     {user.is_active ? <Check size={14} /> : <X size={14} />}
                     {user.is_active ? "Active" : "Inactive"}
                   </button>
-                  <div className="text-right text-xs text-[var(--faint)]">
-                    {busy ? "Updating…" : isAdmin ? "Can edit" : "View only"}
+                  <div className="text-right">
+                    <ChangePassword user={user} disabled={!isAdmin || busy} />
                   </div>
                   <div className="text-right">
                     <button
