@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Modal from "@/components/ui/Modal";
@@ -399,16 +399,54 @@ export function TeamJobReport({ job }: { job: TeamJobView & { log?: string[] } }
       )}
       {((job.status === "failed" && (job.log || []).some((l) => /Team created|Trying the channels again/.test(l))) ||
         (job.status === "done" && (r?.failed?.length ?? 0) > 0)) && <RetryChannels id={job.id} />}
-      {job.log && job.log.length > 0 && (
-        <details className="mt-2 text-xs text-[var(--muted)]">
-          <summary className="cursor-pointer">Steps</summary>
-          <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
-            {job.log.map((l, i) => (
-              <li key={i}>{l}</li>
-            ))}
-          </ul>
-        </details>
-      )}
+      {job.log && job.log.length > 0 && <JobSteps job={job} />}
     </div>
+  );
+}
+
+// The request's steps. While SyncHub is working on it, the list opens by itself,
+// shows what is happening now, and follows the newest step (the page refreshes
+// every few seconds). It can still be closed by hand.
+function JobSteps({ job }: { job: TeamJobView & { log?: string[] } }) {
+  const running = !["done", "failed"].includes(job.status);
+  const [open, setOpen] = useState(running);
+  const wasRunning = useRef(running);
+  const listRef = useRef<HTMLUListElement>(null);
+  const log = job.log || [];
+
+  // Opens again when a new run starts (e.g. after "Try the channels again").
+  useEffect(() => {
+    if (running && !wasRunning.current) setOpen(true);
+    wasRunning.current = running;
+  }, [running]);
+
+  // Keep the newest step in view.
+  useEffect(() => {
+    if (open && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+  }, [open, log.length]);
+
+  return (
+    <details
+      className="mt-2 text-xs text-[var(--muted)]"
+      open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary className="cursor-pointer select-none">
+        Steps{running ? " · running now" : ` · ${log.length}`}
+      </summary>
+      {running && job.step && (
+        <div className="mt-1.5 flex items-start gap-2 text-[var(--text)]">
+          <span className="mt-1 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--accent)]" aria-hidden />
+          <span className="[overflow-wrap:anywhere]">Now: {job.step}</span>
+        </div>
+      )}
+      <ul ref={listRef} className="mt-1 max-h-64 space-y-0.5 overflow-y-auto pr-1 font-mono text-[11px]">
+        {log.map((l, i) => (
+          <li key={i} className={i === log.length - 1 && running ? "text-[var(--text)]" : undefined}>
+            {l}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
