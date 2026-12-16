@@ -32,6 +32,7 @@ export async function proxy(request: NextRequest) {
 
   const {
     data: { user },
+    error: userError,
   } = await supabase.auth.getUser();
 
   const path = request.nextUrl.pathname;
@@ -48,6 +49,17 @@ export async function proxy(request: NextRequest) {
   }
 
   if (!user) {
+    // A sign-in whose refresh token is no longer valid (used up, revoked, or
+    // replaced in another tab): drop the stale sign-in cookies so the browser
+    // stops retrying it, and start again at the login page.
+    if (userError && /refresh.?token|session.?not.?found|jwt/i.test(userError.message)) {
+      const target = isLoginPage ? NextResponse.next({ request }) : NextResponse.redirect(new URL("/login", request.url));
+      request.cookies
+        .getAll()
+        .filter((c) => c.name.startsWith("sb-"))
+        .forEach((c) => target.cookies.set(c.name, "", { path: "/", maxAge: 0 }));
+      return target;
+    }
     return isLoginPage ? response : redirectTo("/login");
   }
 

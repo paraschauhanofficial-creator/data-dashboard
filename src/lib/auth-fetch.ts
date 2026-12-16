@@ -15,8 +15,22 @@ export async function authFetch(url: string, init: RequestInit = {}): Promise<Re
     });
   let res = await go(session.access_token);
   if (res.status === 401) {
-    const { data } = await supabase.auth.refreshSession();
+    const { data, error } = await supabase.auth.refreshSession();
     if (data.session) res = await go(data.session.access_token);
+    else if (error && /refresh.?token|session.?not.?found/i.test(error.message)) {
+      await signInAgain();
+      return null;
+    }
   }
   return res;
+}
+
+// The sign-in can't be renewed any more (its refresh token was used up or
+// revoked, e.g. an old tab): forget it in this browser and go to the login page.
+let leaving = false;
+export async function signInAgain() {
+  if (leaving || typeof window === "undefined") return;
+  leaving = true;
+  await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+  window.location.assign("/login");
 }
