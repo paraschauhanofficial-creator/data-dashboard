@@ -27,12 +27,16 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  // Run part 2 (channels, members, trackers) again for a request that
-  // stopped after its team was made. Channels already there are reused.
+  // Run part 2 (channels, members, trackers) again for a request that stopped
+  // after its team was made, or finished with things left to do. Channels
+  // already there are reused; people already in are skipped.
   if (typeof b.retry === "string") {
     const jobs = await getJobs();
     const j = jobs.find((x) => x.id === b.retry);
-    if (!j || j.status !== "failed") return NextResponse.json({ error: "Nothing to retry." }, { status: 400 });
+    // A stopped request, or a finished one that still left channel work undone
+    // (a channel Teams didn't make, people or a tracker not added).
+    const leftOver = j && j.status === "done" && (j.result?.failed?.length ?? 0) > 0;
+    if (!j || (j.status !== "failed" && !leftOver)) return NextResponse.json({ error: "Nothing to retry." }, { status: 400 });
     if (jobs.some((x) => x.no === j.no && x.id !== j.id && !["done", "failed"].includes(x.status))) {
       return NextResponse.json({ error: "This project already has a request in progress." }, { status: 409 });
     }

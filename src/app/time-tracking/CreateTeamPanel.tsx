@@ -397,7 +397,8 @@ export function TeamJobReport({ job }: { job: TeamJobView & { log?: string[] } }
       {r && r.added.length > 0 && (
         <p className="mt-2 text-xs text-[var(--muted)]">Added: {r.added.length} people</p>
       )}
-      {job.status === "failed" && (job.log || []).some((l) => /Team created|Trying the channels again/.test(l)) && <RetryChannels id={job.id} />}
+      {((job.status === "failed" && (job.log || []).some((l) => /Team created|Trying the channels again/.test(l))) ||
+        (job.status === "done" && (r?.failed?.length ?? 0) > 0)) && <RetryChannels id={job.id} />}
       {job.log && job.log.length > 0 && (
         <details className="mt-2 text-xs text-[var(--muted)]">
           <summary className="cursor-pointer">Steps</summary>
