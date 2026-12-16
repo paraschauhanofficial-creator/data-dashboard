@@ -91,7 +91,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status || 401 });
-  let body: { run?: string; skip?: string; unskip?: string; settings?: Partial<typeof DEFAULT_SETTINGS> };
+  let body: { run?: string; reshare?: string; skip?: string; unskip?: string; settings?: Partial<typeof DEFAULT_SETTINGS> };
   try {
     body = await req.json();
   } catch {
@@ -112,6 +112,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "SyncHub is working on it now." }, { status: 409 });
     }
     if (day.status !== "built") day.status = "waiting";
+    day.error = undefined;
+    day.claimedAt = undefined;
+    day.runRequested = nowIso;
+    day.updatedAt = nowIso;
+    s.days[due] = day;
+  } else if (body.reshare) {
+    // Marked shared, but the post isn't in the chat (e.g. Teams never really
+    // sent it). Share the MOM already made again. SyncHub checks the chat
+    // first, so a MOM that is there is never posted twice.
+    if (body.reshare !== due) {
+      return NextResponse.json({ error: "Only the latest meeting's MOM can be shared again here." }, { status: 409 });
+    }
+    const day = s.days[due];
+    if (!day || day.status !== "shared" || !day.fileId || !day.orgUrl) {
+      return NextResponse.json({ error: "There is no shared MOM to share again for this day." }, { status: 409 });
+    }
+    day.status = "built";
+    day.byHand = false;
     day.error = undefined;
     day.claimedAt = undefined;
     day.runRequested = nowIso;

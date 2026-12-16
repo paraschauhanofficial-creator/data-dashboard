@@ -250,6 +250,17 @@ export default function MomPage() {
                     <Play size={15} /> {dueDay.status === "built" ? "Share now" : "Make & share now"}
                   </Button>
                 )}
+                {dueDay.status === "shared" && (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm(`Share ${dueDay.fileName || "this MOM"} in Project Overview Call again? SyncHub checks the chat first and won't post it twice.`))
+                        act({ reshare: dueDay.date });
+                    }}
+                  >
+                    Not in the chat? Share again
+                  </Button>
+                )}
                 {["waiting", "failed"].includes(dueDay.status) && (
                   <Button disabled={busy} onClick={() => act({ skip: dueDay.date })}>
                     No meeting this day
