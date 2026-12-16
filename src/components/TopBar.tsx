@@ -13,6 +13,7 @@ import { useNotifications, type Alert, type Note, type Process } from "@/compone
 
 const TABS: { href: string; label: string; also?: string[] }[] = [
   { href: "/", label: "Dashboard" },
+  { href: "/todo", label: "To-do" },
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },
