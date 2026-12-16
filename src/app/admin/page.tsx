@@ -141,6 +141,15 @@ async function getCurrentUser() {
     await adminAction(user.id, { action: "reset-2fa" }, `Two-factor reset for ${who}`);
   }
 
+  async function deleteUser(user: Profile) {
+    const who = user.full_name || user.email;
+    const typed = window.prompt(
+      `Delete ${who} (${user.email}) permanently?\n\nTheir account and sign-in are removed and cannot be restored. To keep their history but stop access, switch them to Inactive instead.\n\nType DELETE to confirm.`
+    );
+    if (typed !== "DELETE") return;
+    await adminAction(user.id, { action: "delete" }, `${who} deleted`);
+  }
+
 async function createUser() {
   try {
     setCreatingUser(true);
@@ -232,19 +241,20 @@ async function createUser() {
           <div className="px-4 py-6 text-sm text-[var(--muted)]">Loading…</div>
         ) : (
           <>
-            <div className="hidden grid-cols-[minmax(0,1fr)_140px_130px_130px] gap-4 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-[11.5px] text-[var(--faint)] md:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_140px_130px_110px_100px_90px] gap-4 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-[11.5px] text-[var(--faint)] md:grid">
               <div>User</div>
               <div>Role</div>
               <div>Status</div>
               <div className="text-right">Access</div>
               <div className="text-right">Two-factor</div>
+              <div className="text-right">Remove</div>
             </div>
             {users.map((user) => {
               const busy = updating === user.id;
               return (
                 <div
                   key={user.id}
-                  className="grid grid-cols-2 items-center gap-3 border-b border-[var(--border)] px-4 py-3 md:grid-cols-[minmax(0,1fr)_140px_130px_130px_110px] md:gap-4"
+                  className="grid grid-cols-2 items-center gap-3 border-b border-[var(--border)] px-4 py-3 md:grid-cols-[minmax(0,1fr)_140px_130px_110px_100px_90px] md:gap-4"
                 >
                   <div className="col-span-2 min-w-0 md:col-span-1">
                     {user.full_name && <Name text={user.full_name} className="font-medium" />}
@@ -282,6 +292,16 @@ async function createUser() {
                       className="h-9 rounded-lg border border-[var(--border)] px-3 text-sm text-[var(--muted)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Reset
+                    </button>
+                  </div>
+                  <div className="text-right">
+                    <button
+                      onClick={() => deleteUser(user)}
+                      disabled={!isAdmin || busy || user.id === currentUser?.id}
+                      title={user.id === currentUser?.id ? "You can't delete your own account" : `Delete ${user.email}`}
+                      className="h-9 rounded-lg border border-[var(--red)]/30 px-3 text-sm text-[var(--red)] hover:bg-[var(--red)]/10 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Delete
                     </button>
                   </div>
                 </div>

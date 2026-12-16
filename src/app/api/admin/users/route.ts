@@ -9,6 +9,7 @@ const ROLES = ["staff", "admin"];
 // - { action: "role", userId, role }      change role (staff / admin)
 // - { action: "active", userId, active }  switch the account on or off
 // - { action: "reset-2fa", userId }       remove their authenticator, so they set it up again
+// - { action: "delete", userId }          delete the account and its sign-in (not yourself)
 // Only a signed-in, active admin whose session passed the two-factor code.
 export async function POST(req: Request) {
   const auth = await authorize(req);
@@ -62,6 +63,27 @@ export async function POST(req: Request) {
       if (delError) return NextResponse.json({ error: delError.message }, { status: 500 });
     }
     return NextResponse.json({ ok: true, removed: data.factors.length });
+  }
+
+  if (body.action === "delete") {
+    if (self) {
+      return NextResponse.json({ error: "You can't delete your own account" }, { status: 400 });
+    }
+    // Profile first: if records still point to this person, nothing is deleted and
+    // the admin is told to switch the account off instead.
+    const { error: profileError } = await adminSupabase.from("profiles").delete().eq("id", userId);
+    if (profileError) {
+      return NextResponse.json(
+        { error: `Could not delete: ${profileError.message}. Switch the account to Inactive instead.` },
+        { status: 409 }
+      );
+    }
+    // Then the sign-in itself (also removes their two-factor and sessions).
+    const { error: userError } = await adminSupabase.auth.admin.deleteUser(userId);
+    if (userError && !/not.?found/i.test(userError.message)) {
+      return NextResponse.json({ error: `Profile removed, but the sign-in wasn't: ${userError.message}` }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true });
   }
 
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
