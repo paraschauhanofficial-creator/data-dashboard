@@ -53,6 +53,8 @@ export default function ProjectsPage() {
  const [statusFilter, setStatusFilter] = useState("all");
  // Live IVION state of each project's sites (read by SyncHub), and a filter on it.
  const [ivion, setIvion] = useState<Record<string, IvSum[]>>({});
+ // Arch / MEP EMD, Tier, Area SF and man-hours per project (Tijori + Time Tracker).
+ const [scope, setScope] = useState<Record<string, Scope>>({});
  const [ivionFilter, setIvionFilter] = useState("all");
  const [clientFilter, setClientFilter] = useState("");
  // The project whose Tijori details are open in the side panel.
@@ -78,6 +80,8 @@ export default function ProjectsPage() {
     const get = async () => {
       const res = await authFetch("/api/ivion/projects").catch(() => null);
       if (res && res.ok) setIvion((await res.json()).projects || {});
+      const sc = await authFetch("/api/projects/scope").catch(() => null);
+      if (sc && sc.ok) setScope((await sc.json()).projects || {});
     };
     get();
     const id = setInterval(() => document.visibilityState === "visible" && get(), 120_000);
@@ -361,6 +365,7 @@ for (const entry of topLevel) {
           <Name text={project.project_name} className="font-medium" />
           {!isChild && <Name text={project.client} className="mt-0.5 text-xs text-[var(--muted)]" />}
         </td>
+        <ScopeCells s={scope[project.project_no]} />
         <td className="whitespace-nowrap px-4 py-3 text-[var(--muted)]">{fmtCreated(project.created_at)}</td>
         <td className="px-4 py-3">
           <Pill tone={dataTone(project.data_status)}>{project.data_status || "—"}</Pill>
@@ -486,6 +491,11 @@ for (const entry of topLevel) {
             <colgroup>
               <col className="w-[110px]" />
               <col />
+              <col className="w-[110px]" />
+              <col className="w-[110px]" />
+              <col className="w-[90px]" />
+              <col className="w-[100px]" />
+              <col className="w-[90px]" />
               <col className="w-[130px]" />
               <col className="w-[170px]" />
               <col className="w-[230px]" />
@@ -495,6 +505,11 @@ for (const entry of topLevel) {
               <tr className="text-left text-[11.5px] text-[var(--faint)]">
                 <th className="px-4 py-2.5 font-medium">Proj #</th>
                 <th className="px-4 py-2.5 font-medium">Project</th>
+                <th className="px-3 py-2.5 font-medium">Arch EMD</th>
+                <th className="px-3 py-2.5 font-medium">MEP EMD</th>
+                <th className="px-3 py-2.5 font-medium">Tier</th>
+                <th className="px-3 py-2.5 text-right font-medium">Area SF</th>
+                <th className="px-3 py-2.5 text-right font-medium">Man-hours</th>
                 <th className="px-4 py-2.5 font-medium">Created</th>
                 <th className="px-4 py-2.5 font-medium">Data status</th>
                 <th className="px-4 py-2.5 font-medium">IVION (live)</th>
@@ -521,6 +536,7 @@ for (const entry of topLevel) {
                         <Name text={groupLabel(entry)} className="font-medium" />
                         <Name text={entry.parent.client} className="mt-0.5 text-xs text-[var(--muted)]" />
                       </td>
+                      <ScopeCells s={groupScope([entry.parent, ...entry.children].map((c: any) => scope[c.project_no]))} group />
                       <td className="whitespace-nowrap px-4 py-3 text-[var(--muted)]">{fmtCreated(entry.parent.created_at)}</td>
                       <td className="px-4 py-3">
                         <span className="inline-flex items-center gap-1.5 text-xs text-[var(--accent)]">
@@ -612,6 +628,43 @@ for (const entry of topLevel) {
 // page. Projects without an IVION site keep their manual status, greyed.
 
 type IvSum = { site: string; live: string; panoramas: number; storage: string; processing: number; uploading: number; ready: number; toDownload: number; toAlign: number };
+
+// Scope from Tijori and the Time Tracker (see /api/projects/scope).
+type Scope = { archEmd?: string; mepEmd?: string; tier?: string; areaSf?: number | null; areaText?: string; hours?: number };
+
+const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+// A main project with sub-projects: area and man-hours added up; EMD and tier
+// only when all of them agree.
+function groupScope(list: (Scope | undefined)[]): Scope | undefined {
+  const all = list.filter(Boolean) as Scope[];
+  if (!all.length) return undefined;
+  const same = (k: "archEmd" | "mepEmd" | "tier") => {
+    const v = [...new Set(all.map((x) => x[k]).filter(Boolean))];
+    return v.length === 1 ? v[0] : v.length > 1 ? "Mixed" : undefined;
+  };
+  const area = all.reduce((n, x) => n + (x.areaSf || 0), 0);
+  const hours = all.reduce((n, x) => n + (x.hours || 0), 0);
+  return { archEmd: same("archEmd"), mepEmd: same("mepEmd"), tier: same("tier"), areaSf: area || null, hours: hours || undefined };
+}
+
+function ScopeCells({ s, group }: { s?: Scope; group?: boolean }) {
+  const dash = <span className="text-[var(--faint)]">—</span>;
+  const text = (v?: string) => (v ? <span className="block truncate" title={v}>{v}</span> : dash);
+  return (
+    <>
+      <td className="px-3 py-3 text-xs text-[var(--muted)]">{text(s?.archEmd)}</td>
+      <td className="px-3 py-3 text-xs text-[var(--muted)]">{text(s?.mepEmd)}</td>
+      <td className="px-3 py-3 text-xs text-[var(--muted)]">{text(s?.tier)}</td>
+      <td className="num whitespace-nowrap px-3 py-3 text-right text-xs" title={group ? "Total of its sub-projects" : s?.areaText ? "Approximate area from Tijori (no Area SF in the Time Tracker)" : undefined}>
+        {s?.areaSf ? nf.format(s.areaSf) : s?.areaText ? <span className="text-[var(--faint)]">~{s.areaText}</span> : dash}
+      </td>
+      <td className="num whitespace-nowrap px-3 py-3 text-right text-xs" title={group ? "Total of its sub-projects" : undefined}>
+        {s?.hours ? nf.format(s.hours) : dash}
+      </td>
+    </>
+  );
+}
 
 function IvionCell({ sites, manual }: { sites?: IvSum[]; manual: any }) {
   if (!sites || !sites.length) {
