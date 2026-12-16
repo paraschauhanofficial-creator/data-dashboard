@@ -55,7 +55,7 @@ export async function GET(req: Request) {
     if (["shared", "skipped", "manual", "missed"].includes(day.status)) return NextResponse.json({ job: null });
     if (day.status === "failed" && !day.runRequested) return NextResponse.json({ job: null });
     if (day.claimedAt && now - Date.parse(day.claimedAt) < CLAIM_MS && day.status === "working") return NextResponse.json({ job: null });
-    const resume = day.status === "built" || (day.fileId && day.anyoneUrl) ? { fileId: day.fileId, anyoneUrl: day.anyoneUrl, webUrl: day.webUrl } : null;
+    const resume = day.status === "built" || (day.fileId && day.orgUrl) ? { fileId: day.fileId, webUrl: day.webUrl } : null;
     day.claimedAt = new Date(now).toISOString();
     if (day.status !== "built") day.status = "working";
     day.runRequested = undefined;

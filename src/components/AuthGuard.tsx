@@ -26,6 +26,13 @@ export default function AuthGuard({ children }: Props) {
       return;
     }
 
+    // Two-factor: the session must have passed the 6-digit code.
+    const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal?.currentLevel !== "aal2") {
+      router.push("/mfa");
+      return;
+    }
+
     setLoading(false);
   }
 

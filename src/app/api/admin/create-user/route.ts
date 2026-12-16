@@ -1,48 +1,17 @@
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
-
-const adminSupabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { persistSession: false, autoRefreshToken: false } }
-);
+import { adminSupabase, authorize } from "@/lib/synchub-store";
 
 const ALLOWED_ROLES = ["staff", "admin"];
 
 export async function POST(req: Request) {
   try {
-    // 1. Only a signed-in, active admin may create users.
-    const token = req.headers
-      .get("authorization")
-      ?.replace(/^Bearer\s+/i, "");
-
-    if (!token) {
-      return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+    // 1. Only a signed-in, active admin who passed the two-factor code.
+    const auth = await authorize(req);
+    if (!auth.ok || auth.via !== "user") {
+      return NextResponse.json({ error: "Not signed in" }, { status: auth.status ?? 401 });
     }
-
-    const {
-      data: { user: caller },
-      error: callerError,
-    } = await adminSupabase.auth.getUser(token);
-
-    if (callerError || !caller) {
-      return NextResponse.json({ error: "Not signed in" }, { status: 401 });
-    }
-
-    const { data: callerProfile } = await adminSupabase
-      .from("profiles")
-      .select("role, is_active")
-      .eq("id", caller.id)
-      .single();
-
-    if (
-      callerProfile?.role !== "admin" ||
-      callerProfile?.is_active === false
-    ) {
-      return NextResponse.json(
-        { error: "Only admins can create users" },
-        { status: 403 }
-      );
+    if (!auth.admin) {
+      return NextResponse.json({ error: "Only admins can create users" }, { status: 403 });
     }
 
     // 2. Check the new user's details.
@@ -55,9 +24,9 @@ export async function POST(req: Request) {
       );
     }
 
-    if (String(password).length < 6) {
+    if (String(password).length < 8) {
       return NextResponse.json(
-        { error: "Password must be at least 6 characters" },
+        { error: "Password must be at least 8 characters" },
         { status: 400 }
       );
     }
@@ -77,10 +46,10 @@ export async function POST(req: Request) {
 
     // 4. Save name and role on the profile.
     if (data.user) {
+      // Created by an admin, so switched on. Upsert in case no profile row was made yet.
       await adminSupabase
         .from("profiles")
-        .update({ full_name: fullName || null, role: newRole })
-        .eq("id", data.user.id);
+        .upsert({ id: data.user.id, full_name: fullName || null, role: newRole, is_active: true }, { onConflict: "id" });
     }
 
     return NextResponse.json(data);

@@ -1,0 +1,68 @@
+import { NextResponse } from "next/server";
+import { adminSupabase, authorize } from "@/lib/synchub-store";
+
+export const dynamic = "force-dynamic";
+
+const ROLES = ["staff", "admin"];
+
+// Admin actions on a user, done on the server only:
+// - { action: "role", userId, role }      change role (staff / admin)
+// - { action: "active", userId, active }  switch the account on or off
+// - { action: "reset-2fa", userId }       remove their authenticator, so they set it up again
+// Only a signed-in, active admin whose session passed the two-factor code.
+export async function POST(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "user") {
+    return NextResponse.json({ error: "Not signed in" }, { status: auth.status ?? 401 });
+  }
+  if (!auth.admin) {
+    return NextResponse.json({ error: "Only admins can do this" }, { status: 403 });
+  }
+
+  let body: { action?: string; userId?: string; role?: string; active?: boolean };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  const userId = String(body.userId ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(userId)) {
+    return NextResponse.json({ error: "Unknown user" }, { status: 400 });
+  }
+  const self = userId === auth.userId;
+
+  if (body.action === "role") {
+    const role = String(body.role ?? "");
+    if (!ROLES.includes(role)) return NextResponse.json({ error: "Unknown role" }, { status: 400 });
+    if (self && role !== "admin") {
+      return NextResponse.json({ error: "You can't remove your own admin role" }, { status: 400 });
+    }
+    const { error } = await adminSupabase.from("profiles").update({ role }).eq("id", userId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === "active") {
+    const active = body.active === true;
+    if (self && !active) {
+      return NextResponse.json({ error: "You can't switch off your own account" }, { status: 400 });
+    }
+    const { error } = await adminSupabase.from("profiles").update({ is_active: active }).eq("id", userId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // A switched-off account is refused at once by every page, data route and
+    // database rule, even with a session still open.
+    return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === "reset-2fa") {
+    const { data, error } = await adminSupabase.auth.admin.mfa.listFactors({ userId });
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    for (const f of data.factors) {
+      const { error: delError } = await adminSupabase.auth.admin.mfa.deleteFactor({ id: f.id, userId });
+      if (delError) return NextResponse.json({ error: delError.message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, removed: data.factors.length });
+  }
+
+  return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+}

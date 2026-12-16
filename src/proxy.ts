@@ -36,6 +36,7 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   const isLoginPage = path === "/login";
+  const isMfaPage = path === "/mfa";
 
   function redirectTo(target: string) {
     const redirect = NextResponse.redirect(new URL(target, request.url));
@@ -56,12 +57,20 @@ export async function proxy(request: NextRequest) {
     .eq("id", user.id)
     .single();
 
-  if (profile?.is_active === false) {
+  // Only accounts an admin created and left switched on.
+  if (!profile || profile.is_active !== true) {
     await supabase.auth.signOut();
     return isLoginPage ? response : redirectTo("/login");
   }
 
-  if (isLoginPage) {
+  // Two-factor: every page needs a session that passed the 6-digit code.
+  const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  const passedCode = aal?.currentLevel === "aal2";
+  if (!passedCode) {
+    return isMfaPage ? response : redirectTo("/mfa");
+  }
+
+  if (isLoginPage || isMfaPage) {
     return redirectTo("/");
   }
 

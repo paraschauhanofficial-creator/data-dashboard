@@ -21,7 +21,6 @@ type Day = {
   momNo?: string;
   fileName?: string;
   webUrl?: string;
-  anyoneUrl?: string;
   orgUrl?: string;
   previous?: string;
   followUpFor?: string;
@@ -76,7 +75,7 @@ function CopyLink({ url, label }: { url: string; label: string }) {
 }
 
 function Links({ day }: { day: Day }) {
-  if (!day.webUrl && !day.anyoneUrl) return null;
+  if (!day.webUrl && !day.orgUrl) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
       {day.webUrl && (
@@ -90,7 +89,6 @@ function Links({ day }: { day: Day }) {
         </a>
       )}
       {day.orgUrl && <CopyLink url={day.orgUrl} label="Copy BIMstream link (view & edit)" />}
-      {day.anyoneUrl && <CopyLink url={day.anyoneUrl} label="Copy outside link (anyone, view only)" />}
     </div>
   );
 }
@@ -356,7 +354,7 @@ export default function MomPage() {
             <div className="text-sm text-[var(--muted)]">
               <p>
                 Runs in the Chrome profile signed in as <span className="text-[var(--text)]">{s.account}</span>. The MOM is posted with the link people in
-                BIMstream Inc can view and edit. An &quot;anyone with the link can view&quot; link is made too, for people outside BIMstream.
+                BIMstream Inc can view and edit. Only people signed in with a BIMstream Inc account can open it.
               </p>
               <p className="mt-1 text-[var(--faint)]">
                 It starts when Teams shows &quot;Recap ready: {s.recapChat.title}&quot; for that day, then checks the recap&apos;s date again before reading it.

@@ -34,9 +34,13 @@ export async function GET(req: Request) {
       presence,
       settings,
       now: new Date().toISOString(),
-      // Signed-in team members can copy the secret into the extension's settings.
-      // The extension itself never receives it from here.
-      ...(auth.via === "user" ? { importSecret: process.env.TIJORI_IMPORT_SECRET ?? "" } : {}),
+      // Only admins (signed in, with two-factor) can see the secret, to paste it into
+      // SyncHub's settings. The extension itself never receives it from here.
+      ...(auth.via === "user" && auth.admin
+        ? { importSecret: process.env.TIJORI_IMPORT_SECRET ?? "" }
+        : auth.via === "user"
+          ? { secretAdminsOnly: true }
+          : {}),
     });
   } catch (e) {
     return NextResponse.json(

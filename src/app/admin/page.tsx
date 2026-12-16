@@ -7,6 +7,7 @@ import Modal from "@/components/ui/Modal";
 import Name from "@/components/ui/Name";
 import Button from "@/components/ui/Button";
 import { supabase } from "@/lib/supabase";
+import { authFetch } from "@/lib/auth-fetch";
 import { Check, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -103,86 +104,62 @@ async function getCurrentUser() {
 
 
 
-  async function updateUserRole(userId: string, newRole: string) {
-  setUpdating(userId);
-
-  const { error } = await supabase.rpc('update_user_role', {
-    user_id: userId,
-    new_role: newRole,
-  });
-
-  setUpdating(null);
-
-  if (error) {
-    setSuccess(`error: ${error.message}`);
-    return;
-  }
-
-  setSuccess("Role updated successfully");
-  await loadUsers();
-  setTimeout(() => setSuccess(null), 3000);
-}
-
-
-
-
-
-  async function toggleUserStatus(userId: string, currentStatus: boolean) {
-    // Check if current user is admin
-    if (currentUser?.role !== "admin") {
-      setSuccess("error: Only admins can change status");
-      return;
-    }
-
+  // Admin actions run on the server (admin + two-factor checked there).
+  async function adminAction(userId: string, payload: Record<string, unknown>, done: string) {
     setUpdating(userId);
-
-    const { error } = await supabase
-      .from("profiles")
-      .update({ is_active: !currentStatus })
-      .eq("id", userId);
-
+    const res = await authFetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, ...payload }),
+    });
     setUpdating(null);
-
-    if (error) {
-      setSuccess(`error: ${error.message}`);
+    const result = res ? await res.json().catch(() => ({})) : { error: "Not signed in" };
+    if (!res || !res.ok) {
+      setSuccess(`error: ${result.error ?? "Could not update"}`);
       return;
     }
-
-    setSuccess("Status updated successfully");
+    setSuccess(done);
     await loadUsers();
     setTimeout(() => setSuccess(null), 3000);
   }
 
+  async function updateUserRole(userId: string, newRole: string) {
+    await adminAction(userId, { action: "role", role: newRole }, "Role updated");
+  }
 
+  async function toggleUserStatus(userId: string, currentStatus: boolean) {
+    if (currentUser?.role !== "admin") {
+      setSuccess("error: Only admins can change status");
+      return;
+    }
+    await adminAction(userId, { action: "active", active: !currentStatus }, "Status updated");
+  }
 
-
-
-
+  async function resetTwoFactor(user: Profile) {
+    const who = user.full_name || user.email;
+    if (!window.confirm(`Reset two-factor for ${who}? They will set up their authenticator app again at next sign-in.`)) return;
+    await adminAction(user.id, { action: "reset-2fa" }, `Two-factor reset for ${who}`);
+  }
 
 async function createUser() {
   try {
     setCreatingUser(true);
 
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    const response = await fetch(
-      "/api/admin/create-user",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session?.access_token ?? ""}`,
-        },
-        body: JSON.stringify({
-          email: newEmail,
-          password: newPassword,
-          fullName: newName,
-          role: newRole,
-        }),
-      }
-    );
+    const response = await authFetch("/api/admin/create-user", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: newEmail,
+        password: newPassword,
+        fullName: newName,
+        role: newRole,
+      }),
+    });
+    if (!response) {
+      setSuccess("error: Not signed in");
+      setCreatingUser(false);
+      return;
+    }
 
     const result = await response.json();
 
@@ -260,13 +237,14 @@ async function createUser() {
               <div>Role</div>
               <div>Status</div>
               <div className="text-right">Access</div>
+              <div className="text-right">Two-factor</div>
             </div>
             {users.map((user) => {
               const busy = updating === user.id;
               return (
                 <div
                   key={user.id}
-                  className="grid grid-cols-2 items-center gap-3 border-b border-[var(--border)] px-4 py-3 md:grid-cols-[minmax(0,1fr)_140px_130px_130px] md:gap-4"
+                  className="grid grid-cols-2 items-center gap-3 border-b border-[var(--border)] px-4 py-3 md:grid-cols-[minmax(0,1fr)_140px_130px_130px_110px] md:gap-4"
                 >
                   <div className="col-span-2 min-w-0 md:col-span-1">
                     {user.full_name && <Name text={user.full_name} className="font-medium" />}
@@ -296,6 +274,15 @@ async function createUser() {
                   </button>
                   <div className="text-right text-xs text-[var(--faint)]">
                     {busy ? "Updating…" : isAdmin ? "Can edit" : "View only"}
+                  </div>
+                  <div className="text-right">
+                    <button
+                      onClick={() => resetTwoFactor(user)}
+                      disabled={!isAdmin || busy}
+                      className="h-9 rounded-lg border border-[var(--border)] px-3 text-sm text-[var(--muted)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Reset
+                    </button>
                   </div>
                 </div>
               );

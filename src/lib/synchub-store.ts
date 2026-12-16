@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { timingSafeEqual } from "crypto";
 
 // Server-only storage for SyncHub settings and sync status.
 // Uses a private Supabase Storage bucket (created automatically), so no
@@ -169,15 +170,33 @@ export async function savePresence(presence: Presence) {
 
 // Who is calling? Either the SyncHub extension (shared secret) or a signed-in,
 // active dashboard user (Supabase access token in the Authorization header).
+// Same-length, constant-time comparison, so the secret can't be guessed by timing.
+function sameSecret(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+// The "aal" claim of a token that Supabase has already verified (getUser):
+// "aal2" means this session passed the 6-digit two-factor code.
+function assuranceLevel(token: string): string | null {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    return typeof payload.aal === "string" ? payload.aal : null;
+  } catch {
+    return null;
+  }
+}
+
+// Who may call the dashboard's data routes:
+// - SyncHub, with the import secret;
+// - a signed-in user whose account an admin created and left active, and whose
+//   session passed the two-factor code.
 export async function authorize(
   req: Request
-): Promise<{ ok: boolean; via?: "extension" | "user"; status?: number }> {
+): Promise<{ ok: boolean; via?: "extension" | "user"; admin?: boolean; userId?: string; status?: number }> {
   const secret = req.headers.get("x-import-secret");
-  if (
-    secret &&
-    process.env.TIJORI_IMPORT_SECRET &&
-    secret === process.env.TIJORI_IMPORT_SECRET
-  ) {
+  if (secret && process.env.TIJORI_IMPORT_SECRET && sameSecret(secret, process.env.TIJORI_IMPORT_SECRET)) {
     return { ok: true, via: "extension" };
   }
 
@@ -187,12 +206,14 @@ export async function authorize(
   const { data, error } = await adminSupabase.auth.getUser(token);
   if (error || !data.user) return { ok: false, status: 401 };
 
+  if (assuranceLevel(token) !== "aal2") return { ok: false, status: 401 };
+
   const { data: profile } = await adminSupabase
     .from("profiles")
-    .select("is_active")
+    .select("is_active, role")
     .eq("id", data.user.id)
     .single();
-  if (profile?.is_active === false) return { ok: false, status: 403 };
+  if (!profile || profile.is_active !== true) return { ok: false, status: 403 };
 
-  return { ok: true, via: "user" };
+  return { ok: true, via: "user", admin: profile.role === "admin", userId: data.user.id };
 }

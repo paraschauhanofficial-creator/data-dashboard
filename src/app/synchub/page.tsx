@@ -54,6 +54,7 @@ export default function SyncHubPage() {
   const [origin, setOrigin] = useState("");
   const [copied, setCopied] = useState("");
   const [secret, setSecret] = useState("");
+  const [secretAdminsOnly, setSecretAdminsOnly] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
   const presence = useSyncHubPresence();
 
@@ -89,6 +90,7 @@ export default function SyncHubPage() {
       setSources(data.sources || []);
       setStatus(data.status || {});
       setSecret(data.importSecret || "");
+      setSecretAdminsOnly(!!data.secretAdminsOnly);
       setFinishedMode(data.settings?.finishedProjects === "archive" ? "archive" : "skip");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load settings");
@@ -351,6 +353,10 @@ export default function SyncHubPage() {
                     {copied === "secret" ? <Check size={14} /> : <Copy size={14} />}
                   </button>
                 </div>
+              ) : secretAdminsOnly ? (
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  Only admins can see the secret. Ask an admin to set up SyncHub on this computer.
+                </p>
               ) : (
                 <p className="mt-1 text-xs text-[var(--amber)]">
                   Not set. Add TIJORI_IMPORT_SECRET to the dashboard&apos;s environment

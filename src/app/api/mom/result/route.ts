@@ -54,7 +54,7 @@ export async function POST(req: Request) {
       const v = str(b[k], 200);
       if (v) day[k] = v;
     }
-    for (const k of ["webUrl", "anyoneUrl", "orgUrl"] as const) {
+    for (const k of ["webUrl", "orgUrl"] as const) {
       const v = url(b[k]);
       if (v) day[k] = v;
     }
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
       day.status = "manual";
     } else if (kind === "failed") {
       // A file already in OneDrive stays: the next try only posts it.
-      day.status = day.fileId && day.anyoneUrl ? "built" : "failed";
+      day.status = day.fileId && day.orgUrl ? "built" : "failed";
       day.error = str(b.error, 400) || "Stopped";
     } else {
       return NextResponse.json({ error: "Unknown report" }, { status: 400 });

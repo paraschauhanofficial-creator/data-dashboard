@@ -36,7 +36,6 @@ export type MomDay = {
   fileName?: string; // "MOM-111226.docx"
   fileId?: string; // OneDrive file id once uploaded
   webUrl?: string; // opens the file (owner)
-  anyoneUrl?: string; // "anyone with the link can view"
   orgUrl?: string; // "people in BIMstream with the link can edit"
   previous?: string; // the MOM it carried forward from
   followUpFor?: string; // YYYY-MM-DD: next working day

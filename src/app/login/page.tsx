@@ -36,15 +36,17 @@ export default function LoginPage() {
       .eq("id", data.user.id)
       .single();
 
-    if (profile?.is_active === false) {
+    // Only accounts an admin created and left switched on may continue.
+    if (!profile || profile.is_active !== true) {
       await supabase.auth.signOut();
       setLoading(false);
-      setError("Your account has been disabled. Contact an admin.");
+      setError("This account isn't active. Contact an admin.");
       return;
     }
 
+    // Next: the 6-digit code from the authenticator app (or first-time setup).
     setLoading(false);
-    router.push("/");
+    router.push("/mfa");
     router.refresh();
   }
 
