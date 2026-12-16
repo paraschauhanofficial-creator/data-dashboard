@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { isApproved } from "@/lib/approved";
 
 // Runs on the server before every page loads.
 // - Not signed in            -> sent to /login
@@ -69,8 +70,8 @@ export async function proxy(request: NextRequest) {
     .eq("id", user.id)
     .single();
 
-  // Only accounts an admin created and left switched on.
-  if (!profile || profile.is_active !== true) {
+  // Only accounts an admin created (approved) and left switched on.
+  if (!isApproved(user) || !profile || profile.is_active !== true) {
     await supabase.auth.signOut();
     return isLoginPage ? response : redirectTo("/login");
   }

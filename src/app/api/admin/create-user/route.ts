@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminSupabase, authorize } from "@/lib/synchub-store";
+import { APPROVED_META } from "@/lib/approved";
 
 const ALLOWED_ROLES = ["staff", "admin"];
 
@@ -38,6 +39,7 @@ export async function POST(req: Request) {
       email,
       password,
       email_confirm: true,
+      app_metadata: APPROVED_META, // made by an admin: allowed in
     });
 
     if (error) {

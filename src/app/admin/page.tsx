@@ -10,6 +10,7 @@ import { supabase } from "@/lib/supabase";
 import { authFetch } from "@/lib/auth-fetch";
 import { Check, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
+import AccessRequests from "./AccessRequests";
 
 type Profile = {
   id: string;
@@ -230,6 +231,8 @@ async function createUser() {
           {success}
         </div>
       )}
+
+      {isAdmin && <AccessRequests onCreated={() => void loadUsers()} />}
 
       <Panel className="overflow-hidden">
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">

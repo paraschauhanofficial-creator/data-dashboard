@@ -6,6 +6,7 @@ import { getJobs } from "@/lib/teams-create-store";
 import { getJob as getPostJob } from "@/lib/teams-post-store";
 import { SYNCHUB_VERSION } from "@/lib/synchub-package";
 import { getMomStore, CLAIM_MS } from "@/lib/mom-store";
+import { pendingRequests } from "@/lib/access-requests";
 
 export const dynamic = "force-dynamic";
 
@@ -24,24 +25,37 @@ const newer = (a?: string, b?: string) => {
 // The navbar's bell and process indicator: stored notifications, plus what
 // is true right now (SyncHub offline or out of date, a source signed out,
 // and every process that is running).
-let lastAnswer: { at: number; body: unknown } | null = null;
+// Cached apart for admins and others: admins also see access requests.
+const lastAnswer: Record<"admin" | "staff", { at: number; body: unknown } | null> = { admin: null, staff: null };
 
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
   // Every open page asks; the same answer serves all of them for 15 s.
-  if (lastAnswer && Date.now() - lastAnswer.at < 15_000) return NextResponse.json(lastAnswer.body);
+  const who = auth.admin ? "admin" : "staff";
+  const cached = lastAnswer[who];
+  if (cached && Date.now() - cached.at < 15_000) return NextResponse.json(cached.body);
   const now = Date.now();
-  const [notes, presence, ivion, jobs, post, mom] = await Promise.all([
+  const [notes, presence, ivion, jobs, post, mom, asking] = await Promise.all([
     getNotes(),
     getPresence(),
     getIvionStoreRecent().catch(() => null),
     getJobs().catch(() => []),
     getPostJob().catch(() => null),
     getMomStore().catch(() => null),
+    auth.admin ? pendingRequests().catch(() => []) : Promise.resolve([]),
   ]);
 
   const alerts: Alert[] = [];
+  // Admins only: people waiting for a dashboard account.
+  if (asking.length)
+    alerts.push({
+      id: "access-requests",
+      level: "warning",
+      title: `${asking.length} ${asking.length === 1 ? "person is" : "people are"} asking for access`,
+      body: asking.slice(0, 3).map((x) => `${x.name} (${x.email})`).join(", ") + (asking.length > 3 ? ` and ${asking.length - 3} more` : "") + ". Create their password on the Admin page.",
+      href: "/admin",
+    });
   const online = !!presence.lastSeen && now - Date.parse(presence.lastSeen) < ONLINE_MS;
   if (!online)
     alerts.push({
@@ -82,6 +96,6 @@ export async function GET(req: Request) {
       processes.push({ id: `mom-${d.date}`, kind: "mom", title: `Making ${(d.fileName || "the MOM").replace(/\.docx$/, "")}`, step: d.step || "Reading the recap", href: "/mom" });
   }
   const body = { notes: notes.slice(-150).reverse(), alerts, processes, now: new Date(now).toISOString() };
-  lastAnswer = { at: now, body };
+  lastAnswer[who] = { at: now, body };
   return NextResponse.json(body);
 }

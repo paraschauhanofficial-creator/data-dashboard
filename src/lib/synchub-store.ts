@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { timingSafeEqual } from "crypto";
+import { isApproved } from "@/lib/approved";
 
 // Server-only storage for SyncHub settings and sync status.
 // Uses a private Supabase Storage bucket (created automatically), so no
@@ -207,6 +208,7 @@ export async function authorize(
   if (error || !data.user) return { ok: false, status: 401 };
 
   if (assuranceLevel(token) !== "aal2") return { ok: false, status: 401 };
+  if (!isApproved(data.user)) return { ok: false, status: 403 }; // not made by an admin
 
   const { data: profile } = await adminSupabase
     .from("profiles")

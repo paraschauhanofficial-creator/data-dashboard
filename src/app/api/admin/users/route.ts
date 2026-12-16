@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminSupabase, authorize } from "@/lib/synchub-store";
+import { APPROVED_META } from "@/lib/approved";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,15 @@ export async function POST(req: Request) {
     }
     const { error } = await adminSupabase.from("profiles").update({ is_active: active }).eq("id", userId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // An admin switching an account on also approves it (see lib/approved.ts).
+    if (active) {
+      const { data: u } = await adminSupabase.auth.admin.getUserById(userId);
+      const meta = (u?.user?.app_metadata || {}) as Record<string, unknown>;
+      if (meta.approved !== true) {
+        const { error: metaError } = await adminSupabase.auth.admin.updateUserById(userId, { app_metadata: { ...meta, ...APPROVED_META } });
+        if (metaError) return NextResponse.json({ error: metaError.message }, { status: 500 });
+      }
+    }
     // A switched-off account is refused at once by every page, data route and
     // database rule, even with a session still open.
     return NextResponse.json({ ok: true });
