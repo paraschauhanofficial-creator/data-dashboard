@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck, Loader2, X } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
+import SearchBox from "@/components/SearchBox";
 import { useSyncHubPresence } from "@/components/SyncHubStatus";
 import { useNotifications, type Alert, type Note, type Process } from "@/components/useNotifications";
 
@@ -14,6 +15,7 @@ import { useNotifications, type Alert, type Note, type Process } from "@/compone
 const TABS: { href: string; label: string; also?: string[] }[] = [
   { href: "/", label: "Dashboard" },
   { href: "/todo", label: "To-do" },
+  { href: "/pipeline", label: "Pipeline" },
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },
@@ -87,6 +89,7 @@ export default function TopBar() {
           </Link>
           <Tabs className="hidden min-w-0 flex-1 lg:flex" />
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            <SearchBox />
             <SyncHubChip />
             <ProcessMenu processes={n.processes} />
             <BellMenu {...n} />

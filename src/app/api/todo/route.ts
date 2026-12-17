@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminSupabase, authorize } from "@/lib/synchub-store";
 import { buildTodo, changeTodo } from "@/lib/todo";
+import { dropPipelineCache } from "@/lib/pipeline";
 
 export const dynamic = "force-dynamic";
 
@@ -35,5 +36,6 @@ export async function POST(req: Request) {
   }
   const r = await changeTodo(body, w.name!);
   if ("error" in r) return NextResponse.json({ error: r.error }, { status: 400 });
+  dropPipelineCache(); // a tick can move a project to another stage
   return NextResponse.json({ ok: true });
 }

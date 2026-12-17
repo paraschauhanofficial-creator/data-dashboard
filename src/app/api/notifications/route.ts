@@ -7,6 +7,7 @@ import { getJob as getPostJob } from "@/lib/teams-post-store";
 import { SYNCHUB_VERSION } from "@/lib/synchub-package";
 import { getMomStore, CLAIM_MS } from "@/lib/mom-store";
 import { pendingRequests } from "@/lib/access-requests";
+import { deliveryRisks } from "@/lib/pipeline";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,7 @@ export async function GET(req: Request) {
   const cached = lastAnswer[who];
   if (cached && Date.now() - cached.at < 15_000) return NextResponse.json(cached.body);
   const now = Date.now();
-  const [notes, presence, ivion, jobs, post, mom, asking] = await Promise.all([
+  const [notes, presence, ivion, jobs, post, mom, asking, risky] = await Promise.all([
     getNotes(),
     getPresence(),
     getIvionStoreRecent().catch(() => null),
@@ -44,9 +45,30 @@ export async function GET(req: Request) {
     getPostJob().catch(() => null),
     getMomStore().catch(() => null),
     auth.admin ? pendingRequests().catch(() => []) : Promise.resolve([]),
+    deliveryRisks().catch(() => []),
   ]);
 
   const alerts: Alert[] = [];
+  // Deliveries overdue or likely to miss their target (from the Pipeline).
+  const overdue = risky.filter((x) => x.risk?.level === "overdue");
+  const atRisk = risky.filter((x) => x.risk?.level === "risk");
+  const name = (x: (typeof risky)[number]) => `${x.no} ${x.name}`;
+  if (overdue.length)
+    alerts.push({
+      id: "deliveries-overdue",
+      level: "error",
+      title: `${overdue.length} ${overdue.length === 1 ? "delivery is" : "deliveries are"} overdue`,
+      body: overdue.slice(0, 3).map(name).join(", ") + (overdue.length > 3 ? ` and ${overdue.length - 3} more` : ""),
+      href: "/pipeline",
+    });
+  if (atRisk.length)
+    alerts.push({
+      id: "deliveries-at-risk",
+      level: "warning",
+      title: `${atRisk.length} ${atRisk.length === 1 ? "delivery is" : "deliveries are"} at risk`,
+      body: atRisk.slice(0, 3).map((x) => `${name(x)}: ${x.risk!.why}`).join(" · ") + (atRisk.length > 3 ? ` and ${atRisk.length - 3} more` : ""),
+      href: "/pipeline",
+    });
   // Admins only: people waiting for a dashboard account.
   if (asking.length)
     alerts.push({
