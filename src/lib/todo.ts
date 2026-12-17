@@ -270,6 +270,20 @@ export async function changeTodo(body: Record<string, unknown>, who: string): Pr
       t.done = done ? { by: who, at } : undefined;
       break;
     }
+    case "task-comment": {
+      const t = s.tasks.find((x) => x.id === body.id);
+      if (!t) return { error: "Task not found" };
+      const text = str(body.text, 1000);
+      if (!text) return { error: "Write the comment first" };
+      t.comments = [...(t.comments || []), { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, by: who, at, text }].slice(-100);
+      break;
+    }
+    case "task-comment-delete": {
+      const t = s.tasks.find((x) => x.id === body.id);
+      if (!t || !t.comments?.some((c) => c.id === body.commentId)) return { error: "Comment not found" };
+      t.comments = t.comments.filter((c) => c.id !== body.commentId);
+      break;
+    }
     case "task-delete": {
       const before = s.tasks.length;
       s.tasks = s.tasks.filter((x) => x.id !== body.id);

@@ -76,8 +76,11 @@ export type IvionTodo = {
 
 export type Repeat = "none" | "daily" | "weekdays" | "weekly";
 
+export type TaskComment = { id: string; by: string; at: string; text: string };
+
 export type TaskTodo = {
   id: string;
+  comments?: TaskComment[]; // the team's notes on the task, oldest first
   text: string;
   repeat: Repeat;
   due?: string; // ISO date
