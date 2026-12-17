@@ -81,6 +81,7 @@ export type IvRecord = {
   firstSeen: string; // ISO, or "initial" for what was there at the first read
   uploadStatus?: string | null; // last upload status seen ("" once uploaded)
   uploadedSeen?: string | null; // first seen in the upload list
+  uploadDoneSeen?: string | null; // when its upload was first seen complete ("initial": before tracking)
   processedAt?: string | null;
   processedSeen?: string | null; // first seen in processed data
   status?: string | null; // processed status (ADDED, …)
@@ -267,6 +268,10 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
     if (!u.name) continue;
     const r = rec(scanKey(u.name) || u.name, u.name);
     r.recordedAt = u.recordedAt || r.recordedAt;
+    // When the upload finished: the first read that sees it complete. If it
+    // was already complete at its very first read, that read is the best we know.
+    const pending = (x?: string | null) => /INCOMPLETE|VALIDAT|UPLOADING|PENDING|FAIL|ERROR|CORRUPT/.test((x || "").toUpperCase());
+    if (!pending(u.status) && !r.uploadDoneSeen) r.uploadDoneSeen = firstLedger || r.firstSeen === "initial" ? "initial" : nowIso;
     r.uploadStatus = u.status;
     r.uploadedSeen ||= nowIso;
     r.panoramas = u.panoramas ?? r.panoramas;
@@ -383,7 +388,9 @@ function siteChanges(site: string, a: IvSiteDetail, b: IvSiteDetail): (Omit<Note
   if (a.uploads && b.uploads) {
     const prevUp = new Map(a.uploads.map((x) => [x.name, x]));
     const newUp = b.uploads.filter((x) => !prevUp.has(x.name));
-    if (newUp.length) out.push({ ...base, at: latestOf(newUp.map((x) => x.recordedAt)), level: "info", title: `${newUp.length} dataset${newUp.length === 1 ? "" : "s"} uploaded to ${site}`, body: listOf(newUp.map((x) => x.name.split(" ")[0])), key: `iv-up-${site}-${newUp.map((x) => x.name).sort().join("|").slice(0, 120)}` });
+    // Dated when it was seen uploaded (now), not by its scan date; the scan date goes in the text.
+    const scanned = latestOf(newUp.map((x) => x.recordedAt));
+    if (newUp.length) out.push({ ...base, level: "info", title: `${newUp.length} dataset${newUp.length === 1 ? "" : "s"} uploaded to ${site}`, body: listOf(newUp.map((x) => x.name.split(" ")[0])) + (scanned ? ` · scanned ${new Date(scanned).toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", year: "numeric" })}` : ""), key: `iv-up-${site}-${newUp.map((x) => x.name).sort().join("|").slice(0, 120)}` });
     const failed = b.uploads.filter((x) => /FAIL|ERROR|CORRUPT/.test(x.status) && !/FAIL|ERROR|CORRUPT/.test(prevUp.get(x.name)?.status || ""));
     if (failed.length) out.push({ ...base, level: "error", title: `Upload failed on ${site}`, body: listOf(failed.map((x) => x.name.split(" ")[0])), key: `iv-upfail-${site}-${failed.map((x) => x.name).join("|").slice(0, 120)}` });
   }

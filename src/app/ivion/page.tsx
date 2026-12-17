@@ -34,6 +34,7 @@ type Rec = {
   firstSeen: string;
   uploadStatus?: string | null;
   uploadedSeen?: string | null;
+  uploadDoneSeen?: string | null;
   processedAt?: string | null;
   processedSeen?: string | null;
   status?: string | null;
@@ -77,8 +78,20 @@ const ago = (iso?: string | null, now = Date.now()) => {
   const d = Math.round(h / 24);
   return d < 30 ? `${d} d ago` : new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 };
-const when = (iso?: string | null) =>
-  iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+// Dates always say the year when it isn't this year ("Aug 27, 2025, 11:45 PM").
+const when = (iso?: string | null) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const thisYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString("en-US", { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }), hour: "numeric", minute: "2-digit" });
+};
+// The date each step of the flow goes by: uploaded = first seen in IVION's
+// upload list; ready = when its upload was seen complete; processed = IVION's
+// own "Processed at". Records from before tracking began have no real date.
+const realSeen = (iso?: string | null) => (iso && iso !== "initial" ? iso : null);
+const upAt = (r: Rec) => (r.firstSeen === "initial" ? null : realSeen(r.uploadedSeen));
+const readyAt = (r: Rec) => realSeen(r.uploadDoneSeen) || upAt(r);
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
 // Dataset management's Task manager keeps finished jobs; they start with IVION's icon name.
 const DM_DONE = /^(check_circle|check|done|task_alt|error|cancel|highlight_off|block)\w*\b/i;
@@ -345,8 +358,9 @@ export default function IvionPage() {
     [taskRange, now]
   );
   const flow = useMemo(() => {
-    const uploaded = recs.filter((x) => (x.st === "uploading" || x.st === "failed") && inRange(x.r.recordedAt || x.r.firstSeen));
-    const ready = recs.filter((x) => x.st === "ready" && inRange(x.r.recordedAt || x.r.firstSeen));
+    // Each step goes by its own date (not the scan date); before tracking, the scan date.
+    const uploaded = recs.filter((x) => (x.st === "uploading" || x.st === "failed") && inRange(upAt(x.r) || x.r.recordedAt));
+    const ready = recs.filter((x) => x.st === "ready" && inRange(readyAt(x.r) || x.r.recordedAt));
     const processed = recs.filter((x) => x.st === "processed" && inRange(x.r.processedAt));
     const day = (iso?: string | null) => !!iso && now - Date.parse(iso) < DAY;
     const later = (st: DStage) => !["uploading", "failed"].includes(st);
@@ -356,7 +370,7 @@ export default function IvionPage() {
       ready,
       processed,
       // Moved on in the last 24 hours.
-      upDone: recs.filter((x) => later(x.st) && day(x.r.uploadedSeen)).length,
+      upDone: recs.filter((x) => later(x.st) && day(realSeen(x.r.uploadDoneSeen))).length,
       toTask: recs.filter((x) => !["uploading", "failed", "ready"].includes(x.st) && day(taskOf(x.s, x.r)?.startedAt)).length,
       toDm: recs.filter((x) => ["dm", "bundled", "added"].includes(x.st) && day(x.r.addedSeen)).length,
     };
@@ -527,7 +541,8 @@ export default function IvionPage() {
                   <Moved n={flow.upDone} text="finished uploading and moved to Ready for processing" />
                   {flow.uploaded.length ? (
                     <Grouped
-                      rows={flow.uploaded.map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
+                      rows={flow.uploaded.map(({ s, r }) => ({ s, key: r.key, at: upAt(r) || r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
+                      atLabel="uploaded"
                       id="up"
                       open={openGroup}
                       setOpen={setOpenGroup}
@@ -543,7 +558,8 @@ export default function IvionPage() {
                   <Moved n={flow.toTask} text="went into a processing task" />
                   {flow.ready.length ? (
                     <Grouped
-                      rows={flow.ready.map(({ s, r }) => ({ s, key: r.key, at: r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
+                      rows={flow.ready.map(({ s, r }) => ({ s, key: r.key, at: readyAt(r) || r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
+                      atLabel="ready since"
                       id="ready"
                       open={openGroup}
                       setOpen={setOpenGroup}
@@ -561,6 +577,7 @@ export default function IvionPage() {
                   {flow.processed.length ? (
                     <Grouped
                       rows={flow.processed.map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
+                      atLabel="processed"
                       id="done"
                       open={openGroup}
                       setOpen={setOpenGroup}
@@ -986,7 +1003,11 @@ function RecLine({ r, s, now }: { r: Rec; s: Site; now: number }) {
   const st = dStage(r, s);
   return (
     <DatasetLine name={r.name} isNew={fresh(r.firstSeen, now)} pill={<Pill tone={D_TONE[st]}>{st === "uploading" && r.uploadStatus ? r.uploadStatus.toLowerCase() : D_LABEL[st]}</Pill>}>
-      recorded {capWhen(r.recordedAt)}
+      <span title={r.recordedAt ? `IVION "Recorded at": ${when(r.recordedAt)} India time` : undefined}>
+        scanned {scanTime(r.name) ? `${scanTime(r.name)} site time` : capWhen(r.recordedAt)}
+      </span>
+      {r.firstSeen === "initial" ? " · in IVION before tracking began" : upAt(r) ? ` · uploaded ${when(upAt(r))}` : ""}
+      {realSeen(r.uploadDoneSeen) && realSeen(r.uploadDoneSeen) !== upAt(r) ? ` · upload complete ${when(r.uploadDoneSeen)}` : ""}
       {r.processedAt ? ` · processed ${when(r.processedAt)}` : ""}
       {r.panoramas ? ` · ${r.panoramas} panoramas` : ""}
       {r.size ? ` · ${r.size}` : ""}
@@ -996,9 +1017,19 @@ function RecLine({ r, s, now }: { r: Rec; s: Site; now: number }) {
 
 // Capture time written in a dataset name (the scanner's local time).
 function capWhen(s?: string | null) {
-  if (!s) return "—";
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return when(s);
+}
+
+// The scan's date and time as the scanner wrote it in the dataset name (the
+// site's local time, e.g. "2026-12-14_18.28.54" → "Dec 14, 2026, 6:28 PM").
+// IVION's "Recorded at" is the same moment in India time, which for US scans
+// can fall on the next day, so the name's date is the one to go by.
+function scanTime(name: string): string | null {
+  const m = name.match(/(\d{4})-(\d{2})-(\d{2})_(\d{2})\.(\d{2})\.(\d{2})/);
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
+  const thisYear = +m[1] === new Date().getFullYear();
+  return d.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }), hour: "numeric", minute: "2-digit" });
 }
 
 function pctOf(a: string, b: string) {
@@ -1296,7 +1327,7 @@ function SubHead({ title, note }: { title: string; note?: string }) {
 type GRow = { s: Site; key: string; at?: string | null; isNew: boolean; panoramas: number };
 
 // Datasets grouped by project: one line per project, opened to list them.
-function Grouped({ rows, id, open, setOpen, render, extra }: { rows: GRow[]; id: string; open: string | null; setOpen: (v: string | null) => void; render: (r: GRow) => React.ReactNode; extra?: (rows: GRow[]) => string }) {
+function Grouped({ rows, id, open, setOpen, render, extra, atLabel }: { rows: GRow[]; id: string; open: string | null; setOpen: (v: string | null) => void; render: (r: GRow) => React.ReactNode; extra?: (rows: GRow[]) => string; atLabel?: string }) {
   const groups = new Map<string, { s: Site; rows: GRow[]; latest: number }>();
   for (const r of rows) {
     const g = groups.get(r.s.name) || { s: r.s, rows: [], latest: 0 };
@@ -1321,7 +1352,10 @@ function Grouped({ rows, id, open, setOpen, render, extra }: { rows: GRow[]; id:
                   {isOpen ? <ChevronDown size={14} className="shrink-0 text-[var(--faint)]" /> : <ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />}
                   <SiteName s={g.s} />
                 </span>
-                <span className="num whitespace-nowrap text-xs text-[var(--muted)]">{g.latest ? when(new Date(g.latest).toISOString()) : "—"}</span>
+                <span className="num whitespace-nowrap text-xs text-[var(--muted)]">
+                  {atLabel && g.latest ? <span className="font-sans text-[var(--faint)]">{atLabel} </span> : null}
+                  {g.latest ? when(new Date(g.latest).toISOString()) : "—"}
+                </span>
               </div>
               <p className="mt-0.5 pl-5 text-xs text-[var(--muted)]">
                 {g.rows.length} dataset{g.rows.length === 1 ? "" : "s"}
