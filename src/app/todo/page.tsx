@@ -299,7 +299,11 @@ function ListTab({ data, act, pick }: { data: TodoData; act: Act; pick: (id: str
         {tasks.length === 0 ? (
           <p className="px-4 pb-2 text-sm text-[var(--muted)]">No tasks. Add one on the right.</p>
         ) : (
-          tasks.map((t) => <TaskRow key={t.id} t={t} act={act} />)
+          <div className="space-y-2 px-4 pb-2 pt-1">
+            {tasks.map((t) => (
+              <TaskRow key={t.id} t={t} act={act} />
+            ))}
+          </div>
         )}
       </Panel>
 
@@ -603,17 +607,23 @@ function TasksTab({ data, act }: { data: TodoData; act: Act }) {
   return (
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
       <div className="space-y-5">
-        <Panel className="overflow-hidden py-1">
-          {open.length === 0 ? <p className="px-4 py-4 text-sm text-[var(--muted)]">No open tasks.</p> : open.map((t) => <TaskRow key={t.id} t={t} act={act} withDelete />)}
-        </Panel>
+        {open.length === 0 ? (
+          <Panel className="px-4 py-4 text-sm text-[var(--muted)]">No open tasks.</Panel>
+        ) : (
+          <div className="space-y-2">
+            {open.map((t) => (
+              <TaskRow key={t.id} t={t} act={act} withDelete />
+            ))}
+          </div>
+        )}
         {done.length > 0 && (
           <section>
             <h2 className="mb-2 text-sm font-semibold text-[var(--muted)]">Done</h2>
-            <Panel className="overflow-hidden py-1">
+            <div className="space-y-2">
               {done.map((t) => (
                 <TaskRow key={t.id} t={t} act={act} withDelete />
               ))}
-            </Panel>
+            </div>
           </section>
         )}
       </div>
@@ -626,10 +636,16 @@ function TasksTab({ data, act }: { data: TodoData; act: Act }) {
   );
 }
 
+// One task as a card: tick, title, its details as chips, a comment badge and
+// an arrow that opens the comments.
 function TaskRow({ t, act, withDelete }: { t: TaskTodo; act: Act; withDelete?: boolean }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const comments = t.comments || [];
+  const last = comments[comments.length - 1];
+  const dueLeft = t.due ? Math.round((Date.parse(t.due + "T00:00:00") - Date.parse(new Date().toDateString())) / 86_400_000) : undefined;
+  const dueTone =
+    dueLeft === undefined || t.done ? "border-[var(--border)] text-[var(--muted)]" : dueLeft < 0 ? "border-[var(--red)]/50 text-[var(--red)]" : dueLeft <= 1 ? "border-[var(--amber)]/50 text-[var(--amber)]" : "border-[var(--border)] text-[var(--muted)]";
   const send = () => {
     const v = text.trim();
     if (!v) return;
@@ -641,85 +657,122 @@ function TaskRow({ t, act, withDelete }: { t: TaskTodo; act: Act; withDelete?: b
     });
     setText("");
   };
+  const chip = "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]";
+
   return (
-    <div className={t.done ? "opacity-60" : ""}>
-      <div className="flex items-start gap-3 px-4 py-2.5">
+    <div
+      className={`rounded-xl border bg-[var(--surface)] transition-colors ${open ? "border-[var(--border-strong)]" : "border-[var(--border)] hover:border-[var(--border-strong)]"} ${t.done ? "opacity-60" : ""}`}
+    >
+      <div className="flex items-start gap-3 px-3.5 py-3">
         <Tick on={!!t.done} label={`Done: ${t.text}`} onChange={() => act({ action: "task-done", id: t.id, done: !t.done }, tickTask(t.id, !t.done))} />
-        <div className="min-w-0 flex-1">
-          <Title done={!!t.done}>{t.text}</Title>
-          <Meta>
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="min-w-0 flex-1 text-left">
+          <span className={`block text-sm font-medium [overflow-wrap:anywhere] ${t.done ? "text-[var(--muted)] line-through" : ""}`}>{t.text}</span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {t.repeat !== "none" && (
-              <span className="mr-1 inline-flex items-center gap-1">
-                <RepeatIcon size={11} /> {REPEAT[t.repeat]} ·
+              <span className={`${chip} border-[var(--accent)]/40 text-[var(--accent)]`}>
+                <RepeatIcon size={11} /> {REPEAT[t.repeat]}
               </span>
             )}
-            {t.due ? `Due ${fmtDay(t.due)} · ` : ""}
-            {t.done ? `Done by ${firstName(t.done.by)}, ${fmtWhen(t.done.at)}` : `Added by ${firstName(t.createdBy)}`}
-            {" · "}
+            {t.due && (
+              <span className={`${chip} ${dueTone}`}>
+                {dueLeft !== undefined && !t.done && dueLeft < 0 ? `Overdue · ${fmtDay(t.due)}` : dueLeft === 0 && !t.done ? "Due today" : `Due ${fmtDay(t.due)}`}
+              </span>
+            )}
+            <span className="text-[11px] text-[var(--faint)]">
+              {t.done ? `Done by ${firstName(t.done.by)}, ${fmtWhen(t.done.at)}` : `Added by ${firstName(t.createdBy)}, ${fmtWhen(t.createdAt)}`}
+            </span>
+          </span>
+          {!open && last && (
+            <span className="mt-1.5 block truncate text-xs text-[var(--muted)]">
+              <span className="text-[var(--faint)]">{last.by === ME ? "You" : firstName(last.by)}:</span> {last.text}
+            </span>
+          )}
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={comments.length ? `${comments.length} comment${comments.length === 1 ? "" : "s"}, ${open ? "hide" : "show"}` : `Add a comment`}
+            title={comments.length ? `${comments.length} comment${comments.length === 1 ? "" : "s"}` : "No comments yet"}
+            className={`inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs transition-colors ${
+              comments.length ? "bg-[var(--accent)]/15 text-[var(--accent)] hover:bg-[var(--accent)]/25" : "text-[var(--faint)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+            }`}
+          >
+            <MessageSquare size={13} fill={comments.length ? "currentColor" : "none"} fillOpacity={comments.length ? 0.25 : 0} />
+            {comments.length > 0 && <span className="num font-medium">{comments.length}</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={open ? "Hide comments" : "Show comments"}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+          >
+            <ChevronDown size={15} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+          {withDelete && (
             <button
-              type="button"
-              onClick={() => setOpen((v) => !v)}
-              aria-expanded={open}
-              className="inline-flex items-center gap-1 text-[var(--muted)] hover:text-[var(--text)]"
+              aria-label={`Delete task ${t.text}`}
+              onClick={() => {
+                if (window.confirm(`Delete the task "${t.text}"?`))
+                  act({ action: "task-delete", id: t.id }, (d) => ({ ...d, tasks: d.tasks.filter((x) => x.id !== t.id) }));
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--faint)] hover:bg-[var(--surface-2)] hover:text-[var(--red)]"
             >
-              <MessageSquare size={11} />
-              {comments.length ? `${comments.length} comment${comments.length === 1 ? "" : "s"}` : "Comment"}
+              <Trash2 size={14} />
             </button>
-          </Meta>
-          {!open && comments.length > 0 && (
-            <p className="mt-1 truncate text-xs text-[var(--muted)]">
-              <span className="text-[var(--faint)]">{firstName(comments[comments.length - 1].by)}:</span> {comments[comments.length - 1].text}
-            </p>
           )}
         </div>
-        {withDelete && (
-          <button
-            aria-label={`Delete task ${t.text}`}
-            onClick={() => {
-              if (window.confirm(`Delete the task "${t.text}"?`))
-                act({ action: "task-delete", id: t.id }, (d) => ({ ...d, tasks: d.tasks.filter((x) => x.id !== t.id) }));
-            }}
-            className="mt-0.5 text-[var(--faint)] hover:text-[var(--red)]"
-          >
-            <Trash2 size={15} />
-          </button>
-        )}
       </div>
+
       {open && (
-        <div className="mb-2 ml-12 mr-4 rounded-lg border border-[var(--border)] bg-[var(--bg)]/40">
+        <div className="border-t border-[var(--border)] px-3.5 pb-3 pt-2.5">
+          <div className="mb-2 text-[11px] font-medium text-[var(--faint)]">Comments</div>
           {comments.length === 0 ? (
-            <p className="px-3 py-2 text-xs text-[var(--faint)]">No comments yet.</p>
+            <p className="mb-2 text-xs text-[var(--faint)]">No comments yet. Write the first one below.</p>
           ) : (
-            <ul className="divide-y divide-[var(--border)]">
-              {comments.map((c) => (
-                <li key={c.id} className="group flex items-start gap-2 px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] text-[var(--faint)]">
-                      {c.by === ME ? "You" : c.by}, {fmtWhen(c.at)}
+            <ul className="mb-2.5 space-y-2.5">
+              {comments.map((c) => {
+                const who = c.by === ME ? "You" : c.by;
+                const initials = who
+                  .split(/\s+/)
+                  .map((w) => w[0])
+                  .slice(0, 2)
+                  .join("")
+                  .toUpperCase();
+                return (
+                  <li key={c.id} className="group flex items-start gap-2.5">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] text-[10px] font-semibold text-[var(--muted)]" aria-hidden>
+                      {initials}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] text-[var(--faint)]">
+                        <span className="text-[var(--muted)]">{who}</span> · {fmtWhen(c.at)}
+                      </div>
+                      <p className="mt-0.5 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{c.text}</p>
                     </div>
-                    <p className="mt-0.5 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{c.text}</p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Delete comment"
-                    onClick={() => {
-                      if (window.confirm("Delete this comment?"))
-                        act({ action: "task-comment-delete", id: t.id, commentId: c.id }, (d) => {
-                          const x = d.tasks.find((y) => y.id === t.id);
-                          if (x) x.comments = (x.comments || []).filter((y) => y.id !== c.id);
-                          return d;
-                        });
-                    }}
-                    className="text-[var(--faint)] opacity-0 hover:text-[var(--red)] focus:opacity-100 group-hover:opacity-100"
-                  >
-                    <X size={13} />
-                  </button>
-                </li>
-              ))}
+                    <button
+                      type="button"
+                      aria-label="Delete comment"
+                      onClick={() => {
+                        if (window.confirm("Delete this comment?"))
+                          act({ action: "task-comment-delete", id: t.id, commentId: c.id }, (d) => {
+                            const x = d.tasks.find((y) => y.id === t.id);
+                            if (x) x.comments = (x.comments || []).filter((y) => y.id !== c.id);
+                            return d;
+                          });
+                      }}
+                      className="text-[var(--faint)] opacity-0 hover:text-[var(--red)] focus:opacity-100 group-hover:opacity-100"
+                    >
+                      <X size={13} />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           <form
-            className="flex items-end gap-2 border-t border-[var(--border)] p-2"
+            className="flex items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               send();
@@ -738,7 +791,7 @@ function TaskRow({ t, act, withDelete }: { t: TaskTodo; act: Act; withDelete?: b
               maxLength={1000}
               placeholder="Write a comment (Enter to post, Shift+Enter for a new line)"
               aria-label={`Comment on ${t.text}`}
-              className="min-h-9 flex-1 resize-y rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+              className="min-h-9 flex-1 resize-y rounded-md border border-[var(--border)] bg-[var(--bg)]/40 px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
             />
             <Button type="submit" variant="primary" className="h-9 px-3" disabled={!text.trim()} aria-label="Post comment">
               <Send size={14} />
