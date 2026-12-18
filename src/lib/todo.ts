@@ -1,6 +1,6 @@
 import { readJson, writeJson } from "@/lib/synchub-store";
 import { buildTimeTracking } from "@/lib/timetracking";
-import { ivionByProject, type IvSiteSummary } from "@/lib/ivion";
+import { getIvionStoreRecent, isStaleIvionNote, ivionByProject, type IvSiteSummary } from "@/lib/ivion";
 import { getJobs } from "@/lib/teams-create-store";
 import { getNotes } from "@/lib/notifications";
 import {
@@ -126,13 +126,15 @@ export function dropTodoCache() {
 export async function buildTodo(): Promise<TodoData> {
   if (cache && Date.now() - cache.at < 20_000) return cache.body;
 
-  const [tt, ivion, jobs, notes, store] = await Promise.all([
+  const [tt, ivion, jobs, allNotes, store, ivStore] = await Promise.all([
     buildTimeTracking(),
     ivionByProject().catch(() => ({}) as Record<string, IvSiteSummary[]>),
     getJobs().catch(() => []),
     getNotes().catch(() => []),
     getTodoStore(),
+    getIvionStoreRecent(30_000).catch(() => null),
   ]);
+  const notes = allNotes.filter((n) => !isStaleIvionNote(n, ivStore));
 
   // Sub-project channels a team request could not make (from its leftovers).
   const channelGaps = new Map<string, string>();

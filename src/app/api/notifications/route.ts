@@ -8,6 +8,7 @@ import { SYNCHUB_VERSION } from "@/lib/synchub-package";
 import { getMomStore, CLAIM_MS } from "@/lib/mom-store";
 import { pendingRequests } from "@/lib/access-requests";
 import { deliveryRisks } from "@/lib/pipeline";
+import { isStaleIvionNote } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
 
@@ -117,7 +118,9 @@ export async function GET(req: Request) {
     if (d.status === "working" && d.claimedAt && now - Date.parse(d.claimedAt) < CLAIM_MS)
       processes.push({ id: `mom-${d.date}`, kind: "mom", title: `Making ${(d.fileName || "the MOM").replace(/\.docx$/, "")}`, step: d.step || "Reading the recap", href: "/mom" });
   }
-  const body = { notes: notes.slice(-150).reverse(), alerts, processes, now: new Date(now).toISOString() };
+  // Old false "datasets uploaded/processed" alerts are left out.
+  const shown = notes.filter((n) => !isStaleIvionNote(n, ivion));
+  const body = { notes: shown.slice(-150).reverse(), alerts, processes, now: new Date(now).toISOString() };
   lastAnswer[who] = { at: now, body };
   return NextResponse.json(body);
 }

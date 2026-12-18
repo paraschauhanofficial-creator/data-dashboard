@@ -63,6 +63,9 @@ export type IvSiteDetail = {
   unbundledLoaded?: Record<string, boolean | null>;
   bundleTasks?: string[];
   error?: string | null;
+  // Reads in a row that found a list empty although it had rows before (a
+  // panel that did not load). After 3 in a row the empty list is believed.
+  emptyReads?: { tasks?: number; processed?: number; uploads?: number };
 };
 export type IvSite = {
   name: string;
@@ -206,7 +209,7 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
   const name = str(d?.name, 200)?.trim();
   if (!name) return { ok: false };
   const store = batch ? batch.store : await getIvionStore();
-  const tasks = (Array.isArray(d.tasks) ? d.tasks : []).slice(0, 100).map((t: Record<string, unknown>) => ({
+  let tasks = (Array.isArray(d.tasks) ? d.tasks : []).slice(0, 100).map((t: Record<string, unknown>) => ({
     name: str(t.name, 200) || "",
     startedAt: iso(t.startedAt),
     started: str(t.started, 80),
@@ -220,7 +223,7 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
     percent: typeof t.percent === "number" ? Math.max(0, Math.min(100, t.percent)) : null,
     datasetNames: Array.isArray(t.datasetNames) ? (t.datasetNames as unknown[]).slice(0, 100).map((x) => String(x).slice(0, 300)) : undefined,
   }));
-  const processed = (Array.isArray(d.processed) ? d.processed : []).slice(0, 400).map((p: Record<string, unknown>) => ({
+  let processed = (Array.isArray(d.processed) ? d.processed : []).slice(0, 400).map((p: Record<string, unknown>) => ({
     name: str(p.name, 300) || "",
     status: (str(p.status, 40) || "").toUpperCase(),
     processedAt: iso(p.processedAt),
@@ -229,7 +232,7 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
     size: str(p.size, 30),
     units: str(p.units, 30),
   }));
-  const uploads = (Array.isArray(d.uploads) ? d.uploads : []).slice(0, 400).map((u: Record<string, unknown>) => ({
+  let uploads = (Array.isArray(d.uploads) ? d.uploads : []).slice(0, 400).map((u: Record<string, unknown>) => ({
     name: str(u.name, 300) || "",
     status: (str(u.status, 40) || "").toUpperCase(),
     recordedAt: iso(u.recordedAt),
@@ -238,6 +241,24 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
     size: str(u.size, 30),
   }));
   const prev = store.details[name];
+  // A list that comes back empty although it had rows last time is most
+  // likely a panel that did not load in time: keep the last rows (up to 3 such
+  // reads in a row), so nothing looks deleted and then "new" again.
+  const emptyReads = { ...(prev?.emptyReads || {}) };
+  let glitch = false;
+  const keep = <T,>(key: "tasks" | "processed" | "uploads", now: T[], before: T[] | undefined): T[] => {
+    if (!now.length && before && before.length) {
+      emptyReads[key] = (emptyReads[key] || 0) + 1;
+      if (emptyReads[key]! < 3) {
+        glitch = true;
+        return before;
+      }
+    } else emptyReads[key] = 0;
+    return now;
+  };
+  tasks = keep("tasks", tasks, prev?.tasks as typeof tasks | undefined);
+  processed = keep("processed", processed, prev?.processed as typeof processed | undefined);
+  if (Array.isArray(d.uploads)) uploads = keep("uploads", uploads, prev?.uploads as typeof uploads | undefined);
   const bundles = Array.isArray(d.bundles)
     ? d.bundles.slice(0, 50).map((b: Record<string, unknown>) => ({
         name: str(b.name, 200) || "",
@@ -263,6 +284,11 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
   // One record per scan (older records keyed by name|time are merged first).
   const led = ((store.ledger ||= {})[name] = mergeLedger((store.ledger || {})[name] || {}));
   const firstLedger = !Object.keys(led).length;
+  // Scans already known before this read: never announced as new again.
+  const known = {
+    up: new Set(Object.values(led).filter((x) => x.uploadedSeen).map((x) => x.key)),
+    proc: new Set(Object.values(led).filter((x) => x.processedAt || x.status).map((x) => x.key)),
+  };
   const rec = (key: string, nm: string): IvRecord =>
     (led[key] ||= { key, name: nm, firstSeen: firstLedger ? "initial" : nowIso, lastSeen: nowIso });
   for (const u of uploads) {
@@ -300,7 +326,7 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
   // Only a complete read (every page) can say something is gone.
   const fullUp = Array.isArray(d.uploads) && (num(d.uploadsTotal) ?? uploads.length) <= uploads.length;
   const fullPr = (num(d.processedTotal) ?? processed.length) <= processed.length;
-  if (fullUp && fullPr) for (const r of Object.values(led)) if (r.lastSeen !== nowIso && !r.gone) r.gone = nowIso;
+  if (fullUp && fullPr && !glitch) for (const r of Object.values(led)) if (r.lastSeen !== nowIso && !r.gone) r.gone = nowIso;
   store.details[name] = {
     id: str(d.id, 40) ?? prev?.id ?? null,
     readAt: new Date().toISOString(),
@@ -323,6 +349,7 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
       : prev?.unbundledLoaded,
     bundleTasks: Array.isArray(d.bundleTasks) ? (d.bundleTasks as unknown[]).slice(0, 30).map((x) => String(x).slice(0, 200)) : prev?.bundleTasks || [],
     error: str(d.error, 200) ?? null,
+    emptyReads,
   };
   const inst = (store.instance ||= {});
   const st = d.storage as { used?: unknown; total?: unknown } | undefined;
@@ -333,12 +360,12 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
   if (pano && num(pano.total)) inst.panoramas = { used: num(pano.used) || 0, total: num(pano.total) || 0 };
   inst.readAt = new Date().toISOString();
   if (batch) {
-    if (!first && prev) batch.notes.push(...siteChanges(name, prev, store.details[name]));
+    if (!first && prev) batch.notes.push(...siteChanges(name, prev, store.details[name], known));
     return { ok: true };
   }
   await writeJson(FILE, store);
   recent = null;
-  if (!first && prev) await notify(siteChanges(name, prev, store.details[name]));
+  if (!first && prev) await notify(siteChanges(name, prev, store.details[name], known));
   return { ok: true };
 }
 
@@ -372,7 +399,13 @@ const latestOf = (xs: (string | null | undefined)[]) => {
 
 // Every note is dated with when it happened in IVION (upload recorded,
 // processing started / finished, dataset processed), not when SyncHub saw it.
-function siteChanges(site: string, a: IvSiteDetail, b: IvSiteDetail): (Omit<Note, "id" | "at" | "seen"> & { at?: string | null })[] {
+function siteChanges(
+  site: string,
+  a: IvSiteDetail,
+  b: IvSiteDetail,
+  known: { up: Set<string>; proc: Set<string> } = { up: new Set(), proc: new Set() }
+): (Omit<Note, "id" | "at" | "seen"> & { at?: string | null })[] {
+  const k = (n: string) => scanKey(n) || n;
   const out: (Omit<Note, "id" | "at" | "seen"> & { at?: string | null })[] = [];
   const base = { kind: "ivion" as const, href: "/ivion" };
   const prevTasks = new Map(a.tasks.map((t) => [t.name, t]));
@@ -386,13 +419,13 @@ function siteChanges(site: string, a: IvSiteDetail, b: IvSiteDetail): (Omit<Note
     }
   }
   const prevProc = new Map(a.processed.map((x) => [x.name, x]));
-  const newProc = b.processed.filter((x) => !prevProc.has(x.name));
+  const newProc = b.processed.filter((x) => !prevProc.has(x.name) && !known.proc.has(k(x.name)));
   if (newProc.length) out.push({ ...base, at: latestOf(newProc.map((x) => x.processedAt)), level: "success", title: `${newProc.length} dataset${newProc.length === 1 ? "" : "s"} processed on ${site}`, body: listOf(newProc.map((x) => x.name.split(" ")[0])), key: `iv-proc-${site}-${newProc.map((x) => x.name).sort().join("|").slice(0, 120)}` });
   const nowAdded = b.processed.filter((x) => x.status.startsWith("ADDED") && prevProc.has(x.name) && !prevProc.get(x.name)!.status.startsWith("ADDED"));
   if (nowAdded.length) out.push({ ...base, level: "info", title: `${nowAdded.length} dataset${nowAdded.length === 1 ? "" : "s"} added to dataset management on ${site}`, body: listOf(nowAdded.map((x) => x.name.split(" ")[0])), key: `iv-added-${site}-${nowAdded.map((x) => x.name).sort().join("|").slice(0, 120)}` });
   if (a.uploads && b.uploads) {
     const prevUp = new Map(a.uploads.map((x) => [x.name, x]));
-    const newUp = b.uploads.filter((x) => !prevUp.has(x.name));
+    const newUp = b.uploads.filter((x) => !prevUp.has(x.name) && !known.up.has(k(x.name)));
     // Dated when it was seen uploaded (now), not by its scan date; the scan date goes in the text.
     const scanned = latestOf(newUp.map((x) => x.recordedAt));
     if (newUp.length) out.push({ ...base, level: "info", title: `${newUp.length} dataset${newUp.length === 1 ? "" : "s"} uploaded to ${site}`, body: listOf(newUp.map((x) => x.name.split(" ")[0])) + (scanned ? ` · scanned ${new Date(scanned).toLocaleDateString("en-US", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", year: "numeric" })}` : ""), key: `iv-up-${site}-${newUp.map((x) => x.name).sort().join("|").slice(0, 120)}` });
@@ -726,4 +759,25 @@ export async function ivionByProject() {
     (map[s.link.no] ||= []).push(summarizeSite(s.name, store.details[s.name], Object.values(mergeLedger(store.ledger?.[s.name] || {})), store.usage));
   }
   return map;
+}
+
+
+// Alerts made before the fix above, when a panel that did not load made old
+// scans look new: "8 datasets uploaded to X" although the dashboard already
+// knew those scans for a long time. Hidden from the bell and the To-do list.
+export function isStaleIvionNote(n: Note, store: IvionStore | null): boolean {
+  if (!store || n.kind !== "ivion") return false;
+  const m = /^\d+ datasets? (uploaded to|processed on) (.+)$/.exec(n.title);
+  if (!m) return false;
+  const led = Object.values(mergeLedger(store.ledger?.[m[2]] || {}));
+  if (!led.length) return false;
+  const names = (n.body || "").split(" · ")[0].replace(/ and \d+ more$/, "").split(", ").map((x) => x.trim()).filter(Boolean);
+  if (!names.length) return false;
+  const at = Date.parse(n.at) - 2 * 3_600_000;
+  const before = (iso?: string | null) => iso === "initial" || (!!iso && Date.parse(iso) < at);
+  return names.every((nm) => {
+    const recs = led.filter((r) => r.name.startsWith(nm + " ") || r.name === nm);
+    if (!recs.length) return false;
+    return recs.every((r) => (m[1] === "uploaded to" ? before(r.firstSeen) || before(r.uploadedSeen) : before(r.processedSeen)));
+  });
 }
