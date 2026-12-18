@@ -43,6 +43,9 @@ export async function POST(req: Request) {
     j.status = "channels";
     j.kind = "channel";
     j.teamMembers = [];
+    // Requests made before names were cleaned: a channel name ending with a
+    // full stop can't be created in Teams ("Create is not available").
+    j.channels = j.channels.map((c) => ({ ...c, name: noEndDot(c.name) }));
     j.result = emptyResult();
     j.startedAt = undefined;
     j.updatedAt = new Date().toISOString();
