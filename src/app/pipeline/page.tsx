@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Clock, Users } from "lucide-react";
 import { PageShell, Panel } from "@/components/ui/Page";
+import SubTabs, { OVERSIGHT_TABS } from "@/components/ui/SubTabs";
 import { inputClass } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 import { STAGES, type PipelineData, type PipelineItem } from "@/lib/pipeline-types";
@@ -61,6 +62,7 @@ export default function PipelinePage() {
       title="Pipeline"
       subtitle="Where every active project is, how long it has been there, and which deliveries are at risk. Stages come from Tijori, IVION and the ticks on the To-do page."
     >
+      <SubTabs label="Oversight sections" tabs={OVERSIGHT_TABS} active="pipeline" />
       {error && <div className="mb-4 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-3 py-2 text-sm text-[var(--red)]">{error}</div>}
 
       <div className="mb-4 flex flex-wrap items-center gap-3">

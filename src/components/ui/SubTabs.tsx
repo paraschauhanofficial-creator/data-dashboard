@@ -45,6 +45,16 @@ export default function SubTabs({ tabs, active, onPick, label }: { tabs: SubTab[
   );
 }
 
+// Oversight: the To-do sections and the Pipeline, in one row.
+export const OVERSIGHT_TABS: SubTab[] = [
+  { id: "list", label: "List", href: "/todo" },
+  { id: "pipeline", label: "Pipeline", href: "/pipeline" },
+  { id: "checks", label: "Project checks", href: "/todo?tab=checks" },
+  { id: "deliveries", label: "Deliveries", href: "/todo?tab=deliveries" },
+  { id: "ivion", label: "IVION updates", href: "/todo?tab=ivion" },
+  { id: "tasks", label: "Tasks", href: "/todo?tab=tasks" },
+];
+
 export const TEAMS_TABS: SubTab[] = [
   { id: "time-tracking", label: "Time Tracking", href: "/time-tracking" },
   { id: "mom", label: "MOM", href: "/mom" },

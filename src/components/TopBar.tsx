@@ -14,14 +14,14 @@ import { useNotifications, type Alert, type Note, type Process } from "@/compone
 
 const TABS: { href: string; label: string; also?: string[] }[] = [
   { href: "/", label: "Dashboard" },
-  { href: "/todo", label: "To-do" },
-  { href: "/pipeline", label: "Pipeline" },
+  // Oversight: the To-do list and the Pipeline, as sub-tabs.
+  { href: "/todo", label: "Oversight", also: ["/pipeline"] },
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },
   // Teams: Time Tracking and MOM, as sub-tabs.
   { href: "/time-tracking", label: "Teams", also: ["/mom"] },
-  { href: "/synchub", label: "SyncHub" },
+  // SyncHub: opened from the SyncHub chip on the right.
 ];
 
 const LEVEL_COLOR: Record<string, string> = {

@@ -152,6 +152,7 @@ function TodoInner() {
 
   const tabs = [
     { id: "list", label: "List" },
+    { id: "pipeline", label: "Pipeline", href: "/pipeline" },
     { id: "checks", label: "Project checks", count: counts?.checks ?? null },
     { id: "deliveries", label: "Deliveries", count: counts?.deliveries ?? null, dot: counts && counts.deliveries ? ("red" as const) : undefined },
     { id: "ivion", label: "IVION updates", count: counts?.ivion ?? null, dot: counts && counts.ivion ? ("blue" as const) : undefined },
@@ -163,7 +164,7 @@ function TodoInner() {
       title="To-do"
       subtitle="Everything that needs doing, for the whole team: project checks, deliveries, new IVION data and regular tasks. Ticks are shared, with who ticked and when."
     >
-      <SubTabs label="To-do sections" tabs={tabs} active={tab} onPick={pick} />
+      <SubTabs label="Oversight sections" tabs={tabs} active={tab} onPick={pick} />
       {error && (
         <div className="mb-4 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-3 py-2 text-sm text-[var(--red)]">{error}</div>
       )}
