@@ -586,6 +586,10 @@ export async function buildTimeTracking() {
     // Projects that never reached the Production Tracker have no team on
     // record, so no sheet can be called "needed" for them.
     const known = r.teamKnown || !!d;
+    // Tijori's scope section has been filled in (any EMD, tier or deliverable).
+    const scopeFilled =
+      assigned(d?.archEmdInterior) || assigned(d?.archEmdExterior) ||
+      assigned(d?.mepEmd) || assigned(d?.mepTier) || delText.trim().length > 0;
     const whyAll: Record<SheetKey, string | null> = {
       pc: "Point cloud alignment is part of every project",
       arch: team.arch
@@ -595,13 +599,18 @@ export async function buildTimeTracking() {
           : /arch(itectural)?\s*(revit\s*)?(model|file)/.test(delText)
             ? "Arch model in Tijori deliverables"
             : null,
-      mep: team.mep
-        ? `MEP team in Tijori: ${team.mep}`
-        : assigned(d?.mepEmd)
-          ? "MEP EMD set in Tijori"
-          : /mep\s*(revit\s*)?(model|file)/.test(delText)
-            ? "MEP model in Tijori deliverables"
-            : null,
+      // Scope decides first. A person in the MEP slot doesn't put MEP in
+      // scope when Tijori's scope is filled in and says nothing about MEP
+      // (e.g. #740: Arch EMD 100, MEP EMD and MEP Tier empty).
+      mep: assigned(d?.mepEmd)
+        ? "MEP EMD set in Tijori"
+        : assigned(d?.mepTier)
+          ? "MEP tier set in Tijori"
+          : /\bmep\b/.test(delText)
+            ? "MEP in Tijori deliverables"
+            : team.mep && !scopeFilled
+              ? `MEP team in Tijori: ${team.mep}`
+              : null,
       dwg: !no2d && /\bdwg\b|autocad|\bcad\b/.test(delText) ? "DWG in Tijori deliverables" : null,
       pdf:
         !no2d && (/\bpdf\b/.test(delText) || /2d\s*(documentation|documents|drawings|set)/.test(delText))
