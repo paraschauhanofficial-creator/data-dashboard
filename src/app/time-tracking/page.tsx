@@ -784,12 +784,14 @@ export default function TimeTrackingPage() {
 
   // Under the status: "Team not created yet", the Create team button, and how
   // a request is going.
-  function TeamCell({ p, kids, child }: { p: ProjectView; kids: ProjectView[]; child?: boolean }) {
+  // inBar: in a card's top bar, on the right (side by side, right-aligned).
+  function TeamCell({ p, kids, child, inBar }: { p: ProjectView; kids: ProjectView[]; child?: boolean; inBar?: boolean }) {
     const job = jobFor(p.no);
     const busy = job && !["done", "failed"].includes(job.status);
+    const box = inBar ? "flex flex-wrap items-center justify-end gap-2" : "mt-1.5 flex flex-wrap items-center gap-2";
     if (needsSubChannel(p)) {
       return (
-        <div className="mt-1 flex flex-col items-start gap-1">
+        <div className={box}>
           {!busy && !(job && job.status === "done") && (
             <button
               onClick={(e) => {
@@ -808,8 +810,12 @@ export default function TimeTrackingPage() {
     }
     if ((p.teamState !== "none" || child) && !job) return null;
     return (
-      <div className="mt-1 flex flex-col items-start gap-1">
-        {p.teamState === "none" && !(job && job.status === "done") && <NoTeamTag />}
+      <div className={box}>
+        {p.teamState === "none" && !(job && job.status === "done") && (
+          <span className={inBar ? "hidden sm:inline-flex" : "inline-flex"}>
+            <NoTeamTag />
+          </span>
+        )}
         {p.teamState === "none" && !busy && !(job && job.status === "done") && (
           <button
             onClick={(e) => {
@@ -1077,30 +1083,31 @@ export default function TimeTrackingPage() {
     const waiting = !p.evaluated;
     return (
       <div className={`border-b border-[var(--border)] px-4 py-3 ${child ? "bg-[var(--bg)]/40 pl-7" : ""}`}>
-        <button
-          onClick={() => setOpen((o) => ({ ...o, [p.no]: !o[p.no] }))}
-          aria-expanded={isOpen}
-          className="block w-full text-left"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="num text-sm font-semibold">{child ? p.no : `#${p.no}`}</span>
-                <StatusPill status={p.status} />
-
-              </div>
-              <Name text={p.name} className="mt-1 font-medium" />
-              <div className="mt-0.5 text-xs text-[var(--muted)]">
-                {[!child ? p.client : null, p.added ? `added ${p.added}` : null].filter(Boolean).join(" · ")}
-              </div>
+        {/* Top bar: the project on the left; its team status, Create team and the arrow on the right. */}
+        <div className="flex items-start gap-3">
+          <button onClick={() => setOpen((o) => ({ ...o, [p.no]: !o[p.no] }))} aria-expanded={isOpen} className="min-w-0 flex-1 text-left">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="num text-sm font-semibold">{child ? p.no : `#${p.no}`}</span>
+              <StatusPill status={p.status} />
             </div>
-            {isOpen ? (
-              <ChevronDown size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
-            ) : (
-              <ChevronRight size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
-            )}
+            <Name text={p.name} className="mt-1 font-medium" />
+            <div className="mt-0.5 text-xs text-[var(--muted)]">
+              {[!child ? p.client : null, p.added ? `added ${p.added}` : null].filter(Boolean).join(" · ")}
+            </div>
+          </button>
+          <div className="flex shrink-0 items-center gap-2 pt-0.5">
+            <TeamCell p={p} kids={[]} child={child} inBar />
+            <button
+              onClick={() => setOpen((o) => ({ ...o, [p.no]: !o[p.no] }))}
+              aria-label={isOpen ? "Close project" : "Open project"}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--faint)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+            >
+              {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            </button>
           </div>
+        </div>
 
+        <button onClick={() => setOpen((o) => ({ ...o, [p.no]: !o[p.no] }))} aria-expanded={isOpen} className="block w-full text-left">
           <div className="mt-3 grid grid-cols-3 gap-2">
             <Stat
               label="Tracker updated"
@@ -1132,8 +1139,7 @@ export default function TimeTrackingPage() {
             <div className="mt-2.5 text-xs text-[var(--green)]">Complete</div>
           ) : null}
         </button>
-        <TeamCell p={p} kids={[]} child={child} />
-            <IvionChip sites={ivion[p.no]} />
+        <IvionChip sites={ivion[p.no]} />
 
         {isOpen && (
           <div className="mt-3 space-y-3">
@@ -1154,26 +1160,27 @@ export default function TimeTrackingPage() {
     const gaps = kids.filter((k) => k.issues.length).length;
     return (
       <div className="border-b border-[var(--border)]">
-        <button
-          onClick={() => setGroupOpen((g) => ({ ...g, [p.no]: !g[p.no] }))}
-          aria-expanded={isOpen}
-          className="block w-full px-4 py-3 text-left"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="num text-sm font-semibold">#{p.no}</span>
-                <StatusPill status={p.status} />
-              </div>
-              <Name text={p.name} className="mt-1 font-medium" />
-              <div className="mt-0.5 text-xs text-[var(--accent)]">{kids.length} sub-projects</div>
+        <div className="flex items-start gap-3 px-4 pt-3">
+          <button onClick={() => setGroupOpen((g) => ({ ...g, [p.no]: !g[p.no] }))} aria-expanded={isOpen} className="min-w-0 flex-1 text-left">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="num text-sm font-semibold">#{p.no}</span>
+              <StatusPill status={p.status} />
             </div>
-            {isOpen ? (
-              <ChevronDown size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
-            ) : (
-              <ChevronRight size={16} className="mt-1 shrink-0 text-[var(--faint)]" />
-            )}
+            <Name text={p.name} className="mt-1 font-medium" />
+            <div className="mt-0.5 text-xs text-[var(--accent)]">{kids.length} sub-projects</div>
+          </button>
+          <div className="flex shrink-0 items-center gap-2 pt-0.5">
+            <TeamCell p={p} kids={kids} inBar />
+            <button
+              onClick={() => setGroupOpen((g) => ({ ...g, [p.no]: !g[p.no] }))}
+              aria-label={isOpen ? "Close project" : "Open project"}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--faint)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+            >
+              {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            </button>
           </div>
+        </div>
+        <button onClick={() => setGroupOpen((g) => ({ ...g, [p.no]: !g[p.no] }))} aria-expanded={isOpen} className="block w-full px-4 pb-3 text-left">
           <div className="mt-3 grid grid-cols-3 gap-2">
             <Stat label="Complete" value={`${done} of ${evaluated}`} />
             <Stat label="Area SF" value={num(onceByFile(all).reduce((a, k) => a + (k.tracker?.areaSf || 0), 0)) || "—"} />
@@ -1188,8 +1195,7 @@ export default function TimeTrackingPage() {
           )}
         </button>
         <div className="px-4 pb-2 empty:hidden">
-          <TeamCell p={p} kids={kids} />
-            <IvionChip sites={ivion[p.no]} />
+          <IvionChip sites={ivion[p.no]} />
         </div>
         {isOpen && (
           <div className="border-t border-[var(--border)]">
