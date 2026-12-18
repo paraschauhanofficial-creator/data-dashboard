@@ -81,7 +81,7 @@ export type IvRecord = {
   firstSeen: string; // ISO, or "initial" for what was there at the first read
   uploadStatus?: string | null; // last upload status seen ("" once uploaded)
   uploadedSeen?: string | null; // first seen in the upload list
-  uploadDoneSeen?: string | null; // when its upload was first seen complete ("initial": before tracking)
+  uploadCompleteAt?: string | null; // when a read first saw its upload finish (only when actually seen)
   processedAt?: string | null;
   processedSeen?: string | null; // first seen in processed data
   status?: string | null; // processed status (ADDED, …)
@@ -260,18 +260,23 @@ export async function saveIvionSite(d: Record<string, unknown>, batch?: { store:
   const seenUp = (seen.uploads ||= {});
   for (const u of uploads) if (u.name && !seenUp[u.name]) seenUp[u.name] = firstUploads ? "initial" : nowIso;
   // The permanent record.
-  const led = ((store.ledger ||= {})[name] ||= {});
+  // One record per scan (older records keyed by name|time are merged first).
+  const led = ((store.ledger ||= {})[name] = mergeLedger((store.ledger || {})[name] || {}));
   const firstLedger = !Object.keys(led).length;
   const rec = (key: string, nm: string): IvRecord =>
     (led[key] ||= { key, name: nm, firstSeen: firstLedger ? "initial" : nowIso, lastSeen: nowIso });
   for (const u of uploads) {
     if (!u.name) continue;
+    const isNewUpload = !led[scanKey(u.name) || u.name];
     const r = rec(scanKey(u.name) || u.name, u.name);
     r.recordedAt = u.recordedAt || r.recordedAt;
-    // When the upload finished: the first read that sees it complete. If it
-    // was already complete at its very first read, that read is the best we know.
+    // When the upload finished, only when a read actually sees it happen: it
+    // was incomplete at the last read and is complete now, or it is a new
+    // upload that is already complete. Otherwise the time stays unknown.
     const pending = (x?: string | null) => /INCOMPLETE|VALIDAT|UPLOADING|PENDING|FAIL|ERROR|CORRUPT/.test((x || "").toUpperCase());
-    if (!pending(u.status) && !r.uploadDoneSeen) r.uploadDoneSeen = firstLedger || r.firstSeen === "initial" ? "initial" : nowIso;
+    if (!pending(u.status) && !r.uploadCompleteAt && !firstLedger && (pending(r.uploadStatus) || (isNewUpload && r.firstSeen !== "initial"))) r.uploadCompleteAt = nowIso;
+    // An upload is a readable name: keep it as the record's name.
+    r.name = u.name;
     r.uploadStatus = u.status;
     r.uploadedSeen ||= nowIso;
     r.panoramas = u.panoramas ?? r.panoramas;
@@ -584,11 +589,51 @@ function capturedAt(name: string): string | null {
   return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}` : null;
 }
 
-// "VLX_P_ext_01_TW_12.8.26 2026-12-09_00.42.57 VLX 2" (upload) and
-// "VLX_P_ext_01_TW_12.8.26 2026-12-09_00.42.57_c9d VLX 2" (processed) are one scan.
-function scanKey(name: string): string | null {
-  const m = name.match(/(\S+)\s+(\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2})/);
-  return m ? `${m[1]}|${m[2]}` : null;
+// One scan has different names in different IVION lists, e.g.
+//   upload:            "VLX_p699_fl7_7.13.26 2026-07-13_15.13.16 VLX 2"
+//   processing task:   "2026-07-13_15.13.16_f43 2026-07-13_15.13.16_f43 VLX 2"
+//   processed:         "VLX_p699_fl7_7.13.26 2026-07-13_15.13.16_f43 VLX 2"
+// What they all share is the scan's capture time, so that is the key.
+export function scanKey(name: string): string | null {
+  const m = name.match(/(\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2})/);
+  return m ? m[1] : null;
+}
+
+// Records stored under older keys (name|time) are merged into one record per
+// scan: upload facts from the upload record, processing facts from the
+// processed one; the upload's readable name is kept.
+export function mergeLedger(led: Record<string, IvRecord>): Record<string, IvRecord> {
+  const out: Record<string, IvRecord> = {};
+  const earliest = (a?: string | null, b?: string | null) => (a === "initial" || b === "initial" ? "initial" : !a ? b : !b ? a : a < b ? a : b);
+  const latest = (a?: string | null, b?: string | null) => (!a ? b : !b ? a : a > b ? a : b);
+  for (const r of Object.values(led)) {
+    const k = scanKey(r.name) || r.key;
+    const o = out[k];
+    if (!o) {
+      out[k] = { ...r, key: k };
+      continue;
+    }
+    const up = o.uploadedSeen || o.uploadStatus !== undefined ? o : r; // the one from the upload list
+    out[k] = {
+      ...o,
+      ...r,
+      key: k,
+      name: up.uploadedSeen ? up.name : o.name,
+      firstSeen: earliest(o.firstSeen, r.firstSeen) || o.firstSeen,
+      lastSeen: latest(o.lastSeen, r.lastSeen) || o.lastSeen,
+      recordedAt: o.recordedAt || r.recordedAt,
+      uploadStatus: o.uploadStatus ?? r.uploadStatus,
+      uploadedSeen: earliest(o.uploadedSeen, r.uploadedSeen),
+      uploadCompleteAt: o.uploadCompleteAt || r.uploadCompleteAt,
+      processedAt: o.processedAt || r.processedAt,
+      processedSeen: earliest(o.processedSeen, r.processedSeen),
+      status: o.status || r.status,
+      addedSeen: earliest(o.addedSeen, r.addedSeen),
+      panoramas: o.panoramas ?? r.panoramas,
+      gone: o.gone && r.gone ? latest(o.gone, r.gone) : null,
+    };
+  }
+  return out;
 }
 
 // Everything the IVION page shows.
@@ -616,7 +661,7 @@ export async function buildIvion() {
             })),
           }
         : null;
-      const ledger = Object.values(store.ledger?.[s.name] || {}).sort((a, b) => (b.recordedAt || "").localeCompare(a.recordedAt || ""));
+      const ledger = Object.values(mergeLedger(store.ledger?.[s.name] || {})).sort((a, b) => (b.recordedAt || "").localeCompare(a.recordedAt || ""));
       return { ...s, detail, ledger, handover: store.handover?.[s.name] || {}, link: linkSite(s, d, projects, store.links[s.name]) };
     });
   return {
@@ -635,10 +680,8 @@ export async function buildIvion() {
 // what is waiting. Same rules as the IVION page.
 // ---------------------------------------------------------------------------
 const DONE_T = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
-const keyOf = (n: string) => {
-  const m = (n || "").match(/(\S+)\s+(\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2})/);
-  return m ? `${m[1]}|${m[2]}`.toLowerCase() : (n || "").toLowerCase().trim();
-};
+// Same key as scanKey: the scan's capture time (names differ between lists).
+const keyOf = (n: string) => scanKey(n || "") || (n || "").toLowerCase().trim();
 export type IvSiteSummary = {
   site: string;
   live: "live" | "unloaded" | "empty" | "unknown";
@@ -680,7 +723,7 @@ export async function ivionByProject() {
   const map: Record<string, IvSiteSummary[]> = {};
   for (const s of data.sites) {
     if (!s.link?.no) continue;
-    (map[s.link.no] ||= []).push(summarizeSite(s.name, store.details[s.name], Object.values(store.ledger?.[s.name] || {}), store.usage));
+    (map[s.link.no] ||= []).push(summarizeSite(s.name, store.details[s.name], Object.values(mergeLedger(store.ledger?.[s.name] || {})), store.usage));
   }
   return map;
 }

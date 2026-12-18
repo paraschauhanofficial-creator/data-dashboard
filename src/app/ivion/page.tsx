@@ -34,7 +34,7 @@ type Rec = {
   firstSeen: string;
   uploadStatus?: string | null;
   uploadedSeen?: string | null;
-  uploadDoneSeen?: string | null;
+  uploadCompleteAt?: string | null;
   processedAt?: string | null;
   processedSeen?: string | null;
   status?: string | null;
@@ -91,7 +91,7 @@ const when = (iso?: string | null) => {
 // own "Processed at". Records from before tracking began have no real date.
 const realSeen = (iso?: string | null) => (iso && iso !== "initial" ? iso : null);
 const upAt = (r: Rec) => (r.firstSeen === "initial" ? null : realSeen(r.uploadedSeen));
-const readyAt = (r: Rec) => realSeen(r.uploadDoneSeen) || upAt(r);
+const readyAt = (r: Rec) => realSeen(r.uploadCompleteAt) || upAt(r);
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
 // Dataset management's Task manager keeps finished jobs; they start with IVION's icon name.
 const DM_DONE = /^(check_circle|check|done|task_alt|error|cancel|highlight_off|block)\w*\b/i;
@@ -148,13 +148,14 @@ const D_TONE: Record<DStage, "amber" | "red" | "blue" | "green" | "neutral"> = {
   earlier: "neutral",
 };
 
-// "VLX_P_ext_01_TW_12.8.26 2026-12-09_00.42.57 VLX 2" and the processed
-// "…_00.42.57_c9d VLX 2" are one scan.
-const scanKey = (name: string) => {
-  const m = (name || "").match(/(\S+)\s+(\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2})/);
-  return m ? `${m[1]}|${m[2]}`.toLowerCase() : (name || "").toLowerCase().trim();
+// A scan's capture time, the one thing its names share in every IVION list.
+const scanTs = (name: string) => ((name || "").match(/\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}/) || [])[0] || null;
+// A scan is in a list when its capture time is (IVION names one scan
+// differently in uploads, processing tasks, processed data and bundles).
+const inList = (list: string[] | undefined, r: Rec) => {
+  const k = scanTs(r.name) || scanTs(r.key);
+  return !!list && !!k && list.some((n) => scanTs(n) === k);
 };
-const inList = (list: string[] | undefined, r: Rec) => !!list && list.some((n) => scanKey(n) === r.key.toLowerCase() || scanKey(n) === scanKey(r.name));
 
 function dStage(r: Rec, s: Site): DStage {
   const tasks = s.detail?.tasks || [];
@@ -370,7 +371,7 @@ export default function IvionPage() {
       ready,
       processed,
       // Moved on in the last 24 hours.
-      upDone: recs.filter((x) => later(x.st) && day(realSeen(x.r.uploadDoneSeen))).length,
+      upDone: recs.filter((x) => later(x.st) && day(realSeen(x.r.uploadCompleteAt))).length,
       toTask: recs.filter((x) => !["uploading", "failed", "ready"].includes(x.st) && day(taskOf(x.s, x.r)?.startedAt)).length,
       toDm: recs.filter((x) => ["dm", "bundled", "added"].includes(x.st) && day(x.r.addedSeen)).length,
     };
@@ -405,7 +406,7 @@ export default function IvionPage() {
     const scansLoaded = (s: Site, r: Rec): boolean | null => {
       const m = s.detail?.unbundledLoaded;
       if (!m) return null;
-      for (const [n, v] of Object.entries(m)) if (scanKey(n) === r.key.toLowerCase() || scanKey(n) === scanKey(r.name)) return v;
+      for (const [n, v] of Object.entries(m)) if (scanTs(n) && scanTs(n) === (scanTs(r.name) || scanTs(r.key))) return v;
       return null;
     };
     const inDm = recs.filter((x) => x.st === "dm" && inR(x.r.addedSeen || x.r.processedAt)).map((x) => ({ ...x, loaded: scansLoaded(x.s, x.r) }));
@@ -1007,7 +1008,7 @@ function RecLine({ r, s, now }: { r: Rec; s: Site; now: number }) {
         scanned {scanTime(r.name) ? `${scanTime(r.name)} site time` : capWhen(r.recordedAt)}
       </span>
       {r.firstSeen === "initial" ? " · in IVION before tracking began" : upAt(r) ? ` · uploaded ${when(upAt(r))}` : ""}
-      {realSeen(r.uploadDoneSeen) && realSeen(r.uploadDoneSeen) !== upAt(r) ? ` · upload complete ${when(r.uploadDoneSeen)}` : ""}
+      {realSeen(r.uploadCompleteAt) && realSeen(r.uploadCompleteAt) !== upAt(r) ? ` · upload complete ${when(r.uploadCompleteAt)}` : ""}
       {r.processedAt ? ` · processed ${when(r.processedAt)}` : ""}
       {r.panoramas ? ` · ${r.panoramas} panoramas` : ""}
       {r.size ? ` · ${r.size}` : ""}
