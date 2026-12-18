@@ -10,6 +10,7 @@ import {
   MAIN_ACCOUNT,
   TEMPLATE_TEAM,
   defaultPlan,
+  noEndDot,
   subChannelPlan,
   type Role,
   type TeamJobView,
@@ -200,6 +201,7 @@ export default function CreateTeamPanel({
             <input
               value={plan.teamName}
               onChange={(e) => setPlan({ ...plan, teamName: e.target.value })}
+              onBlur={(e) => setPlan({ ...plan, teamName: noEndDot(e.target.value) })}
               className={`${field} mt-1`}
             />
           </label>
@@ -232,6 +234,7 @@ export default function CreateTeamPanel({
               <input
                 value={c.name}
                 onChange={(e) => setChannel(i, { name: e.target.value })}
+                onBlur={(e) => setChannel(i, { name: noEndDot(e.target.value) })}
                 className="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-xs font-semibold hover:border-[var(--border)] focus:border-[var(--accent)] focus:outline-none"
                 aria-label="Channel name"
               />

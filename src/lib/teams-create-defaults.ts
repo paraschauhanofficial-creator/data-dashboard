@@ -105,6 +105,10 @@ export const US_PEOPLE = [
 
 export const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
+// Team and channel names never end with a full stop ("Smith Inc." → "Smith Inc"):
+// trailing dots (and spaces) are removed.
+export const noEndDot = (s: string) => s.replace(/[.\s]+$/, "");
+
 export function splitNames(v?: string): string[] {
   if (!v) return [];
   return v
@@ -197,7 +201,7 @@ export function defaultPlan(p: { no: string; name?: string; client?: string; tea
         const sq = splitNames(s.team.qc);
         return {
           key: "sub:" + s.no,
-          name: `${s.no} - ${s.name || ""}`.trim().replace(/\s+-\s*$/, ""),
+          name: noEndDot(`${s.no} - ${s.name || ""}`.trim().replace(/\s+-\s*$/, "")),
           on: true,
           tracker: trackerName(s.no),
           members: noUS(
@@ -215,7 +219,7 @@ export function defaultPlan(p: { no: string; name?: string; client?: string; tea
 
   return {
     no: p.no,
-    teamName: `P-${p.no}-${p.client ? `${p.client}- ` : ""}${p.name || ""}`.trim(),
+    teamName: noEndDot(`P-${p.no}-${p.client ? `${p.client}- ` : ""}${p.name || ""}`.trim()),
     kind,
     teamMembers: mergePeople([...TEAM_DEFAULTS]),
     channels,
@@ -235,7 +239,7 @@ export function subChannelPlan(s: Sub & { teamName: string }): TeamPlan {
     channels: [
       {
         key: "sub:" + s.no,
-        name: `${s.no} - ${s.name || ""}`.trim().replace(/\s+-\s*$/, ""),
+        name: noEndDot(`${s.no} - ${s.name || ""}`.trim().replace(/\s+-\s*$/, "")),
         on: true,
         tracker: trackerName(s.no),
         members: mergePeople([

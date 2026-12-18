@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
 import { accountFor, emptyResult, getJobs, saveJobs, viewOf, type TeamJob } from "@/lib/teams-create-store";
-import { TRACKER_TEMPLATE, type TeamPerson } from "@/lib/teams-create-defaults";
+import { TRACKER_TEMPLATE, noEndDot, type TeamPerson } from "@/lib/teams-create-defaults";
 
 export const dynamic = "force-dynamic";
 
@@ -52,8 +52,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, job: viewOf(j) });
   }
   const no = str(b.no, 20);
-  const teamName = str(b.teamName, 120);
   const kind = b.kind === "parent" ? "parent" : b.kind === "channel" ? "channel" : "single";
+  // A new team's name never ends with a full stop. Adding a channel to a team
+  // that exists keeps that team's name exactly as it is in Teams.
+  const teamName = kind === "channel" ? str(b.teamName, 120) : noEndDot(str(b.teamName, 120));
   if (!no || !/^P-/.test(teamName)) return NextResponse.json({ error: "The team name must start with P-." }, { status: 400 });
   const channels = (Array.isArray(b.channels) ? b.channels : [])
     .slice(0, 60)
@@ -61,7 +63,7 @@ export async function POST(req: Request) {
       const x = c as { name?: unknown; members?: unknown; tracker?: unknown };
       const tracker = str(x?.tracker, 80);
       return {
-        name: str(x?.name, 50),
+        name: noEndDot(str(x?.name, 50)), // no full stop at the end
         members: people(x?.members),
         tracker: /^Time Tracker [\w.-]+\.xlsx$/.test(tracker) ? tracker : undefined,
       };
