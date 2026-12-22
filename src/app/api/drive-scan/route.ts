@@ -1,0 +1,28 @@
+import { NextResponse } from "next/server";
+import { authorize } from "@/lib/synchub-store";
+import { removeDriveRoot, saveDriveScan } from "@/lib/data-overview";
+
+export const dynamic = "force-dynamic";
+
+// A browser that has the project drives sends what it read: folder and file
+// names, sizes and dates under each active project's PC Data (never contents).
+export async function POST(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  const body = await req.json().catch(() => null);
+  try {
+    const n = await saveDriveScan(body, auth.userId || "");
+    return NextResponse.json({ ok: true, projects: n });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Could not save" }, { status: 400 });
+  }
+}
+
+// A drive folder removed on the SyncHub page: its names are dropped too.
+export async function DELETE(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  const b = await req.json().catch(() => null);
+  if (typeof b?.id === "string") await removeDriveRoot(b.id.slice(0, 40));
+  return NextResponse.json({ ok: true });
+}

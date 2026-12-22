@@ -91,8 +91,6 @@ const when = (iso?: string | null) => {
 // upload list; ready = when its upload was seen complete; processed = IVION's
 // own "Processed at". Records from before tracking began have no real date.
 const realSeen = (iso?: string | null) => (iso && iso !== "initial" ? iso : null);
-const upAt = (r: Rec) => (r.firstSeen === "initial" ? null : realSeen(r.uploadedSeen));
-const readyAt = (r: Rec) => realSeen(r.uploadCompleteAt) || upAt(r);
 const day = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—");
 // Dataset management's Task manager keeps finished jobs; they start with IVION's icon name.
 const DM_DONE = /^(check_circle|check|done|task_alt|error|cancel|highlight_off|block)\w*\b/i;
@@ -233,7 +231,6 @@ export default function IvionPage() {
   const [since, setSince] = useState("all");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
-  const [openGroup, setOpenGroup] = useState<string | null>(null);
   // The page's sub-tabs (?tab= keeps the choice in the address).
   const [ivTab, setIvTabState] = useState<IvTab>("processing");
   const setIvTab = useCallback((t: IvTab) => {
@@ -249,8 +246,7 @@ export default function IvionPage() {
       return () => clearTimeout(x);
     }
   }, []);
-  // Dataset management: tab and period.
-  const [dmTab, setDmTab] = useState<DmTab>("notLoaded");
+  // Dataset management: period.
   const [dmRange, setDmRange] = useState<"7" | "14" | "30" | "all">("all");
   // The period shown in the three tabs: 7, 14 or 30 days, or all time.
   const [taskRange, setTaskRange] = useState<"7" | "14" | "30" | "all">("all");
@@ -348,38 +344,10 @@ export default function IvionPage() {
   const dmTasks = useMemo(() => sites.filter((s) => dmRunning(s).length), [sites]);
   // Upload → processing → processed. Each tab holds only what is still at
   // that step: anything that moves on leaves it (and is counted as moved).
-  const inRange = useCallback(
-    (iso?: string | null) => {
-      if (taskRange === "all") return true;
-      const at = Date.parse(iso || "");
-      return Number.isFinite(at) && now - at < Number(taskRange) * DAY;
-    },
-    [taskRange, now]
-  );
 
-  // Dataset management, step by step: scans not loaded → scans loaded (no
-  // bundle) → in a bundle that is not loaded → bundle loaded (live).
-  const dm = useMemo(() => {
-    const inR = (iso?: string | null) => dmRange === "all" || (!!iso && now - Date.parse(iso) < Number(dmRange) * DAY);
-    const scansLoaded = (s: Site, r: Rec): boolean | null => {
-      const m = s.detail?.unbundledLoaded;
-      if (!m) return null;
-      for (const [n, v] of Object.entries(m)) if (scanTs(n) && scanTs(n) === (scanTs(r.name) || scanTs(r.key))) return v;
-      return null;
-    };
-    const inDm = recs.filter((x) => x.st === "dm" && inR(x.r.addedSeen || x.r.processedAt)).map((x) => ({ ...x, loaded: scansLoaded(x.s, x.r) }));
-    const notLoaded = inDm.filter((x) => x.loaded !== true);
-    const loadedNoBundle = inDm.filter((x) => x.loaded === true);
-    const done = (s: Site) => !!(s.handover?.cropped && s.handover?.cerqa && s.handover?.nas);
-    // Sites with bundles but none loaded; finished ones (unloaded after the
-    // handover) are counted apart, not listed as waiting.
-    const unloadedSites = sites.filter((s) => (s.detail?.bundles || []).length && !loaded(s).length);
-    const bundleNotLoaded = unloadedSites.filter((s) => !done(s));
-    const finished = unloadedSites.filter(done).length;
-    const live = sites.filter((s) => loaded(s).length).sort((a, b) => loadedPanos(b) - loadedPanos(a));
-    return { notLoaded, loadedNoBundle, bundleNotLoaded, finished, live };
-  }, [recs, sites, now, dmRange]);
   const newSites = useMemo(() => sites.filter((s) => isNew(s, now)), [sites, now]);
+  // Projects whose datasets are not all in a bundle yet.
+  const dmOpen = useMemo(() => dmGroups(sites, now).filter((g) => g.state === "none" || g.state === "excluded").length, [sites, now]);
   // Projects (and unlinked sites) with data not in dataset management yet.
   const flowOpen = useMemo(() => flowGroups(sites, now).filter((g) => g.open || g.unlinked).length, [sites, now]);
 
@@ -467,7 +435,7 @@ export default function IvionPage() {
             onPick={(t) => setIvTab(t as IvTab)}
             tabs={[
               { id: "processing", label: "Processing", count: flowOpen || null, dot: runningTasks.length ? "amber" : undefined },
-              { id: "dm", label: "Dataset management", count: dm.notLoaded.length + dm.loadedNoBundle.length + dm.bundleNotLoaded.length || null },
+              { id: "dm", label: "Dataset management", count: dmOpen || null },
               { id: "health", label: "Overall health", dot: sCount.unload ? "red" : undefined },
               { id: "projects", label: "Projects", count: k.total, dot: k.unlinked ? "red" : undefined },
             ]}
@@ -486,99 +454,8 @@ export default function IvionPage() {
 
           {ivTab === "dm" && (
             <>
-          {/* Dataset management: from added to live. */}
-          <Panel className="relative mb-5 overflow-hidden p-0">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-2 pt-3">
-              <div>
-                <h2 className="text-sm font-semibold">Dataset management</h2>
-                <p className="mt-0.5 text-xs text-[var(--faint)]">From added to live: scans loaded, bundled, bundle loaded. Anything that moves on leaves its tab</p>
-              </div>
-              <PeriodPick value={dmRange} onChange={setDmRange} />
-            </div>
-            <StepTabs
-              tab={dmTab}
-              setTab={(t) => setDmTab(t as DmTab)}
-              cols={4}
-              steps={[
-                { id: "notLoaded", label: "Added, scans not loaded", n: dm.notLoaded.length, note: dm.notLoaded.length ? "datasets in dataset management" : "every added scan is loaded", tone: TONE.amber },
-                { id: "loadedNoBundle", label: "Scans loaded, no bundle", n: dm.loadedNoBundle.length, note: dm.loadedNoBundle.length ? "ready for a bundle and alignment" : "every loaded scan is in a bundle", tone: TONE.violet },
-                { id: "bundleNotLoaded", label: "Bundle not loaded", n: dm.bundleNotLoaded.length, note: dm.finished ? `sites · ${dm.finished} more finished and unloaded` : "sites with a bundle, none loaded", tone: TONE.red },
-                { id: "live", label: "Bundle loaded", n: dm.live.length, note: `sites · ${num(live.livePanos)} panoramas live`, tone: TONE.green },
-              ]}
-            />
-            <div role="tabpanel" className="max-h-[32rem] divide-y divide-[var(--border)] overflow-y-auto">
-              {(dmTab === "notLoaded" || dmTab === "loadedNoBundle") &&
-                ((dmTab === "notLoaded" ? dm.notLoaded : dm.loadedNoBundle).length ? (
-                  <Grouped
-                    rows={(dmTab === "notLoaded" ? dm.notLoaded : dm.loadedNoBundle).map(({ s, r }) => ({ s, key: r.key, at: r.addedSeen || r.processedAt, isNew: fresh(r.addedSeen, now), panoramas: r.panoramas || 0 }))}
-                    id={dmTab}
-                    open={openGroup}
-                    setOpen={setOpenGroup}
-                    extra={dmTab === "notLoaded" ? (rows) => (rows.some((g) => g.s.detail?.unbundledLoaded == null) ? "scan loading read on the next round" : "") : undefined}
-                    render={(g) => {
-                      const r = g.s.ledger.find((x) => x.key === g.key)!;
-                      const l = dmTab === "loadedNoBundle";
-                      return (
-                        <DatasetLine name={r.name} isNew={fresh(r.addedSeen, now)} pill={<Pill tone={l ? "blue" : "amber"}>{l ? "Scans loaded" : "Scans not loaded"}</Pill>}>
-                          processed {when(r.processedAt)}
-                          {r.addedSeen ? ` · added ${when(r.addedSeen)}` : ""}
-                          {r.panoramas ? ` · ${r.panoramas} panoramas` : ""}
-                          {r.size ? ` · ${r.size}` : ""}
-                        </DatasetLine>
-                      );
-                    }}
-                  />
-                ) : (
-                  <p className="px-4 py-6 text-sm text-[var(--faint)]">{dmTab === "notLoaded" ? "Every dataset in dataset management has its scans loaded." : "Every loaded scan is in a bundle."}</p>
-                ))}
-              {dmTab === "bundleNotLoaded" &&
-                (dm.bundleNotLoaded.length ? (
-                  dm.bundleNotLoaded.map((s) => {
-                    const b = s.detail?.bundles || [];
-                    const v = liveMap.get(s.name);
-                    return (
-                      <Row
-                        key={s.name}
-                        s={s}
-                        line={b.map((x) => `${x.name}${x.datasets ? ` (${x.datasets} datasets)` : ""}`).join(" · ")}
-                        right={<Pill tone="red">{b.length} bundle{b.length === 1 ? "" : "s"} not loaded</Pill>}
-                        sub={v?.state === "unloaded" ? `Not live · ${v.storage} of data kept` : v?.state === "empty" ? "Not live · no data stored" : "Not live"}
-                      />
-                    );
-                  })
-                ) : (
-                  <p className="px-4 py-6 text-sm text-[var(--faint)]">No site is waiting with an unloaded bundle.</p>
-                ))}
-              {dmTab === "live" &&
-                (dm.live.length ? (
-                  dm.live.map((s) => {
-                    const h = s.handover || {};
-                    const doneN = [h.cropped, h.cerqa, h.nas].filter(Boolean).length;
-                    const v = liveMap.get(s.name);
-                    const st = stageOf.get(s.name);
-                    return (
-                      <Row
-                        key={s.name}
-                        s={s}
-                        line={`${loaded(s).length} bundle${loaded(s).length === 1 ? "" : "s"} loaded · ${num(loadedPanos(s))} panoramas${v?.state === "live" ? ` · live on the Subscription page (${num(v.panoramas)} panos, ${v.storage})` : ""}${s.lastPublished ? ` · published ${day(s.lastPublished)}` : " · not published"}`}
-                        right={
-                          st === "unload" ? (
-                            <Pill tone="red">Ready to unload</Pill>
-                          ) : st === "aligned" ? (
-                            <Pill tone="green">{doneN} of 3 handover steps</Pill>
-                          ) : (
-                            <Pill tone="amber">Still working</Pill>
-                          )
-                        }
-                        sub={["Cropped & downloaded", "CERQA tour live", "Backed up on NAS"].filter((_, i) => ![h.cropped, h.cerqa, h.nas][i]).map((x) => `waiting: ${x}`).join(" · ") || "all handover steps done: unload it in IVION to free panoramas"}
-                      />
-                    );
-                  })
-                ) : (
-                  <p className="px-4 py-6 text-sm text-[var(--faint)]">No bundle is loaded.</p>
-                ))}
-            </div>
-          </Panel>
+          {/* Dataset management, project by project: added → bundled → loaded → unloaded. */}
+          <ProjectDm sites={sites} now={now} range={dmRange} setRange={setDmRange} onLink={setLinking} />
 
             </>
           )}
@@ -878,13 +755,6 @@ function capWhen(s?: string | null) {
 // site's local time, e.g. "2026-12-14_18.28.54" → "Dec 14, 2026, 6:28 PM").
 // IVION's "Recorded at" is the same moment in India time, which for US scans
 // can fall on the next day, so the name's date is the one to go by.
-function scanTime(name: string): string | null {
-  const m = name.match(/(\d{4})-(\d{2})-(\d{2})_(\d{2})\.(\d{2})\.(\d{2})/);
-  if (!m) return null;
-  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
-  const thisYear = +m[1] === new Date().getFullYear();
-  return d.toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }), hour: "numeric", minute: "2-digit" });
-}
 
 function pctOf(a: string, b: string) {
   const unit = (s: string) => {
@@ -984,7 +854,6 @@ function Section({ title, count, empty, children, tone = "slate", sub, wide, act
 }
 
 type IvTab = "processing" | "dm" | "health" | "projects";
-type DmTab = "notLoaded" | "loadedNoBundle" | "bundleNotLoaded" | "live";
 
 // Every site with what it holds in IVION now (from the Subscription page):
 // live sites by panoramas, then unloaded ones by the storage they keep.
@@ -1078,114 +947,15 @@ function PeriodPick({ value, onChange }: { value: "7" | "14" | "30" | "all"; onC
 }
 
 // Steps as tabs, read left to right like a timeline.
-function StepTabs({ tab, setTab, steps, cols = 3 }: { tab: string; setTab: (t: string) => void; steps: { id: string; label: string; n: number; note: string; tone: string }[]; cols?: 3 | 4 }) {
-  return (
-    <div role="tablist" className={`grid grid-cols-1 border-y border-[var(--border)] ${cols === 4 ? "sm:grid-cols-2 xl:grid-cols-4" : "sm:grid-cols-3"}`}>
-      {steps.map((st, i) => {
-        const on = tab === st.id;
-        const c = st.tone;
-        return (
-          <button
-            key={st.id}
-            type="button"
-            role="tab"
-            aria-selected={on}
-            onClick={() => setTab(st.id)}
-            className={`relative flex items-center gap-3 px-4 py-3 text-left transition-colors ${i ? "sm:border-l sm:border-[var(--border)]" : ""} ${on ? "" : "hover:bg-[var(--surface-2)]"}`}
-            style={on ? { background: `color-mix(in srgb, ${c} 10%, transparent)` } : undefined}
-          >
-            <span className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold" style={on ? { backgroundColor: c, color: "#0B1017" } : { color: c, boxShadow: `inset 0 0 0 1.5px ${c}` }}>
-              {i + 1}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className={`block text-sm ${on ? "font-semibold text-[var(--text)]" : "text-[var(--muted)]"}`}>{st.label}</span>
-              <span className="block truncate text-xs text-[var(--faint)]">{st.note}</span>
-            </span>
-            <span className="num text-2xl font-semibold leading-none" style={{ color: st.n ? c : "var(--faint)" }}>
-              {st.n}
-            </span>
-            {i < steps.length - 1 && <ChevronRight size={16} aria-hidden className="absolute -right-2 top-1/2 z-10 hidden -translate-y-1/2 rounded-full bg-[var(--surface)] text-[var(--faint)] sm:block" />}
-            {on && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px]" style={{ backgroundColor: c }} />}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 // The three steps as tabs, read left to right like a timeline.
 
 // What left this step in the last 24 hours.
 
 
-type GRow = { s: Site; key: string; at?: string | null; isNew: boolean; panoramas: number };
 
 // Datasets grouped by project: one line per project, opened to list them.
-function Grouped({ rows, id, open, setOpen, render, extra, atLabel }: { rows: GRow[]; id: string; open: string | null; setOpen: (v: string | null) => void; render: (r: GRow) => React.ReactNode; extra?: (rows: GRow[]) => string; atLabel?: string }) {
-  const groups = new Map<string, { s: Site; rows: GRow[]; latest: number }>();
-  for (const r of rows) {
-    const g = groups.get(r.s.name) || { s: r.s, rows: [], latest: 0 };
-    g.rows.push(r);
-    g.latest = Math.max(g.latest, r.at ? Date.parse(r.at) : 0);
-    groups.set(r.s.name, g);
-  }
-  const list = [...groups.values()].sort((a, b) => b.latest - a.latest);
-  return (
-    <>
-      {list.map((g) => {
-        const k = `${id}:${g.s.name}`;
-        const isOpen = open === k;
-        const pano = g.rows.reduce((a, r) => a + r.panoramas, 0);
-        const nNew = g.rows.filter((r) => r.isNew).length;
-        const items = [...g.rows].sort((a, b) => Date.parse(b.at || "0") - Date.parse(a.at || "0"));
-        return (
-          <div key={k}>
-            <button type="button" onClick={() => setOpen(isOpen ? null : k)} aria-expanded={isOpen} className="block w-full px-4 py-3 text-left hover:bg-[var(--surface-2)]">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  {isOpen ? <ChevronDown size={14} className="shrink-0 text-[var(--faint)]" /> : <ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />}
-                  <SiteName s={g.s} />
-                </span>
-                <span className="num whitespace-nowrap text-xs text-[var(--muted)]">
-                  {atLabel && g.latest ? <span className="font-sans text-[var(--faint)]">{atLabel} </span> : null}
-                  {g.latest ? when(new Date(g.latest).toISOString()) : "—"}
-                </span>
-              </div>
-              <p className="mt-0.5 pl-5 text-xs text-[var(--muted)]">
-                {g.rows.length} dataset{g.rows.length === 1 ? "" : "s"}
-                {pano ? ` · ${num(pano)} panoramas` : ""}
-                {extra && extra(g.rows) ? <span className="text-[var(--faint)]"> · {extra(g.rows)}</span> : null}
-                {nNew ? <span className="ml-2 text-[var(--accent)]">{nNew} new</span> : null}
-              </p>
-            </button>
-            {isOpen && (
-              <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--bg)]/40 pl-9 pr-4 text-xs">
-                {items.map((r) => (
-                  <li key={r.key} className="py-2">{render(r)}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        );
-      })}
-    </>
-  );
-}
 
-function DatasetLine({ name, isNew, pill, children }: { name: string; isNew: boolean; pill: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <>
-      <div className="flex justify-between gap-2">
-        <span className="truncate" title={name}>{name}</span>
-        <span className="flex shrink-0 gap-1">
-          {isNew && <Pill tone="blue">New</Pill>}
-          {pill}
-        </span>
-      </div>
-      <span className="text-[var(--faint)]">{children}</span>
-    </>
-  );
-}
 
 function SiteName({ s }: { s: Site }) {
   return (
@@ -1891,5 +1661,277 @@ function FlowLine({ x, now }: { x: FlowRow; now: number }) {
       )}
       {cell("Dataset management", isAdded(r.status) ? <Pill tone="green">ADDED</Pill> : r.processedAt ? <span className="text-[var(--amber)]">not added yet</span> : <span className="text-[var(--faint)]">—</span>)}
     </li>
+  );
+}
+
+// ---- Dataset management, project by project ------------------------------
+// One bar per project (unlinked IVION sites on their own), from the datasets
+// ADDED to dataset management to the bundle:
+//   1. Without a bundle — datasets added, no bundle on the site yet
+//   2. Excluded — a bundle exists, but some added datasets are outside it
+//   3. Full bundle loaded — every added dataset in a bundle, the bundle loaded
+//   4. Full bundle unloaded — the same, unloaded after the handover
+type DmState = "none" | "excluded" | "loaded" | "unloaded" | "unknown";
+const DM_STATE: Record<DmState, { label: string; tone: "red" | "amber" | "green" | "neutral" | "blue" }> = {
+  none: { label: "Without a bundle", tone: "red" },
+  excluded: { label: "Datasets excluded from the bundle", tone: "amber" },
+  loaded: { label: "Full bundle loaded", tone: "green" },
+  unloaded: { label: "Full bundle unloaded", tone: "neutral" },
+  unknown: { label: "Dataset management not read yet", tone: "blue" },
+};
+const DM_ORDER: DmState[] = ["none", "excluded", "loaded", "unloaded", "unknown"];
+type DmRow = { s: Site; r: Rec; out: boolean; scans: boolean | null };
+type DmGroup = { id: string; no?: string; name: string; client?: string; sites: Site[]; rows: DmRow[]; bundles: { s: Site; b: Bundle }[]; state: DmState; latest: number; isNew: boolean; unlinked: boolean; aligning: boolean };
+
+function scansLoadedOf(s: Site, r: Rec): boolean | null {
+  const m = s.detail?.unbundledLoaded;
+  if (!m) return null;
+  const k = scanTs(r.name) || scanTs(r.key);
+  for (const [n, v] of Object.entries(m)) if (k && scanTs(n) === k) return v;
+  return null;
+}
+
+function dmGroups(sites: Site[], now: number): DmGroup[] {
+  const map = new Map<string, DmGroup>();
+  for (const s of sites) {
+    const added = s.ledger.filter((r) => isAdded(r.status));
+    const bundles = (s.detail?.bundles || []).map((b) => ({ s, b }));
+    if (!added.length && !bundles.length) continue;
+    const id = s.link?.no ? `p:${s.link.no}` : `s:${s.name}`;
+    const g =
+      map.get(id) ||
+      ({ id, no: s.link?.no, name: s.link?.name || s.name, client: s.link?.client, sites: [], rows: [], bundles: [], state: "unknown", latest: 0, isNew: false, unlinked: !s.link, aligning: false } as DmGroup);
+    g.sites.push(s);
+    g.bundles.push(...bundles);
+    for (const r of added) g.rows.push({ s, r, out: inList(s.detail?.unbundledNames, r), scans: scansLoadedOf(s, r) });
+    if (dmRunning(s).length) g.aligning = true;
+    map.set(id, g);
+  }
+  for (const g of map.values()) {
+    const read = g.sites.every((s) => s.detail?.bundles && s.detail.unbundledNames);
+    const out = g.rows.filter((x) => x.out).length;
+    const loadedN = g.bundles.filter((x) => x.b.loaded === true).length;
+    if (!read) g.state = "unknown";
+    else if (!g.bundles.length) g.state = "none";
+    else if (out) g.state = "excluded";
+    else if (loadedN) g.state = "loaded";
+    else g.state = "unloaded";
+    g.latest = Math.max(0, ...g.rows.map((x) => Math.max(stamp(x.r.processedAt), stamp(realSeen(x.r.addedSeen)))));
+    g.isNew = g.rows.some((x) => fresh(x.r.addedSeen, now));
+  }
+  return [...map.values()].sort((a, b) => Number(b.unlinked) - Number(a.unlinked) || DM_ORDER.indexOf(a.state) - DM_ORDER.indexOf(b.state) || Number(b.isNew) - Number(a.isNew) || b.latest - a.latest);
+}
+
+function ProjectDm({ sites, now, range, setRange, onLink }: { sites: Site[]; now: number; range: "7" | "14" | "30" | "all"; setRange: (v: "7" | "14" | "30" | "all") => void; onLink: (s: Site) => void }) {
+  const [show, setShow] = useState<DmState | "all">("all");
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const all = useMemo(() => dmGroups(sites, now), [sites, now]);
+  const inRange = useCallback((g: DmGroup) => range === "all" || !g.latest || now - g.latest < Number(range) * DAY, [range, now]);
+  const count = (st: DmState) => all.filter((g) => g.state === st && inRange(g)).length;
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return all.filter((g) => {
+      if (show !== "all" && g.state !== show) return false;
+      if (!inRange(g)) return false;
+      if (!t) return true;
+      return [g.no, g.name, g.client, ...g.sites.map((s) => s.name), ...g.bundles.map((x) => x.b.name)].some((x) => x && x.toLowerCase().includes(t));
+    });
+  }, [all, show, q, inRange]);
+
+  return (
+    <Panel className="mb-5 overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-3">
+        <div>
+          <h2 className="text-sm font-semibold">Projects: dataset management to bundle</h2>
+          <p className="mt-0.5 text-xs text-[var(--faint)]">Datasets ADDED in IVION, the bundles they are in, and whether the bundle is loaded</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="Project number, name, client, site, bundle" className="md:w-64" />
+          <PeriodPick value={range} onChange={setRange} />
+        </div>
+      </div>
+      <div className="px-4 pb-3">
+        <ChipRow>
+          <Chip active={show === "all"} onClick={() => setShow("all")} count={all.filter(inRange).length}>
+            All
+          </Chip>
+          {(["none", "excluded", "loaded", "unloaded"] as DmState[]).map((st) => (
+            <Chip key={st} active={show === st} onClick={() => setShow(st)} count={count(st)}>
+              {DM_STATE[st].label}
+            </Chip>
+          ))}
+          {count("unknown") > 0 && (
+            <Chip active={show === "unknown"} onClick={() => setShow("unknown")} count={count("unknown")}>
+              Not read yet
+            </Chip>
+          )}
+        </ChipRow>
+      </div>
+      <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+        {list.length ? (
+          list.map((g) => <DmProject key={g.id} g={g} now={now} isOpen={openId === g.id} onToggle={() => setOpenId(openId === g.id ? null : g.id)} onLink={onLink} />)
+        ) : (
+          <p className="px-4 py-6 text-sm text-[var(--faint)]">No project here in this period.</p>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function DmProject({ g, now, isOpen, onToggle, onLink }: { g: DmGroup; now: number; isOpen: boolean; onToggle: () => void; onLink: (s: Site) => void }) {
+  const total = g.rows.length;
+  const out = g.rows.filter((x) => x.out).length;
+  const inB = total - out;
+  const loadedB = g.bundles.filter((x) => x.b.loaded === true);
+  const pano = loadedB.reduce((a, x) => a + (x.b.panoramas || 0), 0);
+  const panoAll = loadedB.reduce((a, x) => a + (x.b.panoramasTotal || x.b.panoramas || 0), 0);
+  const st = g.state;
+  const passed = (i: number) => (st === "unloaded" ? i <= 3 : st === "loaded" ? i <= 2 : st === "excluded" ? i <= 0 : st === "none" ? i <= 0 : false);
+  const steps: { label: string; tone: "green" | "amber" | "grey"; main: string; sub: string }[] = [
+    { label: "In dataset management", tone: total ? "green" : "grey", main: `${total} dataset${total === 1 ? "" : "s"} ADDED`, sub: g.latest ? `latest ${when(new Date(g.latest).toISOString())}` : "—" },
+    {
+      label: "In a bundle",
+      tone: !g.bundles.length ? "grey" : out ? "amber" : "green",
+      main: !g.bundles.length ? "no bundle yet" : `${inB}/${total}`,
+      sub: !g.bundles.length ? "—" : out ? `${out} excluded` : `${g.bundles.length} bundle${g.bundles.length === 1 ? "" : "s"}`,
+    },
+    {
+      label: "Full bundle loaded",
+      tone: passed(2) ? "green" : loadedB.length ? "amber" : "grey",
+      main: loadedB.length ? `${loadedB.length}/${g.bundles.length} loaded` : st === "unloaded" ? "was loaded" : "—",
+      sub: loadedB.length && panoAll ? `${num(pano)}/${num(panoAll)} panoramas` : "—",
+    },
+    { label: "Full bundle unloaded", tone: st === "unloaded" ? "green" : "grey", main: st === "unloaded" ? "unloaded" : "—", sub: "—" },
+  ];
+  const sorted = [...g.rows].sort((a, b) => Number(b.out) - Number(a.out) || stamp(b.r.processedAt) - stamp(a.r.processedAt));
+  return (
+    <div className={g.unlinked ? "bg-[#E879A6]/[0.04]" : undefined}>
+      <div className="flex items-start gap-2 px-4 pt-3">
+        <button type="button" onClick={onToggle} aria-expanded={isOpen} className="flex min-w-0 flex-1 items-start gap-1.5 text-left">
+          {isOpen ? <ChevronDown size={15} className="mt-0.5 shrink-0 text-[var(--faint)]" /> : <ChevronRight size={15} className="mt-0.5 shrink-0 text-[var(--faint)]" />}
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              {g.no ? <span className="num text-sm font-semibold text-[var(--accent)]">P{g.no}</span> : <span className="rounded bg-[#E879A6]/15 px-1.5 text-[11px] text-[#E879A6]">not linked</span>}
+              <span className="text-sm font-medium">{g.name}</span>
+              <Pill tone={DM_STATE[st].tone}>{DM_STATE[st].label}</Pill>
+              {g.isNew && <Pill tone="blue">New data</Pill>}
+              {g.aligning && <Pill tone="amber">Aligning</Pill>}
+            </span>
+            <span className="mt-0.5 block text-xs text-[var(--muted)]">
+              {g.client ? `${g.client} · ` : ""}
+              IVION: {g.sites.map((s) => s.name).join(", ")}
+            </span>
+            <span className="mt-0.5 block text-xs text-[var(--faint)]">
+              <span className="font-medium text-[var(--text)]">{total} dataset{total === 1 ? "" : "s"}</span> in dataset management
+              {g.bundles.length ? ` · ${g.bundles.length} bundle${g.bundles.length === 1 ? "" : "s"}` : ""}
+              {out ? ` · ${out} outside the bundle` : ""}
+            </span>
+          </span>
+        </button>
+        {g.unlinked && (
+          <button type="button" onClick={() => onLink(g.sites[0])} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E879A6]/40 px-2 py-1 text-xs text-[#E879A6] hover:bg-[#E879A6]/10">
+            <Link2 size={13} /> Link
+          </button>
+        )}
+      </div>
+      <button type="button" onClick={onToggle} tabIndex={-1} aria-hidden className="block w-full px-4 pb-3 pt-2 text-left">
+        <StateSteps steps={steps} />
+      </button>
+      {isOpen && (
+        <div className="border-t border-[var(--border)] bg-[var(--bg)]/40 px-4 pb-3">
+          {g.bundles.length > 0 && (
+            <>
+              <p className="pb-1 pt-3 text-xs font-semibold">Bundles</p>
+              <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+                {g.bundles.map(({ s, b }) => (
+                  <li key={s.name + b.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                    <span className="min-w-0">
+                      <span className="font-medium">{b.name}</span>
+                      <span className="text-[var(--faint)]">
+                        {" "}
+                        · {s.name}
+                        {b.datasets != null ? ` · ${b.datasets} datasets` : ""}
+                        {b.panoramas != null ? ` · ${num(b.panoramas)}${b.panoramasTotal ? `/${num(b.panoramasTotal)}` : ""} panoramas` : ""}
+                      </span>
+                    </span>
+                    {b.loaded === true ? <Pill tone="green">Loaded</Pill> : b.loaded === false ? <Pill tone="neutral">Unloaded</Pill> : <Pill tone="blue">Not read</Pill>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="hidden grid-cols-[minmax(0,2.2fr)_repeat(3,minmax(0,1fr))] gap-3 px-3 pb-1 pt-3 text-[11px] font-medium text-[var(--faint)] md:grid">
+            <span>Dataset</span>
+            <span>Added · Processed at</span>
+            <span>Bundle</span>
+            <span>Scans</span>
+          </div>
+          <p className="pb-1 pt-3 text-xs font-semibold md:hidden">Datasets</p>
+          <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+            {sorted.map((x) => (
+              <li key={x.s.name + x.r.key} className="grid gap-1 px-3 py-2 text-xs md:grid-cols-[minmax(0,2.2fr)_repeat(3,minmax(0,1fr))] md:gap-3">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5">
+                    <span className="truncate font-medium" title={x.r.name}>{x.r.name}</span>
+                    {fresh(x.r.addedSeen, now) && <Pill tone="blue">New</Pill>}
+                  </p>
+                  <p className="text-[11px] text-[var(--faint)]">
+                    {x.r.panoramas ? `${x.r.panoramas} panoramas` : ""}
+                    {x.r.size ? ` · ${x.r.size}` : ""}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[11px] text-[var(--faint)] md:hidden">Added: </span>
+                  <span className="num">{when(x.r.processedAt)}</span> <Pill tone="green">ADDED</Pill>
+                </div>
+                <div>
+                  <span className="text-[11px] text-[var(--faint)] md:hidden">Bundle: </span>
+                  {!x.s.detail?.unbundledNames ? (
+                    <span className="text-[var(--faint)]">not read yet</span>
+                  ) : !x.out ? (
+                    <span className="text-[var(--green)]">in a bundle</span>
+                  ) : (x.s.detail?.bundles || []).length ? (
+                    <span className="text-[var(--amber)]">excluded from the bundle</span>
+                  ) : (
+                    <span className="text-[var(--red)]">no bundle yet</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-[11px] text-[var(--faint)] md:hidden">Scans: </span>
+                  {!x.out ? <span className="text-[var(--faint)]">with the bundle</span> : x.scans === true ? <span>loaded</span> : x.scans === false ? <span className="text-[var(--amber)]">not loaded</span> : <span className="text-[var(--faint)]">—</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Checkpoints that each carry their own state (Dataset management).
+function StateSteps({ steps }: { steps: { label: string; tone: "green" | "amber" | "grey"; main: string; sub: string }[] }) {
+  const color = { green: "var(--green)", amber: "var(--amber)", grey: "var(--border)" };
+  return (
+    <ol className="grid grid-cols-4" aria-label="Progress">
+      {steps.map((st, i) => {
+        const c = color[st.tone];
+        const next = steps[i + 1];
+        return (
+          <li key={st.label} className="relative pr-2">
+            <div className="flex items-center">
+              <span className="relative z-10 grid h-4 w-4 shrink-0 place-items-center rounded-full border-2" style={{ borderColor: c, background: st.tone === "green" ? c : "var(--surface)" }}>
+                {st.tone === "green" ? <Check size={10} strokeWidth={3} className="text-white" /> : null}
+              </span>
+              {next && <span className="h-0.5 flex-1" style={{ background: next.tone === "grey" ? "var(--border)" : color[next.tone] }} />}
+            </div>
+            <p className="mt-1.5 text-[11px] font-medium leading-tight">{st.label}</p>
+            <p className="num text-[11px] text-[var(--muted)]">{st.main}</p>
+            <p className="text-[11px] leading-tight text-[var(--faint)]">{st.sub}</p>
+          </li>
+        );
+      })}
+    </ol>
   );
 }

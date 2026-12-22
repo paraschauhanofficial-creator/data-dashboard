@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import DriveFolders from "@/components/data/DriveFolders";
+import SyncNow from "@/components/SyncNow";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { PageShell } from "@/components/ui/Page";
@@ -149,6 +151,7 @@ export default function SyncHubPage() {
       subtitle="Connect your sources. The SyncHub browser extension reads them and keeps the dashboard in sync."
     >
         <SyncProgressBar />
+        <SyncNow />
 
         {error && (
           <div className="mb-6 flex max-w-3xl items-center justify-between gap-4 rounded-xl border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-3 text-sm text-[var(--red)]">
@@ -368,6 +371,11 @@ export default function SyncHubPage() {
               </p>
             </div>
           </div>
+        </div>
+
+        {/* T: and archive servers, read in this browser (read only). */}
+        <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+          <DriveFolders />
         </div>
     </PageShell>
   );

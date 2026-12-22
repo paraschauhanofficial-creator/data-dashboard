@@ -5,6 +5,8 @@ import { PageShell, PageLoading, Panel, EmptyState } from "@/components/ui/Page"
 import { SearchBox, Select } from "@/components/ui/Controls";
 import { supabase } from "@/lib/supabase";
 import DataProjectRow from "@/components/data/DataProjectRow";
+import DataOverview from "@/components/data/DataOverview";
+import SubTabs from "@/components/ui/SubTabs";
 import { useRouter } from "next/navigation";
 
 export default function DataPage() {
@@ -15,6 +17,8 @@ export default function DataPage() {
 const [statusFilter, setStatusFilter] = useState("all");
 
 const [authLoading, setAuthLoading] = useState(true);
+// Overview (IVION, project drives, Revit check) or the data entries.
+const [tab, setTab] = useState<"overview" | "entries">("overview");
 const router = useRouter();
 
   useEffect(() => {
@@ -116,6 +120,18 @@ if (authLoading) return <PageLoading />;
 
   return (
     <PageShell title="Data" subtitle="Point clouds, Revit alignment and scan QC for each project.">
+      <SubTabs
+        label="Data"
+        active={tab}
+        onPick={(t) => setTab(t as "overview" | "entries")}
+        tabs={[
+          { id: "overview", label: "Overview" },
+          { id: "entries", label: "Data entries", count: projects.length || null },
+        ]}
+      />
+      {tab === "overview" && <DataOverview />}
+      {tab === "entries" && (
+      <>
       <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center">
         <SearchBox value={searchTerm} onChange={setSearchTerm} placeholder="Search number, client or name" />
         <div className="grid grid-cols-2 gap-2 md:flex">
@@ -155,6 +171,8 @@ if (authLoading) return <PageLoading />;
           {filteredProjects.length === 0 && <EmptyState title="No projects match">Change the search or filters.</EmptyState>}
         </div>
       </Panel>
+      </>
+      )}
     </PageShell>
   );
 }

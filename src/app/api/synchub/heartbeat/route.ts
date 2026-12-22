@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authorize, savePresence, type SourceState } from "@/lib/synchub-store";
+import { authorize, readJson, savePresence, type SourceState } from "@/lib/synchub-store";
 import { getJob } from "@/lib/teams-post-store";
 import { getJobs as getTeamJobs, accountFor } from "@/lib/teams-create-store";
 import { checkPushAlerts } from "@/lib/push-alerts";
@@ -75,9 +75,11 @@ export async function POST(req: Request) {
     .map((j) => accountFor(j.status));
   // …whether a MOM is waiting and whether IVION "Refresh now" was pressed, so
   // SyncHub doesn't have to ask /api/mom and /api/ivion/import on its own.
-  const [mom, ivionRefresh] = await Promise.all([
+  // …and the "Sync now" buttons pressed on the SyncHub page.
+  const [mom, ivionRefresh, run] = await Promise.all([
     getMomStore().then((m) => momWaiting(m)).catch(() => null),
     ivionRefreshAsked().catch(() => null),
+    readJson<Record<string, string>>("synchub-run.json", {}).catch(() => ({})),
   ]);
-  return NextResponse.json({ ok: true, teamsPost: job?.status === "queued", teamsCreate, mom, ivionRefresh });
+  return NextResponse.json({ ok: true, teamsPost: job?.status === "queued", teamsCreate, mom, ivionRefresh, run });
 }

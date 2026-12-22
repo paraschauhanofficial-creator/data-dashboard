@@ -1,0 +1,18 @@
+import { NextResponse } from "next/server";
+import { authorize } from "@/lib/synchub-store";
+import { saveCheck } from "@/lib/data-overview";
+
+export const dynamic = "force-dynamic";
+
+// Your Revit check: { no, site?, aligned?: boolean, revit?: "2022".."2027" | "" }.
+export async function POST(req: Request) {
+  const auth = await authorize(req);
+  if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  const body = await req.json().catch(() => null);
+  try {
+    await saveCheck(body, auth.userId || "");
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Could not save" }, { status: 400 });
+  }
+}
