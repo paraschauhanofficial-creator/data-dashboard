@@ -484,13 +484,24 @@ export default function TimeTrackingPage() {
     return everyWhileVisible(get, 0);
   }, []);
 
-  // /time-tracking?project=NO (from the IVION page) shows that project, open.
+  // Links from the Dashboard and the IVION page:
+  // ?project=NO shows that project, open; ?status=A,B picks statuses;
+  // ?team=active|archived|none filters by the project's team; ?issues=1 shows trackers with gaps.
   useEffect(() => {
-    const no = new URLSearchParams(window.location.search).get("project");
-    if (!no) return;
+    const q = new URLSearchParams(window.location.search);
+    const no = q.get("project");
+    const st = q.get("status");
+    const team = q.get("team");
+    const iss = q.get("issues");
+    if (!no && !st && !team && !iss) return;
     const t = setTimeout(() => {
-      setSearch(no);
-      setOpen((o) => ({ ...o, [no]: true }));
+      if (no) {
+        setSearch(no);
+        setOpen((o) => ({ ...o, [no]: true }));
+      }
+      if (st) setStatuses(st.split(",").map((x) => x.trim()).filter(Boolean));
+      if (team === "active" || team === "archived" || team === "none") setSource(`team-${team}`);
+      if (iss === "1") setOnlyIssues(true);
     }, 0);
     return () => clearTimeout(t);
   }, []);

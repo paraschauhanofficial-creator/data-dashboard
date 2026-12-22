@@ -15,13 +15,13 @@ export const CHECKS: { key: CheckKey; label: string; short: string; how: string 
     key: "navvis",
     label: "NavVis aligned",
     short: "NavVis",
-    how: "Done when its IVION site is published with panos showing, and every processed dataset is in the bundle.",
+    how: "From SyncHub's IVION read: done when every dataset has been processed and put in a bundle (loaded or unloaded since). With no IVION site linked, done once the project is past Awaiting Data.",
   },
   {
     key: "revit",
     label: "Revit aligned",
     short: "Revit",
-    how: "Ticked by hand when the alignment team confirms it.",
+    how: "From Tijori: done once the project is past Awaiting Data (In Production, Production Done, Delivered). Can still be ticked by hand.",
   },
   {
     key: "teams",

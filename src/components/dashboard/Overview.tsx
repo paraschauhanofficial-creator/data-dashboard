@@ -114,6 +114,9 @@ function Meter({ label, used, total, text }: { label: string; used: number; tota
   );
 }
 
+// A Time Tracking link with filters (?status=, ?team=, ?issues=, ?project=).
+const tt = (q: Record<string, string>) => `/time-tracking?${new URLSearchParams(q).toString()}`;
+
 const sizeOf = (s?: string) => {
   const m = (s || "").match(/([\d.,]+)\s*(KB|MB|GB|TB|PB)/i);
   return m ? Number(m[1].replace(/,/g, "")) * 1024 ** ({ KB: 1, MB: 2, GB: 3, TB: 4, PB: 5 } as Record<string, number>)[m[2].toUpperCase()] : 0;
@@ -131,27 +134,28 @@ export function Overview({ sum }: { sum: Summary | null }) {
   const { tijori: tj, teams, ivion: iv } = sum;
   const statusSlices: Slice[] = Object.entries(tj.byStatus)
     .sort((a, b) => b[1] - a[1])
-    .map(([label, value]) => ({ label, value, color: STATUS_COLOR(label), href: "/time-tracking" }));
+    .map(([label, value]) => ({ label, value, color: STATUS_COLOR(label), href: tt({ status: label }) }));
+  const workingStatuses = Object.keys(tj.byStatus).filter((x) => /production|awaiting|hold|progress/i.test(x) && !/done/i.test(x));
   const teamSlices: Slice[] = [
-    { label: "Team active", value: teams.active, color: "var(--green)", href: "/time-tracking" },
-    { label: "Team archived", value: teams.archived, color: "#7C8BA1", href: "/time-tracking" },
-    { label: "Team not created yet", value: teams.none, color: "var(--amber)", href: "/time-tracking" },
+    { label: "Team active", value: teams.active, color: "var(--green)", href: tt({ team: "active" }) },
+    { label: "Team archived", value: teams.archived, color: "#7C8BA1", href: tt({ team: "archived" }) },
+    { label: "Team not created yet", value: teams.none, color: "var(--amber)", href: tt({ team: "none" }) },
     ...(teams.unknown ? [{ label: "Not checked yet", value: teams.unknown, color: "var(--faint)" }] : []),
   ];
   const stages: Slice[] = iv
     ? [
-        { label: "Uploading", value: iv.stage.uploading, color: "#C98A3A" },
-        { label: "Ready for processing", value: iv.stage.ready, color: "var(--red)" },
-        { label: "Processing", value: iv.stage.processing, color: "var(--amber)" },
-        { label: "Ready to download & align", value: iv.stage.processed, color: "var(--accent)" },
-        { label: "Ready for alignment", value: iv.stage.dm || 0, color: "#8B7CF6" },
-        { label: "In a bundle", value: iv.stage.added, color: "var(--green)" },
+        { label: "Uploading", value: iv.stage.uploading, color: "#C98A3A", href: "/ivion?filter=uploading" },
+        { label: "Ready for processing", value: iv.stage.ready, color: "var(--red)", href: "/ivion?filter=ready" },
+        { label: "Processing", value: iv.stage.processing, color: "var(--amber)", href: "/ivion?tab=processing" },
+        { label: "Ready to download & align", value: iv.stage.processed, color: "var(--accent)", href: "/ivion?filter=processed" },
+        { label: "Ready for alignment", value: iv.stage.dm || 0, color: "#8B7CF6", href: "/ivion?tab=dm" },
+        { label: "In a bundle", value: iv.stage.added, color: "var(--green)", href: "/ivion?filter=bundled" },
       ]
     : [];
   const waiting = iv ? iv.stage.ready + iv.stage.uploading + iv.stage.processed + (iv.stage.dm || 0) : 0;
   const tr = tj.trackers;
   const attention = [
-    ...teams.noTeamWorking.slice(0, 5).map((p) => ({ key: `t${p.no}`, no: p.no, text: p.name || "", tone: "amber" as const, pill: "No team" })),
+    ...teams.noTeamWorking.slice(0, 5).map((p) => ({ key: `t${p.no}`, no: p.no, text: p.name || "", tone: "amber" as const, pill: "No team", href: tt({ project: p.no }) })),
     ...sum.teamJobs
       .filter((j) => j.status !== "done" || j.issues)
       .slice(0, 4)
@@ -161,8 +165,9 @@ export function Overview({ sum }: { sum: Summary | null }) {
         text: j.status === "failed" ? "Team creation stopped" : j.status === "done" ? `${j.issues} to check by hand` : "Creating team…",
         tone: (j.status === "failed" ? "red" : j.status === "done" ? "amber" : "blue") as "red" | "amber" | "blue",
         pill: j.status === "done" ? "Check" : j.status === "failed" ? "Stopped" : "Running",
+        href: tt({ project: j.no }),
       })),
-    ...(sum.post?.status === "failed" ? [{ key: "post", no: "", text: "Teams report could not be posted", tone: "red" as const, pill: "Failed" }] : []),
+    ...(sum.post?.status === "failed" ? [{ key: "post", no: "", text: "Teams report could not be posted", tone: "red" as const, pill: "Failed", href: "/time-tracking" }] : []),
   ];
 
   return (
@@ -183,63 +188,66 @@ export function Overview({ sum }: { sum: Summary | null }) {
       </p>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Kpi label="Projects in work" value={tj.working} of={tj.total} hint="Awaiting data, in production or on hold" color="var(--accent)" href="/time-tracking" delay={0} />
-        <Kpi label="Teams in Teams" value={teams.active} hint={teams.noTeamWorkingCount ? `${teams.noTeamWorkingCount} projects in work without a team` : "Every project in work has a team"} color="var(--green)" href="/time-tracking" delay={60} />
-        <Kpi label="Time Trackers complete" value={tr.complete} of={tr.evaluated} hint={`${tr.withIssues} with gaps · ${tr.hours.toLocaleString("en-US")} h logged`} color="var(--amber)" href="/time-tracking" delay={120} />
-        <Kpi label="IVION sites" value={iv?.sites || 0} hint={iv ? (iv.live != null && iv.usageReadAt ? `${iv.live} live · ${iv.unloaded} unloaded${iv.newToday ? ` · ${iv.newToday} new today` : ""}` : `${iv.published} published${iv.newToday ? ` · ${iv.newToday} new today` : ""}`) : "Not read yet"} color="#7C8BA1" href="/ivion" delay={180} />
-        <Kpi label="Processing in IVION" value={iv?.running.length || 0} hint={iv ? `${iv.finishedTasks7d} tasks finished this week` : undefined} color="var(--amber)" href="/ivion" delay={240} />
-        <Kpi label="Waiting in IVION" value={waiting} hint={iv ? `${iv.stage.ready} ready for processing · ${iv.stage.processed} to download & align` : undefined} color="var(--red)" href="/ivion" delay={300} />
+        <Kpi label="Projects in work" value={tj.working} of={tj.total} hint="Awaiting data, in production or on hold" color="var(--accent)" href={tt({ status: workingStatuses.join(",") })} delay={0} />
+        <Kpi label="Projects without a team" value={teams.noTeamWorkingCount ?? teams.noTeamWorking.length} hint={`${teams.active} teams active in Teams`} color="var(--green)" href={tt({ team: "none" })} delay={60} />
+        <Kpi label="Time Trackers with gaps" value={tr.withIssues} of={tr.evaluated} hint={`${tr.complete} complete · ${tr.hours.toLocaleString("en-US")} h logged`} color="var(--amber)" href={tt({ issues: "1" })} delay={120} />
+        <Kpi label="IVION sites" value={iv?.sites || 0} hint={iv ? (iv.live != null && iv.usageReadAt ? `${iv.live} live · ${iv.unloaded} unloaded${iv.newToday ? ` · ${iv.newToday} new today` : ""}` : `${iv.published} published`) : "Not read yet"} color="#7C8BA1" href="/ivion?tab=projects" delay={180} />
+        <Kpi label="Processing in IVION" value={iv?.running.length || 0} hint={iv ? `${iv.finishedTasks7d} tasks finished this week` : undefined} color="var(--amber)" href="/ivion?tab=processing" delay={240} />
+        <Kpi label="Waiting in IVION" value={waiting} hint={iv ? `${iv.stage.ready} to process · ${iv.stage.processed} to download & align` : undefined} color="var(--red)" href="/ivion?filter=ready" delay={300} />
       </div>
 
       {iv && (
         <section className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Panel title="IVION pipeline" sub="Every dataset received, by where it is now" href="/ivion">
+          <Panel title="IVION pipeline" sub="Every dataset received, by where it is now. Click a stage to see its sites." href="/ivion?tab=projects">
             <StageBar stages={stages} />
             <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
               {stages.map((s) => (
                 <li key={s.label}>
-                  <p className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
-                    <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: s.color }} />
-                    {s.label}
-                  </p>
-                  <CountUp value={s.value} className="mt-1 block text-xl font-semibold" />
+                  <Link href={s.href || "/ivion"} className="-m-1.5 block rounded-lg p-1.5 hover:bg-[var(--surface-2)]">
+                    <p className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                      <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: s.color }} />
+                      {s.label}
+                    </p>
+                    <CountUp value={s.value} className="mt-1 block text-xl font-semibold" />
+                  </Link>
                 </li>
               ))}
             </ul>
-            <div className="mt-5 grid gap-4 border-t border-[var(--border)] pt-4 sm:grid-cols-3">
+            <Link href="/ivion?tab=health" className="mt-5 grid gap-4 border-t border-[var(--border)] pt-4 hover:opacity-80 sm:grid-cols-3" aria-label="IVION instance health">
               {iv.instance?.panoramas && (
                 <Meter label="Panoramas loaded" used={iv.instance.panoramas.used} total={iv.instance.panoramas.total} text={`${iv.instance.panoramas.used.toLocaleString("en-US")} of ${iv.instance.panoramas.total.toLocaleString("en-US")}`} />
               )}
               {iv.instance?.storage && <Meter label="Cloud storage" used={sizeOf(iv.instance.storage.used)} total={sizeOf(iv.instance.storage.total)} text={`${iv.instance.storage.used} of ${iv.instance.storage.total}`} />}
               {iv.instance?.balance && <Meter label="Processing balance used" used={iv.instance.balance.used} total={iv.instance.balance.total} text={`${Math.round((iv.instance.balance.used / iv.instance.balance.total) * 100)}%`} />}
-            </div>
+            </Link>
             <p className="mt-4 text-xs text-[var(--muted)]">
               {iv.loadedBundles} bundles loaded ({iv.loadedPanos.toLocaleString("en-US")} panoramas) · {iv.aligned} sites aligned, ready for CERQA
             </p>
           </Panel>
-          <Panel title="Last 14 days in IVION" sub="Datasets recorded and processed per day" href="/ivion">
+          <Panel title="Last 14 days in IVION" sub="Datasets recorded and processed per day" href="/ivion?tab=processing">
             <DayBars days={iv.days} />
           </Panel>
         </section>
       )}
 
       <section className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Panel title="Projects by Tijori status" sub={`${tj.total} projects; sub-projects count under their parent`} href="/time-tracking">
+        <Panel title="Projects by Tijori status" sub={`${tj.total} projects; sub-projects count under their parent`} href="/projects">
           <Donut slices={statusSlices} unit="projects" />
         </Panel>
-        <Panel title="Teams in Microsoft Teams" sub="Each project's own team (P-number)" href="/time-tracking">
+        <Panel title="Teams in Microsoft Teams" sub="Each project's own team (P-number)" href={tt({ team: "none" })}>
           <Donut slices={teamSlices} unit="projects" />
         </Panel>
       </section>
 
       <section className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Panel title="Processing now" sub="IVION processing tasks running" href="/ivion">
+        <Panel title="Processing now" sub="IVION processing tasks running" href="/ivion?tab=processing">
           {!iv?.running.length ? (
             <p className="py-6 text-sm text-[var(--faint)]">Nothing is processing in IVION.</p>
           ) : (
             <ul className="space-y-3">
               {iv.running.slice(0, 6).map((r) => (
                 <li key={r.site + r.task}>
+                  <Link href={`/ivion?site=${encodeURIComponent(r.site)}`} className="-m-1.5 block rounded-lg p-1.5 hover:bg-[var(--surface-2)]">
                   <div className="flex items-baseline justify-between gap-2 text-sm">
                     <span className="min-w-0 truncate">
                       {r.no && <span className="num mr-1.5 text-[var(--accent)]">P{r.no}</span>}
@@ -258,24 +266,27 @@ export function Overview({ sum }: { sum: Summary | null }) {
                       <div className="h-full w-1/3 animate-pulse rounded-full bg-[var(--amber)]" />
                     )}
                   </div>
+                  </Link>
                 </li>
               ))}
             </ul>
           )}
         </Panel>
 
-        <Panel title="Needs attention" sub="Work without a team, and team requests" href="/time-tracking">
+        <Panel title="Needs attention" sub="Work without a team, and team requests" href={tt({ team: "none" })}>
           {!attention.length ? (
             <p className="py-6 text-sm text-[var(--faint)]">Nothing needs you right now.</p>
           ) : (
             <ul className="space-y-2 text-sm">
               {attention.map((x) => (
-                <li key={x.key} className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate">
-                    {x.no && <span className="num mr-1.5 text-[var(--faint)]">#{x.no}</span>}
-                    {x.text}
-                  </span>
-                  <Pill tone={x.tone}>{x.pill}</Pill>
+                <li key={x.key}>
+                  <Link href={x.href} className="-mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-0.5 hover:bg-[var(--surface-2)]">
+                    <span className="min-w-0 truncate">
+                      {x.no && <span className="num mr-1.5 text-[var(--faint)]">#{x.no}</span>}
+                      {x.text}
+                    </span>
+                    <Pill tone={x.tone}>{x.pill}</Pill>
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -285,12 +296,14 @@ export function Overview({ sum }: { sum: Summary | null }) {
               <p className="mb-2 text-[11px] font-medium text-[var(--faint)]">New in Tijori (3 weeks)</p>
               <ul className="space-y-1.5 text-sm">
                 {tj.recentProjects.map((p) => (
-                  <li key={p.no} className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate">
-                      <span className="num mr-1.5 text-[var(--faint)]">#{p.no}</span>
-                      {p.name}
-                    </span>
-                    <span className="shrink-0 text-xs text-[var(--muted)]">{p.status}</span>
+                  <li key={p.no}>
+                    <Link href={`/project/${encodeURIComponent(p.no)}`} className="-mx-1.5 flex items-center justify-between gap-2 rounded-md px-1.5 py-0.5 hover:bg-[var(--surface-2)]">
+                      <span className="min-w-0 truncate">
+                        <span className="num mr-1.5 text-[var(--faint)]">#{p.no}</span>
+                        {p.name}
+                      </span>
+                      <span className="shrink-0 text-xs text-[var(--muted)]">{p.status}</span>
+                    </Link>
                   </li>
                 ))}
               </ul>

@@ -11,6 +11,8 @@ import { Chip, ChipRow, SearchBox, Select, inputClass } from "@/components/ui/Co
 import { authFetch } from "@/lib/auth-fetch";
 import SubTabs from "@/components/ui/SubTabs";
 import { everyWhileVisible } from "@/lib/every-while-visible";
+import SortSelect from "@/components/ui/SortSelect";
+import { sortProjects, type ProjectSort } from "@/lib/sort-projects";
 
 // Live view of NavVis IVION, read by SyncHub (06:00 and 20:00 IST) through your own
 // signed-in browser (sites with something processing every hour).
@@ -230,6 +232,7 @@ export default function IvionPage() {
   const [client, setClient] = useState("");
   const [since, setSince] = useState("all");
   const [search, setSearch] = useState("");
+  const [siteSort, setSiteSort] = useState<ProjectSort>("attention");
   const [open, setOpen] = useState<string | null>(null);
   // The page's sub-tabs (?tab= keeps the choice in the address).
   const [ivTab, setIvTabState] = useState<IvTab>("processing");
@@ -240,9 +243,18 @@ export default function IvionPage() {
     window.history.replaceState(null, "", u.toString());
   }, []);
   useEffect(() => {
-    const t = new URLSearchParams(window.location.search).get("tab") as IvTab | null;
-    if (t && ["processing", "dm", "health", "projects"].includes(t)) {
-      const x = setTimeout(() => setIvTabState(t), 0);
+    const q = new URLSearchParams(window.location.search);
+    const t = q.get("tab") as IvTab | null;
+    // ?filter=ready (etc.) opens the Projects tab on that chip (from the Dashboard).
+    const f = q.get("filter") as Filter | null;
+    const FILTERS = ["uploading", "failed", "ready", "processing", "processed", "dm", "bundled", "added", "earlier", "aligned", "unload", "unloaded", "live", "empty", "direct", "unpublished", "new", "unlinked"];
+    if ((t && ["processing", "dm", "health", "projects"].includes(t)) || (f && FILTERS.includes(f))) {
+      const x = setTimeout(() => {
+        if (f && FILTERS.includes(f)) {
+          setFilter(f);
+          setIvTabState("projects");
+        } else if (t) setIvTabState(t);
+      }, 0);
       return () => clearTimeout(x);
     }
   }, []);
@@ -370,6 +382,8 @@ export default function IvionPage() {
       })
       .sort((a, b) => Number(busy(b)) - Number(busy(a)) || latest(b) - latest(a));
   }, [sites, filter, client, since, search, now, stageOf, liveMap]);
+  // Newest added: the site's first appearance in IVION, else its newest data.
+  const shownSorted = useMemo(() => sortProjects(shown, siteSort, (s) => s.link?.no, (s) => stamp(realSeen(s.firstSeen)) || latest(s)), [shown, siteSort]);
 
   async function post(body: Record<string, unknown>) {
     await authFetch("/api/ivion", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -567,6 +581,7 @@ export default function IvionPage() {
                   <option value="90">Data in the last 90 days</option>
                 </Select>
                 <SearchBox value={search} onChange={setSearch} placeholder="Search project, site or dataset" />
+                <SortSelect value={siteSort} onChange={setSiteSort} />
               </div>
             </div>
             <ChipRow>
@@ -595,7 +610,7 @@ export default function IvionPage() {
               <span>Bundles</span>
             </div>
             {!shown.length && <EmptyState title="No projects match these filters." />}
-            {shown.map((s) => {
+            {shownSorted.map((s) => {
               const live = s.ledger.filter((r) => !r.gone);
               const size = s.ledger.reduce((a, r) => a + gb(r.size), 0);
               const pano = s.ledger.reduce((a, r) => a + (r.panoramas || 0), 0);
@@ -1464,17 +1479,20 @@ function flowGroups(sites: Site[], now: number): FlowGroup[] {
 function ProjectFlow({ sites, now, range, setRange, onLink }: { sites: Site[]; now: number; range: "7" | "14" | "30" | "all"; setRange: (v: "7" | "14" | "30" | "all") => void; onLink: (s: Site) => void }) {
   const [show, setShow] = useState<"open" | "all">("open");
   const [q, setQ] = useState("");
+  const [sort, setSort] = useState<ProjectSort>("attention");
   const [openId, setOpenId] = useState<string | null>(null);
   const all = useMemo(() => flowGroups(sites, now), [sites, now]);
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return all.filter((g) => {
+    const out = all.filter((g) => {
       if (show === "open" && !g.open && !g.unlinked) return false;
       if (range !== "all" && now - g.latest > Number(range) * DAY) return false;
       if (!t) return true;
       return [g.no, g.name, g.client, ...g.sites.map((s) => s.name), ...g.sites.map((s) => s.description)].some((x) => x && x.toLowerCase().includes(t));
     });
-  }, [all, show, q, range, now]);
+    // Newest added: the newest data that appeared in IVION for the project.
+    return sortProjects(out, sort, (g) => g.no, (g) => Math.max(0, ...g.rows.map((x) => stamp(realSeen(x.r.firstSeen)) || stamp(x.r.recordedAt))));
+  }, [all, show, q, range, now, sort]);
   const openCount = all.filter((g) => g.open || g.unlinked).length;
 
   return (
@@ -1486,6 +1504,7 @@ function ProjectFlow({ sites, now, range, setRange, onLink }: { sites: Site[]; n
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox value={q} onChange={setQ} placeholder="Project number, name, client, site" className="md:w-64" />
+          <SortSelect value={sort} onChange={setSort} />
           <PeriodPick value={range} onChange={setRange} />
         </div>
       </div>
@@ -1725,19 +1744,22 @@ function dmGroups(sites: Site[], now: number): DmGroup[] {
 function ProjectDm({ sites, now, range, setRange, onLink }: { sites: Site[]; now: number; range: "7" | "14" | "30" | "all"; setRange: (v: "7" | "14" | "30" | "all") => void; onLink: (s: Site) => void }) {
   const [show, setShow] = useState<DmState | "all">("all");
   const [q, setQ] = useState("");
+  const [sort, setSort] = useState<ProjectSort>("attention");
   const [openId, setOpenId] = useState<string | null>(null);
   const all = useMemo(() => dmGroups(sites, now), [sites, now]);
   const inRange = useCallback((g: DmGroup) => range === "all" || !g.latest || now - g.latest < Number(range) * DAY, [range, now]);
   const count = (st: DmState) => all.filter((g) => g.state === st && inRange(g)).length;
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return all.filter((g) => {
+    const out = all.filter((g) => {
       if (show !== "all" && g.state !== show) return false;
       if (!inRange(g)) return false;
       if (!t) return true;
       return [g.no, g.name, g.client, ...g.sites.map((s) => s.name), ...g.bundles.map((x) => x.b.name)].some((x) => x && x.toLowerCase().includes(t));
     });
-  }, [all, show, q, inRange]);
+    // Newest added: the newest dataset added to dataset management.
+    return sortProjects(out, sort, (g) => g.no, (g) => g.latest);
+  }, [all, show, q, inRange, sort]);
 
   return (
     <Panel className="mb-5 overflow-hidden p-0">
@@ -1748,6 +1770,7 @@ function ProjectDm({ sites, now, range, setRange, onLink }: { sites: Site[]; now
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox value={q} onChange={setQ} placeholder="Project number, name, client, site, bundle" className="md:w-64" />
+          <SortSelect value={sort} onChange={setSort} />
           <PeriodPick value={range} onChange={setRange} />
         </div>
       </div>

@@ -1,6 +1,8 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import SortSelect from "@/components/ui/SortSelect";
+import { compareNo, dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Check as CheckIcon, ChevronDown, ChevronRight, MessageSquare, Plus, Repeat as RepeatIcon, Send, Trash2, X } from "lucide-react";
@@ -395,6 +397,7 @@ function ChecksTab({ data, act }: { data: TodoData; act: Act }) {
   const [show, setShow] = useState<"open" | "all">("open");
   const [q, setQ] = useState("");
   const [doneOpen, setDoneOpen] = useState(false);
+  const [sort, setSort] = useState<ProjectSort>("attention");
 
   const match = (p: ProjectTodo) => !q || `${p.no} ${p.name} ${p.client || ""}`.toLowerCase().includes(q.toLowerCase());
   // Main projects with their sub-projects under them.
@@ -405,9 +408,15 @@ function ChecksTab({ data, act }: { data: TodoData; act: Act }) {
     return [...mains.map((m) => ({ main: m as ProjectTodo | null, subs: subsOf(m.no), key: m.no })), ...orphans.map((o) => ({ main: null, subs: [o], key: o.no }))];
   }, [data.projects]);
 
-  const visible = groups
-    .map((g) => ({ ...g, subs: g.subs.filter(match), mainOk: g.main ? match(g.main) || g.subs.some(match) : false }))
-    .filter((g) => g.mainOk || g.subs.length);
+  // Tijori gives the To-do no "added" date, so the third choice is the latest target date.
+  const visible = sortProjects(
+    groups
+      .map((g) => ({ ...g, subs: g.subs.filter(match), mainOk: g.main ? match(g.main) || g.subs.some(match) : false }))
+      .filter((g) => g.mainOk || g.subs.length),
+    sort,
+    (g) => g.key,
+    (g) => Math.max(0, ...[g.main, ...g.subs].map((p) => dayMs(p?.target)))
+  ).map((g) => (sort === "numDesc" ? { ...g, subs: [...g.subs].sort((a, b) => compareNo(b.no, a.no)) } : g));
   const isDone = (g: (typeof visible)[number]) => (!g.main || g.main.done) && g.subs.every((s) => s.done);
   const openGroups = visible.filter((g) => !isDone(g));
   const doneGroups = visible.filter(isDone);
@@ -427,6 +436,7 @@ function ChecksTab({ data, act }: { data: TodoData; act: Act }) {
           ))}
         </div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a project" className={`${inputClass} max-w-xs`} aria-label="Find a project" />
+        <SortSelect value={sort} onChange={setSort} newestLabel="Latest target date" />
         <p className="text-xs text-[var(--faint)]">Green ticks come from Tijori, IVION and Teams by themselves. Any check can also be ticked by hand.</p>
       </div>
 

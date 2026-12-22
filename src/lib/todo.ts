@@ -78,6 +78,7 @@ function stillDone(t: TaskTodo, now = Date.now()): boolean {
 // ---------- the checks ----------
 
 const NOT_IN_PRODUCTION = /await|not started|on hold|pending|new/i;
+const AWAITING = /await/i;
 
 function dataCheck(status: string, sites: IvSiteSummary[]): Check {
   if (!status || NOT_IN_PRODUCTION.test(status)) return { state: "open", auto: true, why: `Not in production yet${status ? ` (${status})` : ""}` };
@@ -90,21 +91,39 @@ function dataCheck(status: string, sites: IvSiteSummary[]): Check {
   return { state: "done", auto: true, why: sites.length ? "In production, nothing pending in IVION" : "In production (no IVION site linked)" };
 }
 
-function navvisCheck(sites: IvSiteSummary[]): Check {
-  if (!sites.length) return { state: "open", auto: true, why: "No IVION site linked to this project" };
-  const notLive = sites.filter((s) => s.live !== "live");
-  if (notLive.length)
-    return {
-      state: "open",
-      auto: true,
-      why: notLive.length === 1 ? `${notLive[0].site}: ${notLive[0].live === "empty" ? "no panos yet" : notLive[0].live === "unloaded" ? "not loaded" : "not published yet"}` : `${notLive.length} sites not published with panos`,
-    };
-  const notAdded = sites.reduce((n, s) => n + s.toDownload, 0);
-  const noBundle = sites.reduce((n, s) => n + s.toAlign, 0);
-  if (notAdded) return { state: "open", auto: true, why: `${notAdded} processed dataset${notAdded === 1 ? "" : "s"} not added to the site` };
-  if (noBundle) return { state: "open", auto: true, why: `${noBundle} processed dataset${noBundle === 1 ? "" : "s"} not in the bundle` };
-  const panos = sites.reduce((n, s) => n + s.panoramas, 0);
-  return { state: "done", auto: true, why: `Live, ${panos} panos, all processed in bundle` };
+// NavVis aligned: from SyncHub's IVION read. Done once every dataset that came
+// in has been processed and put in a bundle in dataset management (the bundle
+// may be loaded or unloaded since). With no IVION site linked, a project past
+// Awaiting Data counts as done (its data came before IVION was tracked).
+function navvisCheck(status: string, sites: IvSiteSummary[]): Check {
+  if (!sites.length) {
+    if (status && !AWAITING.test(status)) return { state: "done", auto: true, why: `${status}, no IVION site linked` };
+    return { state: "open", auto: true, why: "No IVION site linked yet" };
+  }
+  const sum = (k: "uploading" | "ready" | "processing" | "toDownload" | "toAlign") => sites.reduce((n, s) => n + s[k], 0);
+  const up = sum("uploading"), ready = sum("ready"), proc = sum("processing"), notAdded = sum("toDownload"), noBundle = sum("toAlign");
+  const n = (x: number, one: string, many = one + "s") => `${x} ${x === 1 ? one : many}`;
+  if (up) return { state: "open", auto: true, why: `${n(up, "dataset")} uploading to IVION` };
+  if (ready) return { state: "open", auto: true, why: `${n(ready, "dataset")} waiting for processing` };
+  if (proc) return { state: "open", auto: true, why: `${n(proc, "processing task")} running` };
+  if (notAdded) return { state: "open", auto: true, why: `${n(notAdded, "processed dataset")} to download & align` };
+  if (noBundle) return { state: "open", auto: true, why: `${n(noBundle, "dataset")} aligned, not in a bundle yet` };
+  if (sites.every((s) => s.live === "empty")) return { state: "open", auto: true, why: "No data in IVION yet" };
+  const live = sites.filter((s) => s.live === "live");
+  const panos = live.reduce((x, s) => x + s.panoramas, 0);
+  return {
+    state: "done",
+    auto: true,
+    why: live.length ? `Aligned and bundled, ${panos} panos live` : "Aligned and bundled (bundle unloaded)",
+  };
+}
+
+// Revit aligned: from Tijori. Done once the project has moved past Awaiting Data
+// (In Production, Production Done, Delivered, on hold after starting…).
+function revitCheck(status: string): Check {
+  if (!status) return { state: "open", auto: true, why: "No Tijori status yet" };
+  if (AWAITING.test(status)) return { state: "open", auto: true, why: `Waiting for data (${status})` };
+  return { state: "done", auto: true, why: `Tijori: ${status}` };
 }
 
 function teamsCheck(no: string, teamState: string, teamName: string | undefined, channelGaps: Map<string, string>): Check {
@@ -150,11 +169,12 @@ export async function buildTodo(): Promise<TodoData> {
   const deliveries: DeliveryTodo[] = [];
 
   for (const p of tt.projects.filter((x) => x.source === "active")) {
-    const sites = ivion[p.no] || [];
+    // A sub-project with no site of its own uses its main project's sites.
+    const sites = ivion[p.no] || (p.parent ? ivion[p.parent] : undefined) || [];
     const auto: Record<CheckKey, Check> = {
       data: dataCheck(p.status || "", sites),
-      navvis: navvisCheck(sites),
-      revit: { state: "open", auto: false, why: "Waiting for the alignment team" },
+      navvis: navvisCheck(p.status || "", sites),
+      revit: revitCheck(p.status || ""),
       teams: teamsCheck(p.no, p.teamState, p.teamName, channelGaps),
     };
     const marks = store.checks[p.no] || {};

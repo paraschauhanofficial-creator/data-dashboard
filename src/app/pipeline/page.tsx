@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import SortSelect from "@/components/ui/SortSelect";
+import { dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import Link from "next/link";
 import { AlertTriangle, Clock, Users } from "lucide-react";
 import { PageShell, Panel } from "@/components/ui/Page";
@@ -42,6 +44,7 @@ export default function PipelinePage() {
     };
   }, [load]);
 
+  const [sort, setSort] = useState<ProjectSort>("attention");
   const clients = useMemo(() => [...new Set((data?.items || []).map((i) => i.client).filter(Boolean) as string[])].sort(), [data]);
   const shown = useMemo(
     () =>
@@ -74,6 +77,7 @@ export default function PipelinePage() {
             <option key={c}>{c}</option>
           ))}
         </select>
+        <SortSelect value={sort} onChange={setSort} newestLabel="Newest in the stage" />
         <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--muted)]">
           <input type="checkbox" checked={stuckOnly} onChange={(e) => setStuckOnly(e.target.checked)} className="accent-[var(--accent)]" />
           Stuck or at risk only
@@ -118,7 +122,13 @@ export default function PipelinePage() {
 
           <div className="flex gap-3 overflow-x-auto pb-3">
             {stages.map((s) => {
-              const items = shown.filter((i) => i.stage === s.key).sort((a, b) => b.days - a.days);
+              // Needs attention first: longest in the stage. Newest added: newest in the stage.
+              const items = sortProjects(
+                shown.filter((i) => i.stage === s.key).sort((a, b) => b.days - a.days),
+                sort,
+                (i) => i.no,
+                (i) => dayMs(i.since)
+              );
               return (
                 <section key={s.key} className="flex w-[290px] shrink-0 flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)]">
                   <header className="border-b border-[var(--border)] px-3 py-2.5">

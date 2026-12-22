@@ -25,7 +25,7 @@ function stageOf(p: ProjectTodo, delivered: boolean): { stage: StageKey; why: st
     return { stage: "processing", why: c.data.why };
   }
   if (c.navvis.state !== "done") return { stage: "bundling", why: c.navvis.why };
-  if (c.revit.state !== "done") return { stage: "revit", why: "Waiting for the alignment team" };
+  if (c.revit.state !== "done") return { stage: "revit", why: c.revit.why };
   return { stage: "delivery", why: "Aligned; ready to deliver" };
 }
 

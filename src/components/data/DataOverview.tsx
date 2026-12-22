@@ -8,6 +8,8 @@ import { Panel, EmptyState } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 import { everyWhileVisible } from "@/lib/every-while-visible";
+import SortSelect from "@/components/ui/SortSelect";
+import { compareNo, dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import { lastDriveScan } from "@/lib/drive-scan";
 import { scanAllDrives, useDriveFolders } from "@/components/data/DriveFolders";
 
@@ -47,6 +49,7 @@ export default function DataOverview() {
   const [error, setError] = useState<string | null>(null);
   const [show, setShow] = useState<Show>("all");
   const [q, setQ] = useState("");
+  const [sort, setSort] = useState<ProjectSort>("attention");
   const [open, setOpen] = useState<string | null>(null);
   const [open2, setOpen2] = useState<string | null>(null); // a sub-project opened inside its main project
   const [scanning, setScanning] = useState<string | null>(null);
@@ -154,7 +157,7 @@ export default function DataOverview() {
     const t = q.trim().toLowerCase();
     const hit = (p: Project) => !t || [p.no, p.name, p.client, ...p.folders, ...p.unit.ivionSites].some((x) => x && x.toLowerCase().includes(t));
     const rank = (p: Project) => (p.unit.state === "missing" ? 0 : p.unit.state === "noFolder" ? 1 : /production/i.test(p.status) ? 2 : /awaiting/i.test(p.status) ? 3 : 4);
-    return groups
+    const base = groups
       .map((g) => {
         const all = members(g);
         // Search: the main number or any sub-project; filters: the sub-projects that fit.
@@ -165,7 +168,10 @@ export default function DataOverview() {
       })
       .filter((g) => g.visible)
       .sort((a, b) => a.rank - b.rank || b.latest.localeCompare(a.latest) || b.main.localeCompare(a.main, undefined, { numeric: true }));
-  }, [groups, show, q, fits]);
+    // Newest added: the newest Tijori "Added on" in the group.
+    const sorted = sortProjects(base, sort, (g) => g.main, (g) => Math.max(0, ...members(g).map((p) => dayMs(p.added))));
+    return sort === "numDesc" ? sorted.map((g) => ({ ...g, shownSubs: [...g.shownSubs].sort((a, b) => compareNo(b.no, a.no)) })) : sorted;
+  }, [groups, show, q, fits, sort]);
 
   const versions = data?.revitVersions || ["2022", "2023", "2024", "2025", "2026", "2027"];
   const drivesLine = data?.drives.length
@@ -190,7 +196,10 @@ export default function DataOverview() {
             </Link>
           </p>
         </div>
-        <SearchBox value={q} onChange={setQ} placeholder="Project number, name, client, folder" className="md:w-72" />
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="Project number, name, client, folder" className="md:w-72" />
+          <SortSelect value={sort} onChange={setSort} />
+        </div>
       </div>
       <div className="px-4 pb-3">
         <ChipRow>
