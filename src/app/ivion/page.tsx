@@ -10,6 +10,7 @@ import { PageShell, Panel, EmptyState } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox, Select, inputClass } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 import SubTabs from "@/components/ui/SubTabs";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 // Live view of NavVis IVION, read by SyncHub (6, 9, 12 and 17 h IST) through your own
 // signed-in browser (sites with something processing every 5 minutes).
@@ -291,8 +292,7 @@ export default function IvionPage() {
 
   useEffect(() => {
     load();
-    const id = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
-    return () => clearInterval(id);
+    return everyWhileVisible(load, 0);
   }, [load]);
 
   const sites = useMemo(() => data?.sites || [], [data]);

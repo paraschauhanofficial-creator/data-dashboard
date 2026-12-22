@@ -8,6 +8,7 @@ import SubTabs, { OVERSIGHT_TABS } from "@/components/ui/SubTabs";
 import { inputClass } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 import { STAGES, type PipelineData, type PipelineItem } from "@/lib/pipeline-types";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 const fmtDay = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 const fmtSince = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
@@ -34,10 +35,10 @@ export default function PipelinePage() {
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const t = setInterval(() => document.visibilityState === "visible" && load(), 120_000);
+    const stop = everyWhileVisible(load, 0);
     return () => {
       clearTimeout(first);
-      clearInterval(t);
+      stop();
     };
   }, [load]);
 

@@ -21,6 +21,7 @@ import {
   type TaskTodo,
   type TodoData,
 } from "@/lib/todo-types";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 type TabId = "list" | "checks" | "deliveries" | "ivion" | "tasks";
 
@@ -117,10 +118,10 @@ function TodoInner() {
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const t = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
+    const stop = everyWhileVisible(load, 0);
     return () => {
       clearTimeout(first);
-      clearInterval(t);
+      stop();
     };
   }, [load]);
 

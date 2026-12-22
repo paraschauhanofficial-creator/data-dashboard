@@ -14,6 +14,7 @@ import Name from "@/components/ui/Name";
 import Card from "@/components/ui/Card";
 import CreateTeamPanel, { TeamJobLine, TeamJobReport, startChannelPlan, startPlan, type PanelPlan } from "./CreateTeamPanel";
 import type { TeamJobView } from "@/lib/teams-create-defaults";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 type SheetKey = "pc" | "arch" | "mep" | "dwg" | "pdf" | "qc";
 type SheetView = {
@@ -471,8 +472,7 @@ export default function TimeTrackingPage() {
 
   useEffect(() => {
     load();
-    const id = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
-    return () => clearInterval(id);
+    return everyWhileVisible(load, 0);
   }, [load]);
 
   useEffect(() => {
@@ -481,8 +481,7 @@ export default function TimeTrackingPage() {
       if (res && res.ok) setIvion((await res.json()).projects || {});
     };
     get();
-    const id = setInterval(() => document.visibilityState === "visible" && get(), 120_000);
-    return () => clearInterval(id);
+    return everyWhileVisible(get, 0);
   }, []);
 
   // /time-tracking?project=NO (from the IVION page) shows that project, open.

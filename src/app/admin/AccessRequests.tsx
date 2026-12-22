@@ -8,6 +8,7 @@ import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 import { authFetch } from "@/lib/auth-fetch";
 import { newPassword } from "@/lib/new-password";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 type Req = { id: string; email: string; name: string; at: string; status: string; handledAt?: string; handledBy?: string };
 
@@ -40,10 +41,10 @@ export default function AccessRequests({ onCreated }: { onCreated: () => void })
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const t = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
+    const stop = everyWhileVisible(load, 120_000);
     return () => {
       clearTimeout(first);
-      clearInterval(t);
+      stop();
     };
   }, [load]);
 

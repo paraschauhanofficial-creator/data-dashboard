@@ -21,6 +21,7 @@ import {
   Layers,
   Plus,
 } from "lucide-react";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 // A Tijori sub-project is numbered like "769-1", "769-2".
 // The part before the first dash ("769") is the parent.
@@ -84,8 +85,7 @@ export default function ProjectsPage() {
       if (sc && sc.ok) setScope((await sc.json()).projects || {});
     };
     get();
-    const id = setInterval(() => document.visibilityState === "visible" && get(), 120_000);
-    return () => clearInterval(id);
+    return everyWhileVisible(get, 0);
   }, []);
 
 

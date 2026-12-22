@@ -12,6 +12,7 @@ import { inputClass } from "@/components/ui/Controls";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useRouter } from "next/navigation";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 export default function Home() {
   const [projects, setProjects] = useState<any[]>([]);
@@ -36,10 +37,10 @@ export default function Home() {
       if (res && res.ok && alive) setSum(await res.json());
     };
     load();
-    const id = setInterval(() => document.visibilityState === "visible" && load(), 60_000);
+    const stop = everyWhileVisible(load, 0);
     return () => {
       alive = false;
-      clearInterval(id);
+      stop();
     };
   }, []);
 

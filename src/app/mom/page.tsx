@@ -7,6 +7,7 @@ import Button from "@/components/ui/Button";
 import Pill, { type Tone } from "@/components/ui/Pill";
 import { PageShell, Panel, EmptyState } from "@/components/ui/Page";
 import { authFetch } from "@/lib/auth-fetch";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 // MOM: minutes of the daily Project Discussion Call. SyncHub reads the
 // meeting's recap once Teams has it, builds MOM-DDMMYY.docx from the previous
@@ -182,8 +183,7 @@ export default function MomPage() {
 
   useEffect(() => {
     load();
-    const t = setInterval(() => document.visibilityState === "visible" && load(), 60000);
-    return () => clearInterval(t);
+    return everyWhileVisible(load, 120_000);
   }, [load]);
 
   const act = async (body: object) => {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authFetch } from "@/lib/auth-fetch";
+import { everyWhileVisible } from "@/lib/every-while-visible";
 
 export type NoteLevel = "info" | "success" | "warning" | "error";
 export type Note = { id: string; at: string; seen?: string; kind: string; level: NoteLevel; title: string; body?: string; href?: string };
@@ -60,10 +61,10 @@ export function useNotifications() {
   useEffect(() => {
     setSeenAt(readSeen());
     poll();
-    const id = setInterval(() => document.visibilityState === "visible" && poll(), 60_000);
+    const stop = everyWhileVisible(poll, 120_000);
     window.addEventListener("focus", poll);
     return () => {
-      clearInterval(id);
+      stop();
       window.removeEventListener("focus", poll);
     };
   }, [poll]);
