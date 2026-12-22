@@ -1,7 +1,7 @@
 # BIMstream Dashboard for Android
 
 A real Android app (APK) for the dashboard. It opens the live dashboard
-(https://data-dashboard-woad.vercel.app), so dashboard updates show up in the
+(https://data-dashboard-henna-chi.vercel.app), so dashboard updates show up in the
 app straight away; the APK only needs rebuilding when this folder changes.
 
 What the app adds:

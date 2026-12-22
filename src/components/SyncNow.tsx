@@ -55,7 +55,9 @@ export default function SyncNow() {
     try {
       const folders = await savedFolders();
       if (!folders.length) {
-        setDrive("Add a project drive below first.");
+        // Not the office PC (the phone): SyncHub reads them on its computer.
+        await run("drives");
+        setDrive("Asked SyncHub to read the drives on its computer");
         return;
       }
       for (const f of folders) await folderAccess(f.handle, true); // this click lets Chrome ask
@@ -88,8 +90,8 @@ export default function SyncNow() {
             <FolderSync size={15} className={busy === "drives" ? "animate-pulse" : undefined} />
             Read project drives
           </Button>
-          <p className="mt-1.5 text-[11px] text-[var(--faint)]">T: and archives, read only, in this browser</p>
-          <p className="text-[11px] text-[var(--muted)]">{drive || ""}</p>
+          <p className="mt-1.5 text-[11px] text-[var(--faint)]">T: and archives, read only (from the phone: on the office PC)</p>
+          <p className="text-[11px] text-[var(--muted)]">{drive || ago(asked.drives)}</p>
         </div>
       </div>
     </div>

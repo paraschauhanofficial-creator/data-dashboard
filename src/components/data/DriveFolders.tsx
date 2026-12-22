@@ -15,7 +15,13 @@ async function activeNos(): Promise<Set<string>> {
   const res = await authFetch("/api/data-overview");
   if (!res || !res.ok) throw new Error("Could not load the project list.");
   const d = await res.json();
-  return new Set((d.projects || []).map((p: { no: string }) => normNo(p.no)));
+  // Sub-projects (769-21) keep their data in the main project's folder (769).
+  const set = new Set<string>();
+  for (const p of (d.projects || []) as { no: string }[]) {
+    set.add(normNo(p.no));
+    set.add(normNo(p.no).split("-")[0]);
+  }
+  return set;
 }
 
 // Reads every drive folder this browser may read; returns how many were read.

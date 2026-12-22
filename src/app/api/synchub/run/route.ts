@@ -5,11 +5,12 @@ import { wakeSyncHub } from "@/lib/synchub-wake";
 export const dynamic = "force-dynamic";
 
 // "Sync now" buttons on the SyncHub page: Tijori (full read), Teams (the
-// Teams list) or IVION (the planned read: projects awaiting data, new sites,
-// sites processing). The request is kept for SyncHub's check-in, and SyncHub is
+// Teams list), IVION (the planned read: projects awaiting data, new sites,
+// sites processing) or the project drives (SyncHub opens the Data page on its
+// computer, which reads T: and the archives there). The request is kept for SyncHub's check-in, and SyncHub is
 // woken straight away. Works from any device, SyncHub runs it on its computer.
 const RUN_FILE = "synchub-run.json";
-const KINDS = ["tijori", "teams", "ivion"] as const;
+const KINDS = ["tijori", "teams", "ivion", "drives"] as const;
 type Kind = (typeof KINDS)[number];
 
 export async function POST(req: Request) {

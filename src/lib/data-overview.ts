@@ -97,7 +97,7 @@ const scanToken = (name: string) => {
   return [...tokensIn(name)][0] || null;
 };
 // "FL35- North Fort Myers" → code FL35, place "northfortmyers".
-const SCANNERS = /^(vlx|aerial|drone|blk|blk2go|navvis|leica|faro|matterport|rtc|e57|rcs|exports?|raw|processed)$/i;
+const SCANNERS = /^(vlx|vlx\s*\d*|revo|aerial|drone|blk\w*|navvis|leica|faro|matterport|rtc\w*|e57|rcs|exports?|raw|processed|pano\w*|photos?|images?)$/i;
 const siteCode = (s: string) => (s.match(/(?:^|[^A-Za-z0-9])([A-Z]{2}\d{2})[A-Za-z]?(?=[^0-9]|$)/) || [])[1]?.toUpperCase() || null;
 const place = (s: string) => s.replace(/^[A-Z]{2}\d{2}[A-Za-z]?\s*[-–]\s*/, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -190,18 +190,40 @@ export async function dataOverview() {
   const projects: OverviewProject[] = active.map((p) => {
     const k = normNo(p.no);
     const sites = sitesByNo.get(k) || [];
-    const d = driveOf(k);
+    let d = driveOf(k);
+    // A sub-project (769-21) without a folder of its own: its main project's
+    // folder (769), in the site folder that matches its code (NH11) or its
+    // IVION site's name.
+    const main = k.split("-")[0];
+    if (!d && main !== k) {
+      const md = driveOf(main);
+      if (md) {
+        const codes = new Set([siteCode(p.name), ...sites.map((s) => siteCode(s.name) || siteCode(s.description || ""))].filter(Boolean) as string[]);
+        const places = sites.map((s) => place(s.name)).filter((x) => x.length > 3);
+        const siteOf = (f: DriveFile) => f.p.split("/").filter(Boolean)[1] || "";
+        const fits = (name: string) => !!name && !SCANNERS.test(name) && ((!!siteCode(name) && codes.has(siteCode(name)!)) || places.some((pl) => place(name).includes(pl) || pl.includes(place(name))));
+        const pick = md.files.filter((f) => fits(siteOf(f)));
+        if (pick.length) d = { folders: [...new Set(pick.map((f) => `${md.folders[0]} › ${siteOf(f)}`))], files: pick };
+      }
+    }
     const files = d?.files || [];
     const ck = checks.projects?.[k] || {};
-    // Drive site folders: PC Data\<project>\<site>\… (not a scanner folder).
+    // Drive site folders: PC Data\<project>\<site>\…, only folders that look
+    // like a site (a code like FL35, or the name of one of the project's IVION
+    // sites). Capture folders (VLX, Revo, Aerial…) are not sites.
+    const ivPlaces = sites.map((s) => place(s.name)).filter((x) => x.length > 3);
+    const isSite = (name: string) => !SCANNERS.test(name) && (!!siteCode(name) || ivPlaces.some((pl) => place(name).includes(pl) || pl.includes(place(name))));
     const driveSites = new Map<string, DriveFile[]>();
     for (const f of files) {
       if (f.p === "_" || f.p.startsWith("_/")) continue; // archive layout: no site folders
       const seg = f.p.split("/").filter(Boolean);
-      const s = seg.length >= 2 && !SCANNERS.test(seg[1]) ? seg[1] : "";
+      const s = seg.length >= 2 && isSite(seg[1]) ? seg[1] : "";
       if (s) driveSites.set(s, [...(driveSites.get(s) || []), f]);
     }
     const portfolio = sites.length > 1 || driveSites.size > 1;
+    // No site folders on the drive: every IVION site is checked against all
+    // of the project's files.
+    const shared = driveSites.size === 0;
     const units: Unit[] = [];
     if (portfolio) {
       const usedDrive = new Set<string>();
@@ -211,7 +233,8 @@ export async function dataOverview() {
         const match = [...driveSites.keys()].find((ds) => (code && siteCode(ds) === code) || (pl.length > 3 && (place(ds).includes(pl) || pl.includes(place(ds)))));
         if (match) usedDrive.add(match);
         const key = match || s.name;
-        units.push(unitOf(key, match || s.name, [s], match ? driveSites.get(match)! : [], match || null, !!match, ck.sites?.[key] || {}));
+        const fs = match ? driveSites.get(match)! : shared ? files : [];
+        units.push(unitOf(key, match || s.name, [s], fs, match || null, !!match || (shared && files.length > 0), ck.sites?.[key] || {}));
       }
       for (const [ds, fs] of driveSites) if (!usedDrive.has(ds)) units.push(unitOf(ds, ds, [], fs, ds, true, ck.sites?.[ds] || {}));
       units.sort((a, b) => a.label.localeCompare(b.label));

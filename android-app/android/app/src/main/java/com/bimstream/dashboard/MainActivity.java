@@ -37,7 +37,7 @@ import com.getcapacitor.BridgeActivity;
  */
 public class MainActivity extends BridgeActivity {
 
-    static final String BASE = "https://data-dashboard-woad.vercel.app";
+    static final String BASE = "https://data-dashboard-henna-chi.vercel.app";
 
     // Long enough to switch to the authenticator app for the 2FA code and back.
     private static final long RELOCK_AFTER_MS = 60_000;

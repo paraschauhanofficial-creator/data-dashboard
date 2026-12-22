@@ -3,7 +3,7 @@
   "appName": "BIMstream Dashboard",
   "webDir": "www",
   "server": {
-    "url": "https://data-dashboard-woad.vercel.app",
+    "url": "https://data-dashboard-henna-chi.vercel.app",
     "cleartext": false,
     "errorPath": "offline.html"
   },
