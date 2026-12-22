@@ -89,13 +89,19 @@ async function ensureBucket() {
 // results reads the same stores for several pages, and each read is Supabase
 // egress. Writing a store drops its copy.
 const READ_REUSE_MS = 4000;
+// While the saved results are rebuilt, each store is read once for the whole
+// rebuild (it writes nothing), not once per page.
+let rebuildScope = 0;
+export function holdReads(on: boolean) {
+  rebuildScope = Math.max(0, rebuildScope + (on ? 1 : -1));
+}
 const recentReads = new Map<string, { at: number; text: Promise<string | null> }>();
 
 export async function readJson<T>(file: string, fallback: T): Promise<T> {
   await ensureBucket();
   const now = Date.now();
   let hit = recentReads.get(file);
-  if (!hit || now - hit.at > READ_REUSE_MS) {
+  if (!hit || (now - hit.at > READ_REUSE_MS && !rebuildScope) || now - hit.at > 120_000) {
     const text = (async () => {
       const { data, error } = await adminSupabase.storage.from(BUCKET).download(file, { cacheNonce: String(now) });
       if (error || !data) return null; // not written yet

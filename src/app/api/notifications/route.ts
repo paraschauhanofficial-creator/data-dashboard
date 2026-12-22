@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { authorize, getPresence } from "@/lib/synchub-store";
 import { getNotes } from "@/lib/notifications";
-import { getIvionStoreRecent } from "@/lib/ivion";
+import { readSnapshot } from "@/lib/snapshots";
+import type { IvionView } from "@/lib/ivion-view";
 import { getJobs } from "@/lib/teams-create-store";
 import { getJob as getPostJob } from "@/lib/teams-post-store";
 import { SYNCHUB_VERSION } from "@/lib/synchub-package";
@@ -41,7 +42,8 @@ export async function GET(req: Request) {
   const [notes, presence, ivion, jobs, post, mom, asking, risky] = await Promise.all([
     getNotes(),
     getPresence(),
-    getIvionStoreRecent().catch(() => null),
+    // The saved IVION result (small, compressed), not the whole IVION store.
+    readSnapshot<IvionView>("ivion").catch(() => null),
     getJobs().catch(() => []),
     getPostJob().catch(() => null),
     getMomStore().catch(() => null),
@@ -101,14 +103,8 @@ export async function GET(req: Request) {
   const scan = ivion?.scan;
   if (scan && scan.kind === "full" && scan.startedAt && !scan.finishedAt && now - Date.parse(scan.startedAt) < 3 * 3600_000)
     processes.push({ id: "ivion-scan", kind: "ivion", title: "Reading IVION", step: "Every site's tasks, data and bundles", done: scan.done, total: scan.total, href: "/ivion" });
-  if (ivion) {
-    const DONE = /^(FINISHED|FAILED|CANCEL+ED|ABORTED|ERROR|DONE|COMPLETED|SUCCESS|STOPPED)$/;
-    for (const [site, d] of Object.entries(ivion.details)) {
-      if (ivion.sites[site]?.gone) continue;
-      for (const t of d.tasks.filter((x) => x.status && !DONE.test(x.status)))
-        processes.push({ id: `iv-${site}-${t.name}`, kind: "ivion-task", title: `IVION processing: ${site}`, step: `${t.name} · ${t.status}${t.duration ? ` · ${t.duration}` : ""}`, done: t.percent ?? undefined, total: t.percent != null ? 100 : undefined, href: "/ivion" });
-    }
-  }
+  for (const t of ivion?.running || [])
+    processes.push({ id: `iv-${t.site}-${t.name}`, kind: "ivion-task", title: `IVION processing: ${t.site}`, step: `${t.name} · ${t.status}${t.duration ? ` · ${t.duration}` : ""}`, done: t.percent ?? undefined, total: t.percent != null ? 100 : undefined, href: "/ivion?tab=processing" });
   for (const j of jobs.filter((x) => !["done", "failed"].includes(x.status)))
     processes.push({ id: `tc-${j.id}`, kind: "teams-create", title: `Creating team: ${j.teamName}`, step: j.step, href: "/time-tracking" });
   if (post && (post.status === "queued" || post.status === "posting"))
@@ -119,7 +115,7 @@ export async function GET(req: Request) {
       processes.push({ id: `mom-${d.date}`, kind: "mom", title: `Making ${(d.fileName || "the MOM").replace(/\.docx$/, "")}`, step: d.step || "Reading the recap", href: "/mom" });
   }
   // Old false "datasets uploaded/processed" alerts are left out.
-  const shown = notes.filter((n) => !isStaleIvionNote(n, ivion));
+  const shown = notes.filter((n) => !isStaleIvionNote(n, null));
   const body = { notes: shown.slice(-150).reverse(), alerts, processes, now: new Date(now).toISOString() };
   lastAnswer[who] = { at: now, body };
   return NextResponse.json(body);

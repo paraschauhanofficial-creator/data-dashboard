@@ -73,6 +73,7 @@ export type IvionView = {
   usageReadAt: string | null;
   lastFullAt: string | null;
   refreshAt: string | null;
+  scan: { kind?: string; startedAt?: string; finishedAt?: string; done?: number; total?: number } | null;
   cards: {
     liveSites: number;
     unloadedSites: number;
@@ -382,6 +383,7 @@ export async function buildIvionView(): Promise<IvionView> {
     usageReadAt: usage?.readAt || null,
     lastFullAt: store.scan?.kind === "full" ? store.scan.finishedAt || null : null,
     refreshAt: store.refreshAt || null,
+    scan: store.scan || null,
     cards: {
       liveSites: usageSites.filter((u) => u.panoramas > 0).length,
       unloadedSites: usageSites.filter((u) => !(u.panoramas > 0) && /[1-9]/.test(u.storage)).length,

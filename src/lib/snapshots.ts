@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { gunzipSync, gzipSync } from "zlib";
-import { adminSupabase, readJson, writeJson } from "@/lib/synchub-store";
+import { adminSupabase, holdReads, readJson, writeJson } from "@/lib/synchub-store";
 import { countSnapshot, flushUsage } from "@/lib/usage-meter";
 
 // Saved results ("snapshots"): what each page shows, worked out once when
@@ -98,6 +98,14 @@ export async function announce(names: string[]) {
 
 // Rebuilds now (awaited). Returns what was saved.
 export async function rebuild(names: SnapName[]): Promise<SnapIndex> {
+  holdReads(true);
+  try {
+    return await rebuildInner(names);
+  } finally {
+    holdReads(false);
+  }
+}
+async function rebuildInner(names: SnapName[]): Promise<SnapIndex> {
   const index = await readJson<SnapIndex>(INDEX, {});
   const done: string[] = [];
   const order: SnapName[] = ["timetracking", "scope", "data", "ivion", "ivion-projects", "todo", "pipeline", "board", "projects", "dashboard"];

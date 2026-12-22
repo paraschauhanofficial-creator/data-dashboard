@@ -125,7 +125,7 @@ export default function SyncHubHealth() {
 
   const t = h?.today;
   const m = h?.month;
-  // Month estimate: this month's average day × 30.
+  // Month estimate: this month's average day so far × 30 (measured since the meter started).
   const monthCpu = m ? (m.cpuMs / Math.max(1, m.days)) * 30 : 0;
   // Supabase egress: what the server read, plus pages downloading changed results
   // (estimated as 3 devices per saved result written).
@@ -151,7 +151,10 @@ export default function SyncHubHealth() {
             <div className="space-y-3">
               <Meter label="Vercel CPU, this month (estimate)" used={monthCpu} total={h.limits.cpuMonthMs} text={`${mins(monthCpu)} of ${mins(h.limits.cpuMonthMs)}`} />
               <Meter label="Vercel CPU, today" used={t?.cpuMs || 0} total={h.limits.cpuDailyWarnMs} text={mins(t?.cpuMs || 0)} />
-              <Meter label="Supabase egress, this month (estimate)" used={monthEgressKB} total={h.limits.egressMonthKB} text={`${mb(monthEgressKB)} of 5 GB`} />
+              <Meter label="Supabase egress from now on, per month (estimate)" used={monthEgressKB} total={h.limits.egressMonthKB} text={`${mb(monthEgressKB)} of 5 GB`} />
+              <p className="text-xs text-[var(--faint)]">
+                Estimates from {h.month.days < 1 ? `the last ${Math.round(h.month.days * 24)} hours` : `${h.month.days.toFixed(1)} days`} of use; they settle after a few days. Supabase&apos;s own Usage page has the exact figures.
+              </p>
             </div>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
               <dt className="text-[var(--muted)]">Page calls today</dt>

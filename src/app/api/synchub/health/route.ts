@@ -20,7 +20,9 @@ export async function GET(req: Request) {
   return NextResponse.json({
     index,
     today: usage.days?.[today] || null,
-    month: { days: monthDays.length, userCalls: sum("userCalls"), syncCalls: sum("syncCalls"), cpuMs: sum("cpuMs"), readKB: sum("readKB"), snapKB: sum("snapKB") },
+    // Days measured so far: whole days plus the part of today gone by (India
+    // time), so an estimate made early in the morning is not inflated.
+    month: { days: Math.max(0.25, monthDays.filter(([d]) => d !== today).length + ((Date.now() + 5.5 * 3600_000) % 86_400_000) / 86_400_000), userCalls: sum("userCalls"), syncCalls: sum("syncCalls"), cpuMs: sum("cpuMs"), readKB: sum("readKB"), snapKB: sum("snapKB") },
     history: monthDays.sort(([a], [b]) => a.localeCompare(b)).map(([day, d]) => ({ day, cpuMs: Math.round(d.cpuMs), calls: d.userCalls + d.syncCalls })),
     limits: { syncDaily: SYNC_DAILY_LIMIT, cpuDailyWarnMs: CPU_DAILY_WARN_MS, cpuMonthMs: 4 * 3600_000, egressMonthKB: 5 * 1024 * 1024 },
     presence,
