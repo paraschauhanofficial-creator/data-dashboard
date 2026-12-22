@@ -32,6 +32,8 @@ const AFTER: Record<Change, SnapName[]> = {
 };
 
 export const UPDATES_CHANNEL = "bs-updates";
+// Why a saved result could not be built in this instance's last rebuild.
+export const lastErrors: Record<string, string> = {};
 const BUCKET = "synchub";
 const INDEX = "snap/index.json";
 export type SnapIndex = Record<string, { v: string; at: string; kb: number }>;
@@ -108,19 +110,26 @@ export async function rebuild(names: SnapName[]): Promise<SnapIndex> {
 async function rebuildInner(names: SnapName[]): Promise<SnapIndex> {
   const index = await readJson<SnapIndex>(INDEX, {});
   const done: string[] = [];
-  const order: SnapName[] = ["timetracking", "scope", "data", "ivion", "ivion-projects", "todo", "pipeline", "board", "projects", "dashboard"];
-  for (const name of [...new Set(names)].sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
+  // Most results are independent and built side by side (they share each
+  // store read); the board and the projects list read those, so they go last.
+  const wanted = [...new Set(names)];
+  const later: SnapName[] = ["board", "projects"];
+  const one = async (name: SnapName) => {
     try {
       const data = await build(name);
       const r = await save(name, data);
-      // Later results in this rebuild (e.g. the board) read this one fresh.
+      // Later results in this rebuild (the board, projects) read this one fresh.
       serverCopies.set(name, { at: Date.now(), data });
       index[name] = { v: r.v, at: new Date().toISOString(), kb: r.kb };
       done.push(name);
     } catch (e) {
-      console.error(`snapshot ${name}:`, e instanceof Error ? e.message : e);
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(`snapshot ${name}:`, msg);
+      lastErrors[name] = msg.slice(0, 200);
     }
-  }
+  };
+  await Promise.all(wanted.filter((n) => !later.includes(n)).map(one));
+  for (const n of later) if (wanted.includes(n)) await one(n);
   if (done.length) {
     await writeJson(INDEX, index);
     await announce(done);

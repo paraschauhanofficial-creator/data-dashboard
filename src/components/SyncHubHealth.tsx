@@ -9,7 +9,7 @@ import { authFetch } from "@/lib/auth-fetch";
 // Supabase's free allowance is being used. Loaded when the page opens (and
 // with the button), never on a timer.
 
-type Day = { userCalls: number; syncCalls: number; cpuMs: number; readKB: number; snapKB: number; publishes: number };
+type Day = { userCalls: number; syncCalls: number; cpuMs: number; readKB: number; snapKB: number; publishes: number; files?: Record<string, number> };
 type Health = {
   index: Record<string, { v: string; at: string; kb: number }>;
   today: Day | null;
@@ -119,8 +119,12 @@ export default function SyncHubHealth() {
     setRebuilding(true);
     const res = await authFetch("/api/synchub/health", { method: "POST" }).catch(() => null);
     setRebuilding(false);
-    if (res?.ok) load();
-    else setErr(res?.status === 401 ? "Only an admin can rebuild the saved results." : "Rebuild failed.");
+    if (res?.ok) {
+      const b = await res.json().catch(() => ({}));
+      const errs = Object.entries((b.errors || {}) as Record<string, string>);
+      setErr(errs.length ? `Not built: ${errs.map(([k, v]) => `${SNAP_LABEL[k] || k} (${v})`).join("; ")}` : null);
+      load();
+    } else setErr(res?.status === 401 ? "Only an admin can rebuild the saved results." : `Rebuild failed (${res?.status ?? "no answer"}).`);
   };
 
   const t = h?.today;
@@ -171,6 +175,24 @@ export default function SyncHubHealth() {
               <dd className={`text-right ${h.presence.slow ? "text-[var(--amber)]" : "text-[var(--green)]"}`}>{h.presence.slow ? "Slow (daily limit reached)" : "Normal"}</dd>
             </dl>
           </div>
+
+          {/* What the reads were today, biggest first */}
+          {t?.files && Object.keys(t.files).length > 0 && (
+            <div className="mt-4 text-xs">
+              <p className="text-[var(--muted)]">Read from Supabase today, by file</p>
+              <ul className="mt-1.5 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
+                {Object.entries(t.files)
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 8)
+                  .map(([f, kb]) => (
+                    <li key={f} className="flex justify-between gap-3">
+                      <span className="truncate text-[var(--muted)]">{f}</span>
+                      <span className="num">{mb(kb)}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
 
           {/* Connection */}
           <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 border-t border-[var(--border)] pt-4 text-sm">

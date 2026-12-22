@@ -4,7 +4,7 @@ import { authorize } from "@/lib/synchub-store";
 import { getIvionStoreRecent, ivionReadPlan, saveIvionScan, saveIvionSite, saveIvionSiteBatch, saveIvionSites, saveIvionUsage } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 300; // the saved results are rebuilt after the reply (lib/snapshots.ts)
 
 // SyncHub (extension only) sends what it read from IVION:
 //   { kind: "sites", sites }       the All sites list

@@ -4,6 +4,8 @@ import { authorize } from "@/lib/synchub-store";
 import { removeDriveRoot, saveDriveScan } from "@/lib/data-overview";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 // A browser that has the project drives sends what it read: folder and file
 // names, sizes and dates under each active project's PC Data (never contents).

@@ -5,6 +5,8 @@ import { buildTodo, changeTodo } from "@/lib/todo";
 import { dropPipelineCache } from "@/lib/pipeline";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 // The To-do page: signed-in team members (with two-factor) only.
 async function who(req: Request) {

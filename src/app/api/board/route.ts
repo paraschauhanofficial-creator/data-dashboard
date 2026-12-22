@@ -4,6 +4,8 @@ import { BOARD_STAGES, buildBoard, setOverride, type BoardStageKey } from "@/lib
 import { publishAfter } from "@/lib/snapshots";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 // The Oversight board (also its saved result "board").
 export async function GET(req: Request) {

@@ -5,6 +5,8 @@ import { emptyResult, getJobs, saveJobs } from "@/lib/teams-create-store";
 import { notify } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 const names = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 200).map((x) => String(x).slice(0, 160));
 const merge = (a: string[], b: string[]) => [...new Set([...a, ...b])];

@@ -3,6 +3,8 @@ import { authorize } from "@/lib/synchub-store";
 import { publishAfter, type Change } from "@/lib/snapshots";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 // SyncHub says a read has finished: the pages' saved results it touched are
 // rebuilt once (not after every batch it sent).

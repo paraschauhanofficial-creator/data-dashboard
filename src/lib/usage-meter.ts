@@ -17,6 +17,7 @@ export type DayUsage = {
   readKB: number; // read from Supabase by the server
   snapKB: number; // saved results written (pages download these when changed)
   publishes: number;
+  files?: Record<string, number>; // KB read per store file (what uses the egress)
 };
 export type Usage = { days: Record<string, DayUsage> };
 
@@ -59,14 +60,17 @@ export async function flushUsage() {
   try {
     const cpu = process.cpuUsage(lastCpu);
     lastCpu = process.cpuUsage();
-    const add = { ...pending, cpuMs: (cpu.user + cpu.system) / 1000, readKB: takeReadBytes() / 1024 };
+    const reads = takeReadBytes();
+    const add = { ...pending, cpuMs: (cpu.user + cpu.system) / 1000, readKB: reads.n / 1024 };
     pending = empty();
     lastFlush = Date.now();
     const u = await readJson<Usage>(FILE, { days: {} });
     u.days ||= {};
     const day = istDay();
     const d = (u.days[day] ||= empty());
-    for (const k of Object.keys(add) as (keyof DayUsage)[]) d[k] = Math.round(((d[k] || 0) + add[k]) * 10) / 10;
+    for (const k of ["userCalls", "syncCalls", "cpuMs", "readKB", "snapKB", "publishes"] as const) d[k] = Math.round(((d[k] || 0) + add[k]) * 10) / 10;
+    const f = (d.files ||= {});
+    for (const [name, bytes] of Object.entries(reads.files)) f[name] = Math.round((f[name] || 0) + bytes / 1024);
     // Keep 62 days.
     for (const k of Object.keys(u.days).sort().slice(0, -62)) delete u.days[k];
     await writeJson(FILE, u);

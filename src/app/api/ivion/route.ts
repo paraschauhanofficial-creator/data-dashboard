@@ -6,6 +6,8 @@ import { authorize } from "@/lib/synchub-store";
 import { buildIvion, requestIvionRefresh, setIvionHandover, setIvionLink } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 // The IVION page: everything SyncHub has read, linked to Tijori projects.
 export async function GET(req: Request) {

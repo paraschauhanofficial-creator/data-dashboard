@@ -88,7 +88,10 @@ async function ensureBucket() {
 // A store read within the last few seconds is reused: building the saved
 // results reads the same stores for several pages, and each read is Supabase
 // egress. Writing a store drops its copy.
-const READ_REUSE_MS = 4000;
+// A minute: the same store is not downloaded again by every page call. A
+// write from this instance drops the copy at once; another instance's write
+// shows here within the minute.
+const READ_REUSE_MS = 60_000;
 // While the saved results are rebuilt, each store is read once for the whole
 // rebuild (it writes nothing), not once per page.
 let rebuildScope = 0;
@@ -106,7 +109,7 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
       const { data, error } = await adminSupabase.storage.from(BUCKET).download(file, { cacheNonce: String(now) });
       if (error || !data) return null; // not written yet
       const t = await data.text();
-      countRead(t.length);
+      countRead(t.length, file);
       return t;
     })();
     hit = { at: now, text };
@@ -124,13 +127,17 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
 
 // Bytes read from Supabase by this server instance since the last meter flush.
 let readBytes = 0;
-function countRead(n: number) {
+let readByFile: Record<string, number> = {};
+function countRead(n: number, file: string) {
   readBytes += n;
+  readByFile[file] = (readByFile[file] || 0) + n;
 }
 export function takeReadBytes() {
   const n = readBytes;
+  const files = readByFile;
   readBytes = 0;
-  return n;
+  readByFile = {};
+  return { n, files };
 }
 
 export async function writeJson(file: string, value: unknown) {

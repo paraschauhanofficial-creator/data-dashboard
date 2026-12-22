@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { authorize, getPresence, readJson } from "@/lib/synchub-store";
-import { ALL_SNAPSHOTS, getIndex, rebuild } from "@/lib/snapshots";
+import { ALL_SNAPSHOTS, getIndex, lastErrors, rebuild } from "@/lib/snapshots";
 import { getUsage, istDay, SYNC_DAILY_LIMIT, CPU_DAILY_WARN_MS, flushUsage } from "@/lib/usage-meter";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 // The SyncHub page's health panel: the saved results and when each was
 // updated, the budget meter (today and this month), SyncHub's wake channel
@@ -34,6 +36,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user" || !auth.admin) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  for (const k of Object.keys(lastErrors)) delete lastErrors[k];
   const index = await rebuild(ALL_SNAPSHOTS);
-  return NextResponse.json({ ok: true, index });
+  return NextResponse.json({ ok: true, index, errors: { ...lastErrors } });
 }

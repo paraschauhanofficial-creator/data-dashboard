@@ -3,6 +3,8 @@ import { publishAfter } from "@/lib/snapshots";
 import { adminSupabase, getSettings, saveStatus } from "@/lib/synchub-store";
 
 export const dynamic = "force-dynamic";
+// The saved results are rebuilt after the reply (lib/snapshots.ts): give it time.
+export const maxDuration = 300;
 
 type IncomingProject = {
   project_no: string;
