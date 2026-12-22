@@ -76,8 +76,10 @@ function usePopover() {
 
 const iconBtn =
   "relative flex h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 text-sm text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]";
+// On a phone the panel spans the screen under the top bar (anchored to the
+// button it would run off the left edge); from sm up it sits under its button.
 const panel =
-  "absolute right-0 top-11 z-50 w-[min(24rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl shadow-black/40";
+  "fixed inset-x-3 top-[3.75rem] z-50 sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-[24rem] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl shadow-black/40";
 
 export default function TopBar() {
   const n = useNotifications();
@@ -95,7 +97,7 @@ export default function TopBar() {
             <span className="font-normal text-[var(--faint)]">Data</span>
           </Link>
           <Tabs className="hidden min-w-0 flex-1 lg:flex" />
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             <SearchBox />
             <SyncHubChip />
             <ProcessMenu processes={n.processes} />
@@ -147,10 +149,13 @@ function SyncHubChip() {
     <Link
       href="/synchub"
       title={`SyncHub ${version || ""}: ${label}${out.length ? ` (${out.join(", ")} signed out)` : ""}`}
-      className={`${iconBtn} hidden sm:flex`}
+      aria-label={`SyncHub: ${label}`}
+      className={iconBtn}
     >
       <span className={`h-2 w-2 rounded-full ${syncing ? "animate-pulse" : ""}`} style={{ backgroundColor: color }} />
-      <span className="text-[var(--text)]">SyncHub</span>
+      {/* On a phone: the dot and a short name, so it still fits next to the bell. */}
+      <span className="text-[var(--text)] sm:hidden">Sync</span>
+      <span className="hidden text-[var(--text)] sm:inline">SyncHub</span>
       <span className="hidden xl:inline">{label}</span>
     </Link>
   );
