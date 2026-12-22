@@ -58,14 +58,22 @@ export function useNotifications() {
     }
   }, [dismiss]);
 
+  // Asks when the page opens, and when you come back to it after a minute or
+  // more (switching tabs or clicking into the window), never more often.
   useEffect(() => {
     setSeenAt(readSeen());
     poll();
     const stop = everyWhileVisible(poll, 0);
-    window.addEventListener("focus", poll);
+    let last = Date.now();
+    const onFocus = () => {
+      if (Date.now() - last < 60_000) return;
+      last = Date.now();
+      poll();
+    };
+    window.addEventListener("focus", onFocus);
     return () => {
       stop();
-      window.removeEventListener("focus", poll);
+      window.removeEventListener("focus", onFocus);
     };
   }, [poll]);
 

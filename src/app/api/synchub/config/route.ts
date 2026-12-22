@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { wakeListenInfo } from "@/lib/synchub-wake";
 import {
   authorize,
   getPresence,
@@ -40,7 +41,7 @@ export async function GET(req: Request) {
         ? { importSecret: process.env.TIJORI_IMPORT_SECRET ?? "" }
         : auth.via === "user"
           ? { secretAdminsOnly: true }
-          : {}),
+          : { realtime: wakeListenInfo() }),
     });
   } catch (e) {
     return NextResponse.json(

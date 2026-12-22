@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 type Alert = { id: string; level: "info" | "warning" | "error"; title: string; body?: string; href?: string };
 type Process = { id: string; kind: string; title: string; step?: string; done?: number; total?: number; href?: string };
 
-const ONLINE_MS = 480_000; // SyncHub checks in every 3 minutes
+const ONLINE_MS = 3 * 3600_000; // SyncHub checks in at least every 2 hours
 const SOURCE: Record<string, string> = { tijori: "Tijori", navvis: "IVION", teams: "Teams" };
 const newer = (a?: string, b?: string) => {
   if (!a || !b) return false;
@@ -33,10 +33,10 @@ const lastAnswer: Record<"admin" | "staff", { at: number; body: unknown } | null
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
-  // Every open page asks; the same answer serves all of them for 15 s.
+  // Every open page asks; the same answer serves all of them for 60 s.
   const who = auth.admin ? "admin" : "staff";
   const cached = lastAnswer[who];
-  if (cached && Date.now() - cached.at < 15_000) return NextResponse.json(cached.body);
+  if (cached && Date.now() - cached.at < 60_000) return NextResponse.json(cached.body);
   const now = Date.now();
   const [notes, presence, ivion, jobs, post, mom, asking, risky] = await Promise.all([
     getNotes(),

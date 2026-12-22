@@ -22,8 +22,8 @@ const SOURCES = [
   { kind: "teams", label: "Teams" },
 ];
 
-// The extension checks in every minute; allow a little slack before "offline".
-const ONLINE_WINDOW_MS = 480_000; // SyncHub checks in every 3 minutes
+// Seen by the server: SyncHub checks in at least every 2 hours (on this computer the dot asks SyncHub itself).
+const ONLINE_WINDOW_MS = 3 * 3600_000; // SyncHub checks in at least every 2 hours
 
 const STATE_TEXT: Record<SourceState, string> = {
   in: "signed in",
@@ -32,44 +32,90 @@ const STATE_TEXT: Record<SourceState, string> = {
   off: "turned off or no URL set in SyncHub",
 };
 
+// One check for the whole page, shared by every part that shows SyncHub's
+// state (the dot, the update banner, progress bars). It asks this computer's
+// SyncHub directly first (bridge.js, SyncHub 0.14+), which costs the server
+// nothing: every 30 seconds, 10 while it syncs. Without a SyncHub here (a
+// phone, another browser) it asks the server: on opening, then every 2
+// minutes, and once when the tab is shown again. Hidden tabs never ask.
+type Shared = { presence: Presence; serverNow: number };
+let shared: Shared = { presence: {}, serverNow: 0 };
+const listeners = new Set<(v: Shared) => void>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let lastAsk = 0;
+let asking = false;
+type LocalStatus = { version?: string; sources?: Record<string, SourceState>; syncing?: boolean; progress?: SyncProgress | null };
+function askLocal(ms = 700): Promise<LocalStatus | null> {
+  return new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const done = (v: LocalStatus | null) => {
+      window.removeEventListener("message", on);
+      clearTimeout(t);
+      resolve(v);
+    };
+    const on = (e: MessageEvent) => {
+      if (e.source === window && e.data?.source === "synchub" && e.data.id === id) done(e.data.reply || null);
+    };
+    window.addEventListener("message", on);
+    const t = setTimeout(() => done(null), ms);
+    window.postMessage({ source: "bimstream-dashboard", type: "synchub-status", id }, window.location.origin);
+  });
+}
+let local = false;
+async function ask() {
+  clearTimeout(timer);
+  if (document.visibilityState !== "visible" || asking) return;
+  asking = true;
+  lastAsk = Date.now();
+  const mine = await askLocal();
+  if (mine) {
+    local = true;
+    shared = {
+      presence: { lastSeen: new Date().toISOString(), syncing: !!mine.syncing, progress: mine.progress || null, sources: mine.sources || {}, version: mine.version },
+      serverNow: Date.now(),
+    };
+    for (const f of listeners) f(shared);
+    asking = false;
+    if (listeners.size) timer = setTimeout(ask, shared.presence.syncing ? 10_000 : 30_000);
+    return;
+  }
+  local = false;
+  try {
+    const res = await authFetch("/api/synchub/status");
+    if (res && res.ok) {
+      const data = await res.json();
+      shared = { presence: data.presence || {}, serverNow: data.now ? new Date(data.now).getTime() : Date.now() };
+      for (const f of listeners) f(shared);
+    }
+  } catch {
+    // Network hiccup: keep the last known state.
+  } finally {
+    asking = false;
+  }
+  if (listeners.size) timer = setTimeout(ask, shared.presence.syncing ? 30_000 : 120_000);
+}
+function onShow() {
+  if (document.visibilityState === "visible" && Date.now() - lastAsk > (local ? 5_000 : 60_000)) ask();
+}
+
 export function useSyncHubPresence() {
-  const [presence, setPresence] = useState<Presence>({});
-  const [serverNow, setServerNow] = useState<number>(0);
+  const [{ presence, serverNow }, setState] = useState<Shared>(shared);
 
   useEffect(() => {
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    async function poll() {
-      clearTimeout(timer);
-      // A tab in the background doesn't ask: it catches up when it's shown.
-      if (document.visibilityState !== "visible") return;
-      let syncing = false;
-      try {
-        const res = await authFetch("/api/synchub/status");
-        if (res && res.ok) {
-          const data = await res.json();
-          if (!alive) return;
-          setPresence(data.presence || {});
-          setServerNow(data.now ? new Date(data.now).getTime() : Date.now());
-          syncing = data.presence?.syncing === true;
-        }
-      } catch {
-        // Network hiccup: keep the last known state.
-      }
-      // Check more often while a sync is running, so progress moves.
-      if (alive) timer = setTimeout(poll, syncing ? 20_000 : 60_000);
+    listeners.add(setState);
+    if (listeners.size === 1) {
+      document.addEventListener("visibilitychange", onShow);
+      window.addEventListener("focus", onShow);
     }
-
-    poll();
-    const onShow = () => document.visibilityState === "visible" && poll();
-    window.addEventListener("focus", poll);
-    document.addEventListener("visibilitychange", onShow);
+    if (Date.now() - lastAsk > 60_000) ask();
+    else setTimeout(() => setState(shared), 0);
     return () => {
-      alive = false;
-      clearTimeout(timer);
-      window.removeEventListener("focus", poll);
-      document.removeEventListener("visibilitychange", onShow);
+      listeners.delete(setState);
+      if (!listeners.size) {
+        clearTimeout(timer);
+        document.removeEventListener("visibilitychange", onShow);
+        window.removeEventListener("focus", onShow);
+      }
     };
   }, []);
 

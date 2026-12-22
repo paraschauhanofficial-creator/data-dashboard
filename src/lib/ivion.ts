@@ -498,7 +498,10 @@ export async function saveIvionScan(scan: Record<string, unknown>) {
   };
   if (store.scan.kind === "full" && store.scan.finishedAt)
     await notify([{ kind: "sync", level: "info", title: "IVION read finished", body: `${store.scan.total ?? "?"} sites read`, href: "/ivion", key: `iv-scan-${store.scan.finishedAt}` }]);
-  if (store.scan.kind === "full" && store.scan.finishedAt && store.refreshAt && store.scan.startedAt && store.refreshAt < store.scan.startedAt) store.refreshAt = null;
+  if (store.scan.kind === "full" && store.scan.finishedAt && store.refreshAt && store.scan.startedAt && store.refreshAt < store.scan.startedAt) {
+    store.refreshAt = null;
+    await writeJson(REFRESH_FILE, { refreshAt: null });
+  }
   await writeJson(FILE, store);
   recent = null;
   return { ok: true };
@@ -508,7 +511,16 @@ export async function requestIvionRefresh() {
   const store = await getIvionStore();
   store.refreshAt = new Date().toISOString();
   await writeJson(FILE, store);
+  await writeJson(REFRESH_FILE, { refreshAt: store.refreshAt });
   recent = null;
+}
+
+// "Refresh now" kept in a tiny file of its own, so SyncHub's regular check-in
+// can tell it without reading the whole IVION store.
+const REFRESH_FILE = "ivion-refresh.json";
+export async function ivionRefreshAsked(): Promise<string | null> {
+  const r = await readJson<{ refreshAt?: string | null }>(REFRESH_FILE, {});
+  return r.refreshAt || null;
 }
 
 export async function setIvionHandover(site: string, field: keyof IvHandover, on: boolean) {
@@ -706,6 +718,29 @@ export async function buildIvion() {
     usage: store.usage || null,
     projects: projects.map((p) => ({ no: p.no, name: p.name, client: p.client })),
   };
+}
+
+// Which IVION sites SyncHub reads at 06:00 and 20:00 IST (not all of them):
+//  - sites of projects that are "Awaiting Data" in Tijori (Projects page or
+//    Production Tracker), where new scans are expected;
+//  - sites not linked to a project that are new (first seen in the last 14
+//    days) or never read, so new data shows on top of the IVION page;
+//  - sites never read at all, and sites with a processing task running.
+export async function ivionReadPlan(): Promise<{ sites: string[]; awaiting: number }> {
+  const [data, tj] = await Promise.all([buildIvion(), getTijoriStore()]);
+  const waiting = new Set<string>();
+  for (const p of tj.projects) if (/awaiting/i.test(p.status || "")) waiting.add(p.no);
+  for (const r of tj.rows) if (/awaiting/i.test(r.status || "")) waiting.add(r.no);
+  const now = Date.now();
+  const recent = (iso?: string) => !!iso && iso !== "initial" && now - Date.parse(iso) < 14 * 86400000;
+  const out = new Set<string>();
+  for (const s of data.sites) {
+    const running = (s.detail?.tasks || []).some((t) => t.status && !DONE_T.test(t.status));
+    if (!s.detail || running) out.add(s.name);
+    else if (s.link?.no && waiting.has(s.link.no)) out.add(s.name);
+    else if (!s.link && recent(s.firstSeen)) out.add(s.name);
+  }
+  return { sites: [...out], awaiting: waiting.size };
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { readJson, writeJson } from "@/lib/synchub-store";
 import type { TeamsPost } from "@/lib/timetracking-teams";
 
 // One Teams post at a time: the dashboard queues it, SyncHub picks it up at
-// its next check-in (about once a minute), types it into Teams through the
+// its next check-in (the dashboard wakes it straight away), types it into Teams through the
 // user's signed-in browser, and reports back here.
 
 export type TeamsChannel = { team: string; channel: string };

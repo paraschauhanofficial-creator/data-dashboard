@@ -29,7 +29,7 @@ export default function Home() {
     checkAuth();
   }, []);
 
-  // The summary of Tijori, Teams and IVION; refreshed every minute.
+  // The summary of Tijori, Teams and IVION; loaded when the page opens or is shown again.
   useEffect(() => {
     let alive = true;
     const load = async () => {

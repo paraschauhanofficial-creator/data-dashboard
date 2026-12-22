@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { wakeSyncHub } from "@/lib/synchub-wake";
 import { authorize } from "@/lib/synchub-store";
 import { getJob, saveJob, REPORT_CHANNEL, type TeamsJob } from "@/lib/teams-post-store";
 import type { TeamsPost } from "@/lib/timetracking-teams";
@@ -46,6 +47,7 @@ export async function POST(req: Request) {
     posts,
   };
   await saveJob(job);
+  await wakeSyncHub("teams-post");
   return NextResponse.json({ ok: true, id: job.id, channel: job.channel });
 }
 

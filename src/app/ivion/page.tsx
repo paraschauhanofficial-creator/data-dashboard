@@ -12,8 +12,8 @@ import { authFetch } from "@/lib/auth-fetch";
 import SubTabs from "@/components/ui/SubTabs";
 import { everyWhileVisible } from "@/lib/every-while-visible";
 
-// Live view of NavVis IVION, read by SyncHub (6, 9, 12 and 17 h IST) through your own
-// signed-in browser (sites with something processing every 5 minutes).
+// Live view of NavVis IVION, read by SyncHub (06:00 and 20:00 IST) through your own
+// signed-in browser (sites with something processing every hour).
 //
 // The life of a scan:  uploading → ready to process → processing → processed
 // → added to dataset management → bundled and aligned (published, nothing
@@ -249,8 +249,6 @@ export default function IvionPage() {
       return () => clearTimeout(x);
     }
   }, []);
-  // Upload → processing → processed, as three tabs.
-  const [flowTab, setFlowTab] = useState<FlowTab>("uploaded");
   // Dataset management: tab and period.
   const [dmTab, setDmTab] = useState<DmTab>("notLoaded");
   const [dmRange, setDmRange] = useState<"7" | "14" | "30" | "all">("all");
@@ -358,46 +356,6 @@ export default function IvionPage() {
     },
     [taskRange, now]
   );
-  const flow = useMemo(() => {
-    // Each step goes by its own date (not the scan date); before tracking, the scan date.
-    const uploaded = recs.filter((x) => (x.st === "uploading" || x.st === "failed") && inRange(upAt(x.r) || x.r.recordedAt));
-    const ready = recs.filter((x) => x.st === "ready" && inRange(readyAt(x.r) || x.r.recordedAt));
-    const processed = recs.filter((x) => x.st === "processed" && inRange(x.r.processedAt));
-    const day = (iso?: string | null) => !!iso && now - Date.parse(iso) < DAY;
-    const later = (st: DStage) => !["uploading", "failed"].includes(st);
-    const taskOf = (s: Site, r: Rec) => (s.detail?.tasks || []).find((t) => inList(t.datasetNames, r));
-    return {
-      uploaded,
-      ready,
-      processed,
-      // Moved on in the last 24 hours.
-      upDone: recs.filter((x) => later(x.st) && day(realSeen(x.r.uploadCompleteAt))).length,
-      toTask: recs.filter((x) => !["uploading", "failed", "ready"].includes(x.st) && day(taskOf(x.s, x.r)?.startedAt)).length,
-      toDm: recs.filter((x) => ["dm", "bundled", "added"].includes(x.st) && day(x.r.addedSeen)).length,
-    };
-  }, [recs, now, inRange]);
-
-  // Finished processing tasks in the period, by the day they finished
-  // (newest processed dataset, else start + duration, else start).
-  const history = useMemo(() => {
-    const inPeriod = (at: number) => taskRange === "all" || (Number.isFinite(at) && now - at < Number(taskRange) * DAY);
-    const doneAt = (s: Site, t: Task) => {
-      const ps = s.ledger.filter((r) => r.processedAt && inList(t.datasetNames, r)).map((r) => Date.parse(r.processedAt!));
-      if (ps.length) return Math.max(...ps);
-      const st = Date.parse(t.startedAt || "");
-      return st;
-    };
-    const items = sites
-      .flatMap((s) => (s.detail?.tasks || []).filter((t) => !running(t)).map((t) => ({ s, t, at: doneAt(s, t) })))
-      .filter((x) => inPeriod(x.at))
-      .sort((a, b) => (b.at || 0) - (a.at || 0));
-    const days = new Map<string, typeof items>();
-    for (const x of items) {
-      const k = Number.isFinite(x.at) ? new Date(x.at).toDateString() : "Unknown date";
-      days.set(k, [...(days.get(k) || []), x]);
-    }
-    return { count: items.length, days: [...days.entries()] };
-  }, [sites, now, taskRange]);
 
   // Dataset management, step by step: scans not loaded → scans loaded (no
   // bundle) → in a bundle that is not loaded → bundle loaded (live).
@@ -422,6 +380,8 @@ export default function IvionPage() {
     return { notLoaded, loadedNoBundle, bundleNotLoaded, finished, live };
   }, [recs, sites, now, dmRange]);
   const newSites = useMemo(() => sites.filter((s) => isNew(s, now)), [sites, now]);
+  // Projects (and unlinked sites) with data not in dataset management yet.
+  const flowOpen = useMemo(() => flowGroups(sites, now).filter((g) => g.open || g.unlinked).length, [sites, now]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -461,7 +421,7 @@ export default function IvionPage() {
       title="IVION"
       subtitle={
         data?.sitesReadAt
-          ? `Read from IVION by SyncHub at 6 AM, 9 AM, 12 PM and 5 PM IST, and every 5 minutes for sites that are processing. ${lastFull ? `Last full read ${ago(lastFull, now)}.` : "First full read in progress."}`
+          ? `Read from IVION by SyncHub at 6 AM and 8 PM IST (projects awaiting data, new sites, sites processing), and every hour for sites that are processing. Every site: Refresh now. ${lastFull ? `Last full read ${ago(lastFull, now)}.` : ""}`
           : "Waiting for SyncHub's first read of IVION."
       }
       action={
@@ -506,7 +466,7 @@ export default function IvionPage() {
             active={ivTab}
             onPick={(t) => setIvTab(t as IvTab)}
             tabs={[
-              { id: "processing", label: "Processing", count: runningTasks.length + flow.uploaded.length + flow.ready.length + flow.processed.length || null, dot: runningTasks.length ? "amber" : undefined },
+              { id: "processing", label: "Processing", count: flowOpen || null, dot: runningTasks.length ? "amber" : undefined },
               { id: "dm", label: "Dataset management", count: dm.notLoaded.length + dm.loadedNoBundle.length + dm.bundleNotLoaded.length || null },
               { id: "health", label: "Overall health", dot: sCount.unload ? "red" : undefined },
               { id: "projects", label: "Projects", count: k.total, dot: k.unlinked ? "red" : undefined },
@@ -518,99 +478,8 @@ export default function IvionPage() {
           {/* Processing now: the live part of the page. */}
           <ProcessingNow runningTasks={runningTasks} dmTasks={dmTasks} now={now} />
 
-          {/* Upload → processing → processed: the first stretch of the pipeline. */}
-          <Panel className="relative mb-5 overflow-hidden p-0">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-2 pt-3">
-              <div>
-                <h2 className="text-sm font-semibold">From upload to processed</h2>
-                <p className="mt-0.5 text-xs text-[var(--faint)]">Only what is still at each step: anything that moves on to the next step leaves its tab</p>
-              </div>
-              <PeriodPick value={taskRange} onChange={setTaskRange} />
-            </div>
-            <FlowTabs
-              tab={flowTab}
-              setTab={setFlowTab}
-              steps={[
-                { id: "uploaded", label: "Uploaded", n: flow.uploaded.length, note: flow.uploaded.length ? "still uploading or validating" : "every upload is complete" },
-                { id: "ready", label: "Ready for processing", n: flow.ready.length, note: flow.ready.length ? "complete, in no processing task" : "nothing waiting for a task" },
-                { id: "processed", label: "Processed", n: flow.processed.length, note: flow.processed.length ? "not in dataset management yet" : "all moved to dataset management" },
-              ]}
-            />
-            <div role="tabpanel" className="max-h-[32rem] divide-y divide-[var(--border)] overflow-y-auto">
-              {flowTab === "uploaded" && (
-                <>
-                  <Moved n={flow.upDone} text="finished uploading and moved to Ready for processing" />
-                  {flow.uploaded.length ? (
-                    <Grouped
-                      rows={flow.uploaded.map(({ s, r }) => ({ s, key: r.key, at: upAt(r) || r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
-                      atLabel="uploaded"
-                      id="up"
-                      open={openGroup}
-                      setOpen={setOpenGroup}
-                      render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
-                    />
-                  ) : (
-                    <p className="px-4 py-6 text-sm text-[var(--faint)]">Every upload is complete.</p>
-                  )}
-                </>
-              )}
-              {flowTab === "ready" && (
-                <>
-                  <Moved n={flow.toTask} text="went into a processing task" />
-                  {flow.ready.length ? (
-                    <Grouped
-                      rows={flow.ready.map(({ s, r }) => ({ s, key: r.key, at: readyAt(r) || r.recordedAt, isNew: fresh(r.firstSeen, now), panoramas: r.panoramas || 0 }))}
-                      atLabel="ready since"
-                      id="ready"
-                      open={openGroup}
-                      setOpen={setOpenGroup}
-                      render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
-                    />
-                  ) : (
-                    <p className="px-4 py-6 text-sm text-[var(--faint)]">Every uploaded dataset is in a processing task.</p>
-                  )}
-                </>
-              )}
-              {flowTab === "processed" && (
-                <>
-                  <Moved n={flow.toDm} text="moved to dataset management" />
-                  <SubHead title={`Waiting for dataset management · ${flow.processed.length}`} note="Processed, not added yet" />
-                  {flow.processed.length ? (
-                    <Grouped
-                      rows={flow.processed.map(({ s, r }) => ({ s, key: r.key, at: r.processedAt, isNew: fresh(r.processedSeen, now), panoramas: r.panoramas || 0 }))}
-                      atLabel="processed"
-                      id="done"
-                      open={openGroup}
-                      setOpen={setOpenGroup}
-                      render={(g) => <RecLine r={g.s.ledger.find((x) => x.key === g.key)!} s={g.s} now={now} />}
-                    />
-                  ) : (
-                    <p className="px-4 py-6 text-sm text-[var(--faint)]">Every processed dataset is in dataset management.</p>
-                  )}
-                  <SubHead title={`Processed by date · ${history.count} task${history.count === 1 ? "" : "s"}`} note={taskRange === "all" ? "All time" : `Last ${taskRange} days`} />
-                  {history.count ? (
-                    history.days.map(([d, list]) => (
-                      <div key={d}>
-                        <div className="flex items-baseline justify-between gap-3 px-4 pb-1 pt-3">
-                          <span className="text-xs font-semibold text-[var(--text)]">
-                            {d === "Unknown date" ? d : new Date(d).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
-                          </span>
-                          <span className="text-xs text-[var(--faint)]">
-                            {list.length} task{list.length === 1 ? "" : "s"} · {list.reduce((a, x) => a + (x.t.datasets ?? x.t.datasetNames?.length ?? 0), 0)} datasets
-                          </span>
-                        </div>
-                        {list.map(({ s, t }) => (
-                          <TaskRow key={s.name + t.name} s={s} t={t} now={now} open={openGroup === `task:${s.name}:${t.name}`} onToggle={() => setOpenGroup(openGroup === `task:${s.name}:${t.name}` ? null : `task:${s.name}:${t.name}`)} />
-                        ))}
-                      </div>
-                    ))
-                  ) : (
-                    <p className="px-4 py-6 text-sm text-[var(--faint)]">No processing task finished in this period.</p>
-                  )}
-                </>
-              )}
-            </div>
-          </Panel>
+          {/* Project by project: upload → processing → processed → dataset management. */}
+          <ProjectFlow sites={sites} now={now} range={taskRange} setRange={setTaskRange} onLink={setLinking} />
 
             </>
           )}
@@ -999,22 +868,6 @@ function Step({ label, n, unit, tone, active, onClick, note }: { label: string; 
   );
 }
 
-function RecLine({ r, s, now }: { r: Rec; s: Site; now: number }) {
-  if (!r) return null;
-  const st = dStage(r, s);
-  return (
-    <DatasetLine name={r.name} isNew={fresh(r.firstSeen, now)} pill={<Pill tone={D_TONE[st]}>{st === "uploading" && r.uploadStatus ? r.uploadStatus.toLowerCase() : D_LABEL[st]}</Pill>}>
-      <span title={r.recordedAt ? `IVION "Recorded at": ${when(r.recordedAt)} India time` : undefined}>
-        scanned {scanTime(r.name) ? `${scanTime(r.name)} site time` : capWhen(r.recordedAt)}
-      </span>
-      {r.firstSeen === "initial" ? " · in IVION before tracking began" : upAt(r) ? ` · uploaded ${when(upAt(r))}` : ""}
-      {realSeen(r.uploadCompleteAt) && realSeen(r.uploadCompleteAt) !== upAt(r) ? ` · upload complete ${when(r.uploadCompleteAt)}` : ""}
-      {r.processedAt ? ` · processed ${when(r.processedAt)}` : ""}
-      {r.panoramas ? ` · ${r.panoramas} panoramas` : ""}
-      {r.size ? ` · ${r.size}` : ""}
-    </DatasetLine>
-  );
-}
 
 // Capture time written in a dataset name (the scanner's local time).
 function capWhen(s?: string | null) {
@@ -1131,7 +984,6 @@ function Section({ title, count, empty, children, tone = "slate", sub, wide, act
 }
 
 type IvTab = "processing" | "dm" | "health" | "projects";
-type FlowTab = "uploaded" | "ready" | "processed";
 type DmTab = "notLoaded" | "loadedNoBundle" | "bundleNotLoaded" | "live";
 
 // Every site with what it holds in IVION now (from the Subscription page):
@@ -1260,70 +1112,11 @@ function StepTabs({ tab, setTab, steps, cols = 3 }: { tab: string; setTab: (t: s
     </div>
   );
 }
-const FLOW_TONE: Record<FlowTab, string> = { uploaded: TONE.slate, ready: TONE.red, processed: TONE.violet };
 
 // The three steps as tabs, read left to right like a timeline.
-function FlowTabs({ tab, setTab, steps }: { tab: FlowTab; setTab: (t: FlowTab) => void; steps: { id: FlowTab; label: string; n: number; note: string }[] }) {
-  return (
-    <div role="tablist" aria-label="Upload to processed" className="grid grid-cols-1 border-y border-[var(--border)] sm:grid-cols-3">
-      {steps.map((st, i) => {
-        const on = tab === st.id;
-        const c = FLOW_TONE[st.id];
-        return (
-          <button
-            key={st.id}
-            type="button"
-            role="tab"
-            aria-selected={on}
-            onClick={() => setTab(st.id)}
-            className={`relative flex items-center gap-3 px-4 py-3 text-left transition-colors ${i ? "sm:border-l sm:border-[var(--border)]" : ""} ${on ? "" : "hover:bg-[var(--surface-2)]"}`}
-            style={on ? { background: `color-mix(in srgb, ${c} 10%, transparent)` } : undefined}
-          >
-            <span
-              className="num flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
-              style={on ? { backgroundColor: c, color: "#0B1017" } : { color: c, boxShadow: `inset 0 0 0 1.5px ${c}` }}
-            >
-              {i + 1}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className={`block text-sm ${on ? "font-semibold text-[var(--text)]" : "text-[var(--muted)]"}`}>{st.label}</span>
-              <span className="block truncate text-xs text-[var(--faint)]">{st.note}</span>
-            </span>
-            <span className="num text-2xl font-semibold leading-none" style={{ color: st.n ? c : "var(--faint)" }}>
-              {st.n}
-            </span>
-            {i < steps.length - 1 && (
-              <ChevronRight size={16} aria-hidden className="absolute -right-2 top-1/2 z-10 hidden -translate-y-1/2 rounded-full bg-[var(--surface)] text-[var(--faint)] sm:block" />
-            )}
-            {on && <span aria-hidden className="absolute inset-x-0 bottom-0 h-[2px]" style={{ backgroundColor: c }} />}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 // What left this step in the last 24 hours.
-function Moved({ n, text }: { n: number; text: string }) {
-  if (!n) return null;
-  return (
-    <div className="flex items-center gap-2 bg-[var(--green)]/10 px-4 py-2 text-xs text-[var(--green)]">
-      <Check size={14} className="shrink-0" />
-      <span>
-        <span className="num font-semibold">{n}</span> dataset{n === 1 ? "" : "s"} {text} in the last 24 h
-      </span>
-    </div>
-  );
-}
 
-function SubHead({ title, note }: { title: string; note?: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 bg-[var(--surface-2)]/50 px-4 py-2">
-      <span className="text-xs font-medium text-[var(--muted)]">{title}</span>
-      {note && <span className="text-xs text-[var(--faint)]">{note}</span>}
-    </div>
-  );
-}
 
 type GRow = { s: Site; key: string; at?: string | null; isNew: boolean; panoramas: number };
 
@@ -1788,7 +1581,7 @@ function ProcessingNow({ runningTasks, dmTasks, now }: { runningTasks: { s: Site
           </span>
           Processing now
         </h2>
-        <span className="text-xs text-[var(--muted)]">{n ? `${n} running · these sites are read again every 5 minutes` : "Nothing is processing in IVION"}</span>
+        <span className="text-xs text-[var(--muted)]">{n ? `${n} running · these sites are read again every hour` : "Nothing is processing in IVION"}</span>
       </div>
       {n > 0 && (
         <div className="grid gap-3 p-4 pt-1 md:grid-cols-2 2xl:grid-cols-3">
@@ -1851,45 +1644,252 @@ function ProcessingNow({ runningTasks, dmTasks, now }: { runningTasks: { s: Site
 
 // A finished task; opened, the datasets it processed (from the task's own
 // list, or else the site's datasets processed in the task's time).
-function TaskRow({ s, t, now, open, onToggle }: { s: Site; t: Task; now: number; open: boolean; onToggle: () => void }) {
-  const start = Date.parse(t.startedAt || "");
-  const recs = t.datasetNames?.length
-    ? s.ledger.filter((r) => inList(t.datasetNames, r))
-    : s.ledger.filter((r) => r.processedAt && Number.isFinite(start) && Date.parse(r.processedAt) >= start - 3600000 && Date.parse(r.processedAt) <= start + 3 * DAY);
-  const pano = recs.reduce((a, r) => a + (r.panoramas || 0), 0);
-  const nNew = recs.filter((r) => fresh(r.processedSeen || r.firstSeen, now)).length;
-  const ok = t.status === "FINISHED";
+
+// ---- Processing, project by project ----------------------------------------
+// One bar per project (unlinked IVION sites on their own) with four
+// checkpoints, each dated as IVION dates it:
+//   Data uploaded  — the upload list's "Recorded at"
+//   Data processing — the processing task's "Started"
+//   Data processed — processed data's "Processed at"
+//   Dataset management — processed data's ADDED tag
+// New data for a project joins the same bar; the dropdown lists every
+// dataset with its dates, newest recording first.
+
+type FlowRow = { s: Site; r: Rec; st: DStage; task?: Task };
+type FlowGroup = { id: string; no?: string; name: string; client?: string; sites: Site[]; rows: FlowRow[]; latest: number; isNew: boolean; unlinked: boolean; open: number; running: boolean };
+const taskOf = (s: Site, r: Rec) => (s.detail?.tasks || []).find((t) => inList(t.datasetNames, r));
+const reachedUpload = (x: FlowRow) => x.st !== "uploading" && x.st !== "failed";
+const reachedProcessing = (x: FlowRow) => !!x.task || !!x.r.processedAt || !!x.r.status || x.st === "earlier";
+const reachedProcessed = (x: FlowRow) => !!x.r.processedAt || !!x.r.status;
+const reachedAdded = (x: FlowRow) => isAdded(x.r.status);
+const stamp = (iso?: string | null) => (iso ? Date.parse(iso) || 0 : 0);
+const maxIso = (list: (string | null | undefined)[]) => {
+  const t = Math.max(0, ...list.map(stamp));
+  return t ? new Date(t).toISOString() : null;
+};
+
+function flowGroups(sites: Site[], now: number): FlowGroup[] {
+  const map = new Map<string, FlowGroup>();
+  for (const s of sites) {
+    const rows: FlowRow[] = s.ledger.map((r) => ({ s, r, st: dStage(r, s), task: taskOf(s, r) }));
+    if (!rows.length) continue;
+    const id = s.link?.no ? `p:${s.link.no}` : `s:${s.name}`;
+    const g =
+      map.get(id) ||
+      ({ id, no: s.link?.no, name: s.link?.name || s.name, client: s.link?.client, sites: [], rows: [], latest: 0, isNew: false, unlinked: !s.link, open: 0, running: false } as FlowGroup);
+    g.sites.push(s);
+    g.rows.push(...rows);
+    map.set(id, g);
+  }
+  for (const g of map.values()) {
+    g.latest = Math.max(0, ...g.rows.map((x) => Math.max(stamp(x.r.recordedAt), stamp(x.task?.startedAt), stamp(x.r.processedAt), stamp(realSeen(x.r.firstSeen)))));
+    g.isNew = g.rows.some((x) => fresh(x.r.firstSeen, now) || fresh(x.r.processedSeen, now) || fresh(x.task?.firstSeen, now));
+    g.open = g.rows.filter((x) => !reachedAdded(x) && x.st !== "earlier").length;
+    g.running = g.rows.some((x) => x.task && running(x.task));
+  }
+  // Unlinked sites first, then new data, then the most recent activity.
+  return [...map.values()].sort((a, b) => Number(b.unlinked) - Number(a.unlinked) || Number(b.isNew) - Number(a.isNew) || b.latest - a.latest);
+}
+
+function ProjectFlow({ sites, now, range, setRange, onLink }: { sites: Site[]; now: number; range: "7" | "14" | "30" | "all"; setRange: (v: "7" | "14" | "30" | "all") => void; onLink: (s: Site) => void }) {
+  const [show, setShow] = useState<"open" | "all">("open");
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const all = useMemo(() => flowGroups(sites, now), [sites, now]);
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return all.filter((g) => {
+      if (show === "open" && !g.open && !g.unlinked) return false;
+      if (range !== "all" && now - g.latest > Number(range) * DAY) return false;
+      if (!t) return true;
+      return [g.no, g.name, g.client, ...g.sites.map((s) => s.name), ...g.sites.map((s) => s.description)].some((x) => x && x.toLowerCase().includes(t));
+    });
+  }, [all, show, q, range, now]);
+  const openCount = all.filter((g) => g.open || g.unlinked).length;
+
   return (
-    <div>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full px-4 py-3 text-left hover:bg-[var(--surface-2)]">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="flex min-w-0 items-center gap-1.5">
-            {open ? <ChevronDown size={14} className="shrink-0 text-[var(--faint)]" /> : <ChevronRight size={14} className="shrink-0 text-[var(--faint)]" />}
-            <SiteName s={s} />
-          </span>
-          <Pill tone={ok ? "green" : "red"}>{t.status}</Pill>
+    <Panel className="mb-5 overflow-hidden p-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-3">
+        <div>
+          <h2 className="text-sm font-semibold">Projects: upload to dataset management</h2>
+          <p className="mt-0.5 text-xs text-[var(--faint)]">Each date is IVION&apos;s own: Recorded at, task Started, Processed at</p>
         </div>
-        <p className="mt-0.5 truncate pl-5 text-xs text-[var(--muted)]" title={t.name}>{t.name}</p>
-        <p className="pl-5 text-xs text-[var(--faint)]">
-          started {when(t.startedAt)}
-          {t.duration ? `, took ${t.duration}` : ""} · {t.datasets ?? recs.length} datasets{pano ? ` · ${num(pano)} panos` : ""}
-          {t.size ? ` · ${t.size}` : ""}
-          {nNew ? <span className="ml-2 text-[var(--accent)]">{nNew} new</span> : null}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchBox value={q} onChange={setQ} placeholder="Project number, name, client, site" className="md:w-64" />
+          <PeriodPick value={range} onChange={setRange} />
+        </div>
+      </div>
+      <div className="px-4 pb-3">
+        <ChipRow>
+          <Chip active={show === "open"} onClick={() => setShow("open")} count={openCount}>
+            In progress
+          </Chip>
+          <Chip active={show === "all"} onClick={() => setShow("all")} count={all.length}>
+            All projects
+          </Chip>
+        </ChipRow>
+      </div>
+      <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+        {list.length ? (
+          list.map((g) => <FlowProject key={g.id} g={g} now={now} isOpen={openId === g.id} onToggle={() => setOpenId(openId === g.id ? null : g.id)} onLink={onLink} />)
+        ) : (
+          <p className="px-4 py-6 text-sm text-[var(--faint)]">{show === "open" ? "Every project's data is in dataset management." : "No IVION data in this period."}</p>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function FlowProject({ g, now, isOpen, onToggle, onLink }: { g: FlowGroup; now: number; isOpen: boolean; onToggle: () => void; onLink: (s: Site) => void }) {
+  const total = g.rows.length;
+  const steps = [
+    { label: "Data uploaded", n: g.rows.filter(reachedUpload).length, at: maxIso(g.rows.map((x) => x.r.recordedAt)) },
+    { label: "Data processing", n: g.rows.filter(reachedProcessing).length, at: maxIso(g.rows.map((x) => x.task?.startedAt)), live: g.running },
+    { label: "Data processed", n: g.rows.filter(reachedProcessed).length, at: maxIso(g.rows.map((x) => x.r.processedAt)) },
+    { label: "Dataset management", n: g.rows.filter(reachedAdded).length, at: null as string | null, tag: true },
+  ];
+  const pano = g.rows.reduce((a, x) => a + (x.r.panoramas || 0), 0);
+  // Newest recording first, grouped by the day it was recorded.
+  const byDay = new Map<string, FlowRow[]>();
+  for (const x of [...g.rows].sort((a, b) => stamp(b.r.recordedAt) - stamp(a.r.recordedAt) || b.r.name.localeCompare(a.r.name))) {
+    const k = x.r.recordedAt ? day(x.r.recordedAt) : "Recording date not read";
+    byDay.set(k, [...(byDay.get(k) || []), x]);
+  }
+  return (
+    <div className={g.unlinked ? "bg-[#E879A6]/[0.04]" : undefined}>
+      <div className="flex items-start gap-2 px-4 pt-3">
+        <button type="button" onClick={onToggle} aria-expanded={isOpen} className="flex min-w-0 flex-1 items-start gap-1.5 text-left">
+          {isOpen ? <ChevronDown size={15} className="mt-0.5 shrink-0 text-[var(--faint)]" /> : <ChevronRight size={15} className="mt-0.5 shrink-0 text-[var(--faint)]" />}
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              {g.no ? <span className="num text-sm font-semibold text-[var(--accent)]">P{g.no}</span> : <span className="rounded bg-[#E879A6]/15 px-1.5 text-[11px] text-[#E879A6]">not linked</span>}
+              <span className="text-sm font-medium">{g.name}</span>
+              {g.isNew && <Pill tone="blue">New data</Pill>}
+              {g.running && <Pill tone="amber">Processing</Pill>}
+            </span>
+            <span className="mt-0.5 block text-xs text-[var(--muted)]">
+              {g.client ? `${g.client} · ` : ""}
+              IVION: {g.sites.map((s) => s.name).join(", ")}
+            </span>
+            <span className="mt-0.5 block text-xs text-[var(--faint)]">
+              <span className="font-medium text-[var(--text)]">{total} dataset{total === 1 ? "" : "s"}</span>
+              {pano ? ` · ${num(pano)} panoramas` : ""}
+              {g.open ? ` · ${g.open} not in dataset management yet` : " · all in dataset management"}
+            </span>
+          </span>
+        </button>
+        {g.unlinked && (
+          <button type="button" onClick={() => onLink(g.sites[0])} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E879A6]/40 px-2 py-1 text-xs text-[#E879A6] hover:bg-[#E879A6]/10">
+            <Link2 size={13} /> Link
+          </button>
+        )}
+      </div>
+      <button type="button" onClick={onToggle} tabIndex={-1} aria-hidden className="block w-full px-4 pb-3 pt-2 text-left">
+        <Checkpoints steps={steps} total={total} />
       </button>
-      {open && (
-        <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)] bg-[var(--bg)]/40 pl-9 pr-4 text-xs">
-          {recs.length ? (
-            recs.map((r) => (
-              <li key={r.key} className="py-2">
-                <RecLine r={r} s={s} now={now} />
-              </li>
-            ))
-          ) : (
-            <li className="py-2 text-[var(--faint)]">{(t.datasetNames || []).map((x) => x.split(" ")[0]).join(", ") || "Its datasets are read with SyncHub 0.10 on the next round."}</li>
-          )}
-        </ul>
+      {isOpen && (
+        <div className="border-t border-[var(--border)] bg-[var(--bg)]/40 px-4 pb-3">
+          <div className="hidden grid-cols-[minmax(0,2.2fr)_repeat(4,minmax(0,1fr))] gap-3 px-3 pb-1 pt-3 text-[11px] font-medium text-[var(--faint)] md:grid">
+            <span>Dataset</span>
+            <span>Uploaded · Recorded at</span>
+            <span>Processing · Started</span>
+            <span>Processed · Processed at</span>
+            <span>Dataset management</span>
+          </div>
+          {[...byDay.entries()].map(([d, rows]) => (
+            <div key={d}>
+              <p className="pb-1 pt-3 text-xs font-semibold">
+                Recorded {d} <span className="font-normal text-[var(--faint)]">· {rows.length} dataset{rows.length === 1 ? "" : "s"}</span>
+              </p>
+              <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+                {rows.map((x) => (
+                  <FlowLine key={x.s.name + x.r.key} x={x} now={now} />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
       )}
     </div>
+  );
+}
+
+// Four checkpoints on one line: green when every dataset is past it, amber
+// when some are, grey when none.
+function Checkpoints({ steps, total }: { steps: { label: string; n: number; at: string | null; live?: boolean; tag?: boolean }[]; total: number }) {
+  const tone = (n: number) => (total && n >= total ? "var(--green)" : n > 0 ? "var(--amber)" : "var(--border)");
+  return (
+    <ol className="grid grid-cols-4" aria-label="Progress">
+      {steps.map((st, i) => {
+        const c = tone(st.n);
+        const next = steps[i + 1];
+        return (
+          <li key={st.label} className="relative pr-2">
+            <div className="flex items-center">
+              <span className="relative z-10 grid h-4 w-4 shrink-0 place-items-center rounded-full border-2" style={{ borderColor: c, background: st.n >= total && total ? c : "var(--surface)" }}>
+                {st.n >= total && total ? <Check size={10} strokeWidth={3} className="text-white" /> : st.live ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--amber)]" /> : null}
+              </span>
+              {next && <span className="h-0.5 flex-1" style={{ background: next.n > 0 ? tone(next.n) : "var(--border)" }} />}
+            </div>
+            <p className="mt-1.5 text-[11px] font-medium leading-tight">{st.label}</p>
+            <p className="num text-[11px] text-[var(--muted)]">
+              {st.n}/{total}
+            </p>
+            <p className="text-[11px] leading-tight text-[var(--faint)]">{st.tag ? (st.n ? "ADDED" : "—") : st.at ? `latest ${when(st.at)}` : "—"}</p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function FlowLine({ x, now }: { x: FlowRow; now: number }) {
+  const { r, task, st } = x;
+  const up = (r.uploadStatus || "").toUpperCase();
+  const cell = (label: string, body: React.ReactNode) => (
+    <div className="min-w-0">
+      <span className="text-[11px] text-[var(--faint)] md:hidden">{label}: </span>
+      {body}
+    </div>
+  );
+  return (
+    <li className="grid gap-1 px-3 py-2 text-xs md:grid-cols-[minmax(0,2.2fr)_repeat(4,minmax(0,1fr))] md:gap-3">
+      <div className="min-w-0">
+        <p className="flex items-center gap-1.5">
+          <span className="truncate font-medium" title={r.name}>{r.name}</span>
+          {fresh(r.firstSeen, now) && <Pill tone="blue">New</Pill>}
+        </p>
+        <p className="text-[11px] text-[var(--faint)]">
+          {r.panoramas ? `${r.panoramas} panoramas` : ""}
+          {r.area ? ` · ${r.area}` : ""}
+          {r.size ? ` · ${r.size}` : ""}
+          {r.gone ? " · no longer in IVION" : ""}
+        </p>
+      </div>
+      {cell(
+        "Uploaded",
+        st === "uploading" ? <span className="text-[var(--amber)]">{r.uploadStatus ? r.uploadStatus.toLowerCase() : "uploading"}</span> : st === "failed" || /FAIL/.test(up) ? <span className="text-[var(--red)]">upload failed</span> : <span className="num">{when(r.recordedAt)}</span>
+      )}
+      {cell(
+        "Processing",
+        task ? (
+          <span className="num">
+            {when(task.startedAt)}
+            {running(task) && <span className="ml-1 font-sans text-[var(--amber)]">{task.percent != null ? `${task.percent}%` : "running"}</span>}
+          </span>
+        ) : reachedProcessing(x) ? (
+          <span className="text-[var(--faint)]">task no longer in IVION</span>
+        ) : reachedUpload(x) ? (
+          <span className="text-[var(--red)]">waiting for a task</span>
+        ) : (
+          <span className="text-[var(--faint)]">—</span>
+        )
+      )}
+      {cell(
+        "Processed",
+        r.processedAt ? <span className="num">{when(r.processedAt)}</span> : st === "earlier" ? <span className="text-[var(--faint)]">processed data deleted</span> : <span className="text-[var(--faint)]">—</span>
+      )}
+      {cell("Dataset management", isAdded(r.status) ? <Pill tone="green">ADDED</Pill> : r.processedAt ? <span className="text-[var(--amber)]">not added yet</span> : <span className="text-[var(--faint)]">—</span>)}
+    </li>
   );
 }

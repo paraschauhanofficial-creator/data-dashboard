@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorize } from "@/lib/synchub-store";
-import { getIvionStoreRecent, saveIvionScan, saveIvionSite, saveIvionSiteBatch, saveIvionSites, saveIvionUsage } from "@/lib/ivion";
+import { getIvionStoreRecent, ivionReadPlan, saveIvionScan, saveIvionSite, saveIvionSiteBatch, saveIvionSites, saveIvionUsage } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -35,6 +35,8 @@ export async function POST(req: Request) {
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "extension") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  // ?plan=1: the sites to read at SyncHub's 06:00 / 20:00 run.
+  if (new URL(req.url).searchParams.get("plan")) return NextResponse.json(await ivionReadPlan());
   const s = await getIvionStoreRecent(30_000);
   return NextResponse.json({ refreshAt: s.refreshAt || null, lastFull: s.scan?.kind === "full" ? s.scan.finishedAt || null : null });
 }

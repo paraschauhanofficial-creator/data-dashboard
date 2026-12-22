@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { wakeSyncHub } from "@/lib/synchub-wake";
 import { authorize } from "@/lib/synchub-store";
 import { accountFor, emptyResult, getJobs, saveJobs, viewOf, type TeamJob } from "@/lib/teams-create-store";
 import { TRACKER_TEMPLATE, noEndDot, type TeamPerson } from "@/lib/teams-create-defaults";
@@ -52,6 +53,7 @@ export async function POST(req: Request) {
     j.step = "Trying the channels again: waiting for SyncHub in your main profile";
     j.log = [...j.log, `${new Date().toISOString().slice(11, 19)} Trying the channels again`].slice(-60);
     await saveJobs(jobs);
+    await wakeSyncHub("teams-create");
     return NextResponse.json({ ok: true, job: viewOf(j) });
   }
   const no = str(b.no, 20);
@@ -96,6 +98,7 @@ export async function POST(req: Request) {
   };
   jobs.push(job);
   await saveJobs(jobs);
+  await wakeSyncHub("teams-create");
   return NextResponse.json({ ok: true, job: viewOf(job) });
 }
 

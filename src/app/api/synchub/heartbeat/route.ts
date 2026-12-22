@@ -3,12 +3,15 @@ import { authorize, savePresence, type SourceState } from "@/lib/synchub-store";
 import { getJob } from "@/lib/teams-post-store";
 import { getJobs as getTeamJobs, accountFor } from "@/lib/teams-create-store";
 import { checkPushAlerts } from "@/lib/push-alerts";
+import { getMomStore, momWaiting } from "@/lib/mom-store";
+import { ivionRefreshAsked } from "@/lib/ivion";
 
 export const dynamic = "force-dynamic";
 
 const STATES: SourceState[] = ["in", "out", "unknown", "off"];
 
-// The SyncHub extension checks in here about once a minute: it is alive,
+// The SyncHub extension checks in here after its runs, when the dashboard wakes
+// it, and at least every 2 hours: it is alive,
 // whether a sync is running, and the sign-in state of each source.
 export async function POST(req: Request) {
   const auth = await authorize(req);
@@ -70,5 +73,11 @@ export async function POST(req: Request) {
   const teamsCreate = teamJobs
     .filter((j) => j.status === "create" || j.status === "channels")
     .map((j) => accountFor(j.status));
-  return NextResponse.json({ ok: true, teamsPost: job?.status === "queued", teamsCreate });
+  // …whether a MOM is waiting and whether IVION "Refresh now" was pressed, so
+  // SyncHub doesn't have to ask /api/mom and /api/ivion/import on its own.
+  const [mom, ivionRefresh] = await Promise.all([
+    getMomStore().then((m) => momWaiting(m)).catch(() => null),
+    ivionRefreshAsked().catch(() => null),
+  ]);
+  return NextResponse.json({ ok: true, teamsPost: job?.status === "queued", teamsCreate, mom, ivionRefresh });
 }

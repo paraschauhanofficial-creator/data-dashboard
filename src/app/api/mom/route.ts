@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { wakeSyncHub } from "@/lib/synchub-wake";
 import { authorize } from "@/lib/synchub-store";
 import { notify } from "@/lib/notifications";
 import {
@@ -161,5 +162,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Nothing to do" }, { status: 400 });
   }
   await saveMomStore(s);
+  // "Make it now" / "Share again": SyncHub starts straight away.
+  if (body.run || body.reshare) await wakeSyncHub("mom");
   return NextResponse.json({ ok: true });
 }

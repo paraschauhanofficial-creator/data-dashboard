@@ -1255,7 +1255,7 @@ export default function TimeTrackingPage() {
       )}
       {error && data && (
         <div className="mb-4 rounded-lg border border-[var(--amber)]/30 bg-[var(--amber)]/10 px-4 py-2 text-sm text-[var(--amber)]">
-          Couldn&apos;t refresh just now ({error}). Showing the last data; it retries every minute.
+          Couldn&apos;t refresh just now ({error}). Showing the last data; it tries again when you come back to this page.
         </div>
       )}
 
@@ -1598,7 +1598,7 @@ function TeamsJobStatus({ job }: { job: TeamsJobView }) {
     job.status === "posted" ? "var(--green)" : job.status === "failed" ? "var(--red)" : "var(--accent)";
   const text =
     job.status === "queued"
-      ? "Waiting for SyncHub to pick it up (it checks in about once a minute)…"
+      ? "Waiting for SyncHub to pick it up (the dashboard wakes it straight away)…"
       : job.status === "posting"
         ? `Posting in ${job.channel.channel}…`
         : job.status === "posted"

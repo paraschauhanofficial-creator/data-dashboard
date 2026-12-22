@@ -141,11 +141,13 @@ function cleanRows(rowsIn: unknown[]): TijoriRow[] {
       }));
 }
 
-export async function saveProjects(projectsIn: unknown) {
+// merge: only some projects were read (SyncHub's "newly added" check): they
+// are added or updated, every other project is kept as it is.
+export async function saveProjects(projectsIn: unknown, merge = false) {
   const store = await getTijoriStore();
   const before = new Map(store.projects.map((p) => [p.no, p]));
   if (Array.isArray(projectsIn) && projectsIn.length) {
-    store.projects = projectsIn
+    const read = projectsIn
       .filter((p: any) => p && typeof p.project_no === "string" && p.project_no.trim())
       .slice(0, 5000)
       .map((p: any) => ({
@@ -158,12 +160,17 @@ export async function saveProjects(projectsIn: unknown) {
         delivered: str(p.delivered, 40),
         status: str(p.tijori_status, 60),
       }));
+    if (merge) {
+      const byNo = new Map(store.projects.map((p) => [p.no, p]));
+      for (const p of read) byNo.set(p.no, p);
+      store.projects = [...byNo.values()];
+    } else store.projects = read;
     store.projectsUpdatedAt = new Date().toISOString();
     await writeJson(TIJORI_FILE, store);
     // New projects and status changes (not on the very first read).
     if (before.size) {
       const notes: Parameters<typeof notify>[0] = [];
-      for (const p of store.projects) {
+      for (const p of read) {
         const was = before.get(p.no);
         if (!was)
           notes.push({ kind: "tijori", level: "info", title: `New project in Tijori: #${p.no} ${p.name || ""}`.trim(), body: [p.client, p.category, p.status].filter(Boolean).join(" · ") || undefined, href: "/time-tracking", key: `tj-new-${p.no}` });

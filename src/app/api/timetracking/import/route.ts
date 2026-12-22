@@ -7,7 +7,7 @@ export const maxDuration = 30;
 
 // SyncHub (extension only) sends what it read:
 //   { kind: "tijori", rows, archiveRows, details }  Production Tracker (Active + Archive) + drawers
-//   { kind: "projects", projects }                  every project on the Tijori Projects page
+//   { kind: "projects", projects, merge? }          the Tijori Projects page (merge: only the newly added ones)
 //   { kind: "teams", names, archived }              active and archived teams from Teams
 //   { kind: "trackers", trackers, present?, scan? } summaries of Time Tracker Excel files
 export async function POST(req: Request) {
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, ...(await saveTeams(body.names, body.archived)) });
     }
     if (body?.kind === "projects") {
-      return NextResponse.json({ ok: true, ...(await saveProjects(body.projects)) });
+      return NextResponse.json({ ok: true, ...(await saveProjects(body.projects, body.merge === true)) });
     }
     if (body?.kind === "trackers") {
       return NextResponse.json({

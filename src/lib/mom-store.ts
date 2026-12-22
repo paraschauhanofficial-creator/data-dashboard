@@ -143,3 +143,17 @@ export function markMissed(s: MomStore, now: number): MomDay[] {
 export function emptyDay(date: string): MomDay {
   return { date, status: "waiting", fileName: fileNameFor(date), followUpFor: nextWorkday(date), updatedAt: new Date().toISOString() };
 }
+
+// Is there a MOM for SyncHub to make or share now? (The same rules as the
+// claim in /api/mom, without claiming it.) Told to SyncHub at its check-in,
+// so it asks /api/mom only when there is.
+export function momWaiting(s: MomStore, now = Date.now()): boolean {
+  const due = dueDate(now, s.settings);
+  if (!s.settings.enabled || !due) return false;
+  const day = s.days[due];
+  if (!day) return true;
+  if (["shared", "skipped", "manual", "missed"].includes(day.status)) return false;
+  if (day.status === "failed" && !day.runRequested) return false;
+  if (day.claimedAt && now - Date.parse(day.claimedAt) < CLAIM_MS && day.status === "working") return false;
+  return true;
+}

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { wakeSyncHub } from "@/lib/synchub-wake";
 import { authorize } from "@/lib/synchub-store";
 import { buildIvion, requestIvionRefresh, setIvionHandover, setIvionLink } from "@/lib/ivion";
 
@@ -34,6 +35,7 @@ export async function POST(req: Request) {
   }
   if (b.action === "refresh") {
     await requestIvionRefresh();
+    await wakeSyncHub("ivion-refresh");
     return NextResponse.json({ ok: true });
   }
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
