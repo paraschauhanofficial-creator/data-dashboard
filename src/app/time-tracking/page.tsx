@@ -710,7 +710,7 @@ export default function TimeTrackingPage() {
   useEffect(() => {
     if (!teamsOpen && !teamsPending) return;
     const first = setTimeout(loadTeamsJob, 0);
-    const t = teamsPending ? setInterval(loadTeamsJob, 5000) : undefined;
+    const t = teamsPending ? setInterval(() => document.visibilityState === "visible" && loadTeamsJob(), 8000) : undefined;
     return () => {
       clearTimeout(first);
       clearInterval(t);
@@ -753,10 +753,14 @@ export default function TimeTrackingPage() {
   const teamJobsActive = teamJobs.some((j) => !["done", "failed"].includes(j.status));
   useEffect(() => {
     const first = setTimeout(loadTeamJobs, 0);
-    const t = setInterval(loadTeamJobs, teamJobsActive ? 6000 : 60000);
+    // Only while the page is on screen; it catches up when shown again.
+    const t = setInterval(() => document.visibilityState === "visible" && loadTeamJobs(), teamJobsActive ? 10_000 : 120_000);
+    const onShow = () => document.visibilityState === "visible" && loadTeamJobs();
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       clearTimeout(first);
       clearInterval(t);
+      document.removeEventListener("visibilitychange", onShow);
     };
   }, [loadTeamJobs, teamJobsActive]);
   const jobFor = (no: string) => [...teamJobs].reverse().find((j) => j.no === no);

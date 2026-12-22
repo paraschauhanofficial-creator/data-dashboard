@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { authorize, savePresence, type SourceState } from "@/lib/synchub-store";
 import { getJob } from "@/lib/teams-post-store";
 import { getJobs as getTeamJobs, accountFor } from "@/lib/teams-create-store";
+import { checkPushAlerts } from "@/lib/push-alerts";
 
 export const dynamic = "force-dynamic";
 
@@ -58,6 +59,9 @@ export async function POST(req: Request) {
       { status: 500 }
     );
   }
+
+  // New overdue / at-risk deliveries to the Android app (every 10 minutes at most).
+  await checkPushAlerts();
 
   // Tell SyncHub when a Teams post is waiting for it.
   const job = await getJob().catch(() => null);

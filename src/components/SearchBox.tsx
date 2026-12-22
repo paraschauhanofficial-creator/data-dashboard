@@ -33,6 +33,16 @@ export default function SearchBox() {
     if (open) setTimeout(() => input.current?.focus(), 0);
   }, [open]);
 
+  // "?search=1" opens search (the Android app's Search shortcut).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("search") !== "1") return;
+    url.searchParams.delete("search");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    const t = setTimeout(() => setOpen(true), 0);
+    return () => clearTimeout(t);
+  }, []);
+
   // Search as you type (after a short pause).
   useEffect(() => {
     if (!open) return;

@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { timingSafeEqual } from "crypto";
+import { createHash, timingSafeEqual } from "crypto";
 import { isApproved } from "@/lib/approved";
 
 // Server-only storage for SyncHub settings and sync status.
@@ -193,9 +193,24 @@ function assuranceLevel(token: string): string | null {
 // - SyncHub, with the import secret;
 // - a signed-in user whose account an admin created and left active, and whose
 //   session passed the two-factor code.
-export async function authorize(
-  req: Request
-): Promise<{ ok: boolean; via?: "extension" | "user"; admin?: boolean; userId?: string; status?: number }> {
+type AuthResult = { ok: boolean; via?: "extension" | "user"; admin?: boolean; userId?: string; status?: number };
+
+// A signed-in user's check (Supabase login + profile) is remembered for up to
+// a minute per session token, never past the token's expiry: open tabs ask
+// many times a minute, and each check cost dashboard CPU. Switching an account
+// off takes effect within that minute.
+const USER_CHECK_MS = 60_000;
+const userChecks = new Map<string, { r: AuthResult; until: number }>();
+function tokenExpiry(token: string): number {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    return typeof payload.exp === "number" ? payload.exp * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function authorize(req: Request): Promise<AuthResult> {
   const secret = req.headers.get("x-import-secret");
   if (secret && process.env.TIJORI_IMPORT_SECRET && sameSecret(secret, process.env.TIJORI_IMPORT_SECRET)) {
     return { ok: true, via: "extension" };
@@ -204,6 +219,19 @@ export async function authorize(
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return { ok: false, status: 401 };
 
+  const key = createHash("sha256").update(token).digest("hex");
+  const now = Date.now();
+  const hit = userChecks.get(key);
+  if (hit && hit.until > now) return hit.r;
+  const r = await checkUser(token);
+  if (r.ok) {
+    if (userChecks.size > 500) userChecks.clear();
+    userChecks.set(key, { r, until: Math.min(now + USER_CHECK_MS, tokenExpiry(token)) });
+  }
+  return r;
+}
+
+async function checkUser(token: string): Promise<AuthResult> {
   const { data, error } = await adminSupabase.auth.getUser(token);
   if (error || !data.user) return { ok: false, status: 401 };
 

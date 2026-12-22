@@ -1,0 +1,29 @@
+{
+  "appId": "com.bimstream.dashboard",
+  "appName": "BIMstream Dashboard",
+  "webDir": "www",
+  "server": {
+    "url": "https://data-dashboard-woad.vercel.app",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false,
+    "captureInput": false,
+    "appendUserAgent": "BIMstreamApp"
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": [
+        "badge",
+        "sound",
+        "alert"
+      ]
+    },
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "native"
+    }
+  }
+}

@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 type Alert = { id: string; level: "info" | "warning" | "error"; title: string; body?: string; href?: string };
 type Process = { id: string; kind: string; title: string; step?: string; done?: number; total?: number; href?: string };
 
-const ONLINE_MS = 300_000; // SyncHub checks in every 2 minutes
+const ONLINE_MS = 480_000; // SyncHub checks in every 3 minutes
 const SOURCE: Record<string, string> = { tijori: "Tijori", navvis: "IVION", teams: "Teams" };
 const newer = (a?: string, b?: string) => {
   if (!a || !b) return false;

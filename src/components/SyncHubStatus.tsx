@@ -23,7 +23,7 @@ const SOURCES = [
 ];
 
 // The extension checks in every minute; allow a little slack before "offline".
-const ONLINE_WINDOW_MS = 300_000; // SyncHub checks in every 2 minutes
+const ONLINE_WINDOW_MS = 480_000; // SyncHub checks in every 3 minutes
 
 const STATE_TEXT: Record<SourceState, string> = {
   in: "signed in",
@@ -42,6 +42,8 @@ export function useSyncHubPresence() {
 
     async function poll() {
       clearTimeout(timer);
+      // A tab in the background doesn't ask: it catches up when it's shown.
+      if (document.visibilityState !== "visible") return;
       let syncing = false;
       try {
         const res = await authFetch("/api/synchub/status");
@@ -56,15 +58,18 @@ export function useSyncHubPresence() {
         // Network hiccup: keep the last known state.
       }
       // Check more often while a sync is running, so progress moves.
-      if (alive) timer = setTimeout(poll, syncing ? 8_000 : 30_000);
+      if (alive) timer = setTimeout(poll, syncing ? 20_000 : 60_000);
     }
 
     poll();
+    const onShow = () => document.visibilityState === "visible" && poll();
     window.addEventListener("focus", poll);
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       alive = false;
       clearTimeout(timer);
       window.removeEventListener("focus", poll);
+      document.removeEventListener("visibilitychange", onShow);
     };
   }, []);
 

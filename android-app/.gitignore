@@ -1,0 +1,8 @@
+node_modules/
+# The signing key and its password: never in Git.
+keystore/
+*.p12
+*.jks
+*.keystore
+# Firebase app config is passed in by the GitHub build.
+android/app/google-services.json

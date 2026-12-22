@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck, Loader2, X } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
 import SearchBox from "@/components/SearchBox";
+import { startPush } from "@/lib/native-app";
 import { useSyncHubPresence } from "@/components/SyncHubStatus";
 import { useNotifications, type Alert, type Note, type Process } from "@/components/useNotifications";
 
@@ -79,6 +80,11 @@ const panel =
 
 export default function TopBar() {
   const n = useNotifications();
+  const router = useRouter();
+  // Inside the Android app: register this phone for push notifications.
+  useEffect(() => {
+    startPush((href) => router.push(href));
+  }, [router]);
   return (
     <>
       <div className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur supports-[backdrop-filter]:bg-[var(--bg)]/75">

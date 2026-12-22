@@ -1,4 +1,5 @@
 import { readJson, writeJson } from "@/lib/synchub-store";
+import { pushNotes } from "@/lib/push";
 
 // Dashboard notifications: things that happened (new IVION data, Tijori
 // changes, finished or failed processes). Kept in one small JSON file; the
@@ -40,10 +41,11 @@ export async function notify(items: (Omit<Note, "id" | "at" | "seen"> & { at?: s
   try {
     const notes = await getNotes();
     const now = Date.now();
+    const added: Note[] = [];
     for (const it of items) {
-      if (it.key && notes.some((n) => n.key === it.key && now - Date.parse(n.at) < SAME_EVENT_MS)) continue;
+      if (it.key && [...notes, ...added].some((n) => n.key === it.key && now - Date.parse(n.at) < SAME_EVENT_MS)) continue;
       const t = it.at ? Date.parse(it.at) : NaN;
-      notes.push({
+      added.push({
         ...it,
         title: it.title.slice(0, 160),
         body: it.body?.slice(0, 400),
@@ -52,8 +54,11 @@ export async function notify(items: (Omit<Note, "id" | "at" | "seen"> & { at?: s
         seen: new Date(now).toISOString(),
       });
     }
+    notes.push(...added);
     notes.sort((a, b) => a.at.localeCompare(b.at));
     await writeJson(FILE, { notes: notes.slice(-KEEP) });
+    // To the Android app too (when push is set up).
+    await pushNotes(added).catch(() => {});
   } catch {
     // Notifications are best effort.
   }

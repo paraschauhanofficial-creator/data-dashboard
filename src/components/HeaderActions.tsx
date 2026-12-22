@@ -13,6 +13,7 @@ import {
   Moon,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { stopPush } from "@/lib/native-app";
 
 type Props = {
   hideArchive?: boolean;
@@ -71,6 +72,7 @@ export default function HeaderActions({ hideArchive = false }: Props) {
 
   async function handleLogout() {
     try {
+      await stopPush(); // the Android app: this phone stops getting alerts
       await supabase.auth.signOut();
       localStorage.clear();
       sessionStorage.clear();

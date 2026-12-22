@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminSupabase } from "@/lib/synchub-store";
 import { BIMSTREAM_EMAIL, MAX_PENDING, getRequests, saveRequests } from "@/lib/access-requests";
+import { checkPushAlerts } from "@/lib/push-alerts";
 
 export const dynamic = "force-dynamic";
 
@@ -63,5 +64,6 @@ export async function POST(req: Request) {
     status: "pending",
   });
   await saveRequests(list);
+  await checkPushAlerts(true); // admins' phones
   return NextResponse.json(DONE);
 }

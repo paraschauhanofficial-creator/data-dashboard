@@ -1,0 +1,20 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BIMstream</string>
+    <string name="title_activity_main">BIMstream Dashboard</string>
+    <string name="package_name">com.bimstream.dashboard</string>
+    <string name="custom_url_scheme">com.bimstream.dashboard</string>
+    <string name="unlock_title">Unlock BIMstream</string>
+    <string name="unlock_subtitle">Use your fingerprint, face or screen lock</string>
+    <string name="unlock_button">Unlock</string>
+    <string name="locked_text">BIMstream is locked</string>
+    <string name="no_lock_text">Set a screen lock (PIN, pattern or fingerprint) on this phone to use BIMstream. Company data stays protected that way.</string>
+    <string name="no_lock_button">Open security settings</string>
+    <string name="shortcut_oversight">Oversight</string>
+    <string name="shortcut_oversight_long">Open Oversight</string>
+    <string name="shortcut_ivion">IVION</string>
+    <string name="shortcut_ivion_long">Open IVION</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_search_long">Search projects</string>
+    <string name="notify_channel">Dashboard alerts</string>
+</resources>
