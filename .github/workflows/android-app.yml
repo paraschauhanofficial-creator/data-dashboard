@@ -1,0 +1,106 @@
+# Builds the Android app (android-app/) into a signed APK.
+# Runs when android-app/ changes on main, or by hand: Actions -> Android app -> Run workflow.
+# The APK is attached to the run (Summary -> Artifacts); only people with
+# access to this repository can download it.
+#
+# Needs these repository secrets (Settings -> Secrets and variables -> Actions):
+#   ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS   (npm run keystore)
+#   GOOGLE_SERVICES_JSON_B64   optional: Firebase app config, turns on push notifications
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-app
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: android-app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Check the signing secrets
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$PW" ]; then
+            echo "::error::Add the ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD secrets first (run 'npm run keystore' in android-app)."
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Copy web files and plugins into the Android project
+        run: npx cap sync android
+
+      - name: Signing key and Firebase config (temporary files)
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          GS: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/release.p12"
+          if [ -n "$GS" ]; then
+            echo "$GS" | base64 -d > android/app/google-services.json
+            echo "Push notifications: on"
+          else
+            echo "::warning::No GOOGLE_SERVICES_JSON_B64 secret: the app is built without push notifications."
+          fi
+
+      - name: Build the signed APK
+        working-directory: android-app/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
+
+      - name: Check the signature
+        working-directory: android-app/android
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | head -3
+          mkdir -p ../out
+          cp app/build/outputs/apk/release/app-release.apk ../out/BIMstream-1.0.${{ github.run_number }}.apk
+
+      - name: Remove the temporary key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12" android/app/google-services.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BIMstream-1.0.${{ github.run_number }}
+          path: android-app/out/*.apk
+          retention-days: 30
+          if-no-files-found: error
