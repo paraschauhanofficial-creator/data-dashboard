@@ -17,7 +17,7 @@ import { useNotifications, type Alert, type Note, type Process } from "@/compone
 const TABS: { href: string; label: string; also?: string[] }[] = [
   { href: "/", label: "Dashboard" },
   // Oversight: the To-do list and the Pipeline, as sub-tabs.
-  { href: "/todo", label: "Oversight", also: ["/pipeline"] },
+  { href: "/board", label: "Oversight", also: ["/todo", "/pipeline"] },
   { href: "/projects", label: "Projects" },
   { href: "/data", label: "Data" },
   { href: "/ivion", label: "IVION" },

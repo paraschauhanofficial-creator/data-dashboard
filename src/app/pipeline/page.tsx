@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { getSnapshot, useSnapshotUpdates } from "@/lib/use-snapshot";
 import SortSelect from "@/components/ui/SortSelect";
 import { dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import Link from "next/link";
@@ -8,9 +9,7 @@ import { AlertTriangle, Clock, Users } from "lucide-react";
 import { PageShell, Panel } from "@/components/ui/Page";
 import SubTabs, { OVERSIGHT_TABS } from "@/components/ui/SubTabs";
 import { inputClass } from "@/components/ui/Controls";
-import { authFetch } from "@/lib/auth-fetch";
 import { STAGES, type PipelineData, type PipelineItem } from "@/lib/pipeline-types";
-import { everyWhileVisible } from "@/lib/every-while-visible";
 
 const fmtDay = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 const fmtSince = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
@@ -25,24 +24,22 @@ export default function PipelinePage() {
   const [showDelivered, setShowDelivered] = useState(false);
 
   const load = useCallback(async () => {
-    const res = await authFetch("/api/pipeline").catch(() => null);
-    if (!res) return;
-    if (!res.ok) {
-      setError(`Could not load the pipeline (${res.status})`);
-      return;
+    try {
+      const d = await getSnapshot<PipelineData>("pipeline", "/api/pipeline");
+      if (!d) return;
+      setData(d);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the pipeline");
     }
-    setData(await res.json());
-    setError("");
   }, []);
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const stop = everyWhileVisible(load, 0);
-    return () => {
-      clearTimeout(first);
-      stop();
-    };
+    return () => clearTimeout(first);
   }, [load]);
+  // Reloaded when its saved result is updated (no timers).
+  useSnapshotUpdates(["pipeline"], load);
 
   const [sort, setSort] = useState<ProjectSort>("attention");
   const clients = useMemo(() => [...new Set((data?.items || []).map((i) => i.client).filter(Boolean) as string[])].sort(), [data]);

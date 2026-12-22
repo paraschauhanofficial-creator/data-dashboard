@@ -57,10 +57,12 @@ function missingShort(r: Row): string {
   return parts.join("; ") || "Check tracker";
 }
 
-// A manager is tagged only when their own sheet is missing entries: Arch
-// manager for the Architecture sheet, MEP manager for MEP, QC for QC.
+// A manager is tagged only when their own sheets are missing entries:
+// Arch manager for Architecture, DWG and PDF; MEP manager for MEP; QC for QC.
+// PC Align is nobody's to tag.
+const OWN: Record<"arch" | "mep" | "qc", string[]> = { arch: ["arch", "dwg", "pdf"], mep: ["mep"], qc: ["qc"] };
 const missing = (r: Row, key: "arch" | "mep" | "qc") =>
-  !!r.tracker && r.sheets.some((s) => s.key === key && s.state === "miss");
+  !!r.tracker && r.sheets.some((s) => OWN[key].includes(s.key) && s.state === "miss");
 
 // "Junaid/Hamid", "Gurunadh Reddy, Adil Khan" → separate people.
 export function splitPeople(v?: string): string[] {

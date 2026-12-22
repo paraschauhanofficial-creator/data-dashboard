@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publishAfter } from "@/lib/snapshots";
 import { authorize } from "@/lib/synchub-store";
 import { removeDriveRoot, saveDriveScan } from "@/lib/data-overview";
 
@@ -12,6 +13,7 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   try {
     const n = await saveDriveScan(body, auth.userId || "");
+    publishAfter("drives");
     return NextResponse.json({ ok: true, projects: n });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Could not save" }, { status: 400 });
@@ -24,5 +26,6 @@ export async function DELETE(req: Request) {
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
   const b = await req.json().catch(() => null);
   if (typeof b?.id === "string") await removeDriveRoot(b.id.slice(0, 40));
+  publishAfter("drives");
   return NextResponse.json({ ok: true });
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import DriveFolders from "@/components/data/DriveFolders";
 import SyncNow from "@/components/SyncNow";
+import SyncHubHealth from "@/components/SyncHubHealth";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { PageShell } from "@/components/ui/Page";
@@ -152,6 +153,7 @@ export default function SyncHubPage() {
     >
         <SyncProgressBar />
         <SyncNow />
+        <SyncHubHealth />
 
         {error && (
           <div className="mb-6 flex max-w-3xl items-center justify-between gap-4 rounded-xl border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-3 text-sm text-[var(--red)]">

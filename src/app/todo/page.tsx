@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { getSnapshot, useSnapshotUpdates } from "@/lib/use-snapshot";
 import SortSelect from "@/components/ui/SortSelect";
 import { compareNo, dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -23,7 +24,6 @@ import {
   type TaskTodo,
   type TodoData,
 } from "@/lib/todo-types";
-import { everyWhileVisible } from "@/lib/every-while-visible";
 
 type TabId = "list" | "checks" | "deliveries" | "ivion" | "tasks";
 
@@ -105,13 +105,9 @@ function TodoInner() {
 
   const load = useCallback(async () => {
     try {
-      const res = await authFetch("/api/todo");
-      if (!res) return;
-      if (!res.ok) {
-        setError(`Could not load the to-do list (${res.status})`);
-        return;
-      }
-      setData(await res.json());
+      const d = await getSnapshot<TodoData>("todo", "/api/todo");
+      if (!d) return;
+      setData(d);
       setError("");
     } catch {
       setError("Could not load the to-do list");
@@ -120,12 +116,10 @@ function TodoInner() {
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const stop = everyWhileVisible(load, 0);
-    return () => {
-      clearTimeout(first);
-      stop();
-    };
+    return () => clearTimeout(first);
   }, [load]);
+  // Reloaded when its saved result is updated (no timers).
+  useSnapshotUpdates(["todo"], load);
 
   // Every change is sent to the server and shown at once.
   const act = useCallback(

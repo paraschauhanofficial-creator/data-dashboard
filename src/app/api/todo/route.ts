@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publishAfter } from "@/lib/snapshots";
 import { adminSupabase, authorize } from "@/lib/synchub-store";
 import { buildTodo, changeTodo } from "@/lib/todo";
 import { dropPipelineCache } from "@/lib/pipeline";
@@ -37,5 +38,6 @@ export async function POST(req: Request) {
   const r = await changeTodo(body, w.name!);
   if ("error" in r) return NextResponse.json({ error: r.error }, { status: 400 });
   dropPipelineCache(); // a tick can move a project to another stage
+  publishAfter("todo");
   return NextResponse.json({ ok: true });
 }

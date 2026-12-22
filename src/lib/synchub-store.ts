@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { createHash, timingSafeEqual } from "crypto";
 import { isApproved } from "@/lib/approved";
+import { countCall } from "@/lib/usage-meter";
 
 // Server-only storage for SyncHub settings and sync status.
 // Uses a private Supabase Storage bucket (created automatically), so no
@@ -34,6 +35,8 @@ export type Presence = {
   progress?: SyncProgress | null; // what the running sync is doing
   version?: string;
   sources?: Record<string, SourceState>;
+  wake?: boolean; // SyncHub's instant-wake channel is connected
+  slow?: boolean; // SyncHub is in slow mode (daily budget reached)
 };
 
 // What to do with Tijori projects that are already finished (Delivered etc.).
@@ -82,21 +85,51 @@ async function ensureBucket() {
   bucketReady = true;
 }
 
+// A store read within the last few seconds is reused: building the saved
+// results reads the same stores for several pages, and each read is Supabase
+// egress. Writing a store drops its copy.
+const READ_REUSE_MS = 4000;
+const recentReads = new Map<string, { at: number; text: Promise<string | null> }>();
+
 export async function readJson<T>(file: string, fallback: T): Promise<T> {
   await ensureBucket();
-  const { data, error } = await adminSupabase.storage
-    .from(BUCKET)
-    .download(file, { cacheNonce: String(Date.now()) });
-  if (error || !data) return fallback; // not written yet
+  const now = Date.now();
+  let hit = recentReads.get(file);
+  if (!hit || now - hit.at > READ_REUSE_MS) {
+    const text = (async () => {
+      const { data, error } = await adminSupabase.storage.from(BUCKET).download(file, { cacheNonce: String(now) });
+      if (error || !data) return null; // not written yet
+      const t = await data.text();
+      countRead(t.length);
+      return t;
+    })();
+    hit = { at: now, text };
+    recentReads.set(file, hit);
+    if (recentReads.size > 200) recentReads.clear();
+  }
+  const text = await hit.text.catch(() => null);
+  if (text == null) return fallback;
   try {
-    return JSON.parse(await data.text()) as T;
+    return JSON.parse(text) as T;
   } catch {
     return fallback;
   }
 }
 
+// Bytes read from Supabase by this server instance since the last meter flush.
+let readBytes = 0;
+function countRead(n: number) {
+  readBytes += n;
+}
+export function takeReadBytes() {
+  const n = readBytes;
+  readBytes = 0;
+  return n;
+}
+
 export async function writeJson(file: string, value: unknown) {
   await ensureBucket();
+  recentReads.delete(file);
   const { error } = await adminSupabase.storage
     .from(BUCKET)
     // Compact (no indenting): smaller files, less work to read and write.
@@ -213,12 +246,14 @@ function tokenExpiry(token: string): number {
 export async function authorize(req: Request): Promise<AuthResult> {
   const secret = req.headers.get("x-import-secret");
   if (secret && process.env.TIJORI_IMPORT_SECRET && sameSecret(secret, process.env.TIJORI_IMPORT_SECRET)) {
+    countCall("sync");
     return { ok: true, via: "extension" };
   }
 
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) return { ok: false, status: 401 };
 
+  countCall("user");
   const key = createHash("sha256").update(token).digest("hex");
   const now = Date.now();
   const hit = userChecks.get(key);

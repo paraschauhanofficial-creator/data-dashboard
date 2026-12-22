@@ -128,6 +128,9 @@ export type OverviewProject = {
 };
 
 let cache: { at: number; body: unknown } | null = null;
+export function dropDataCache() {
+  cache = null;
+}
 
 export async function dataOverview() {
   if (cache && Date.now() - cache.at < 60_000) return cache.body;

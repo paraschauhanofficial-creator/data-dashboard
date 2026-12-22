@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publishAfter } from "@/lib/snapshots";
 import { authorize } from "@/lib/synchub-store";
 import { getIvionStoreRecent, ivionReadPlan, saveIvionScan, saveIvionSite, saveIvionSiteBatch, saveIvionSites, saveIvionUsage } from "@/lib/ivion";
 
@@ -24,8 +25,16 @@ export async function POST(req: Request) {
     if (body.kind === "sites") return NextResponse.json({ ok: true, ...(await saveIvionSites(body.sites)) });
     if (body.kind === "site") return NextResponse.json(await saveIvionSite(body));
     if (body.kind === "site-batch") return NextResponse.json(await saveIvionSiteBatch(body.sites));
-    if (body.kind === "usage") return NextResponse.json(await saveIvionUsage(body));
-    if (body.kind === "scan") return NextResponse.json(await saveIvionScan({ ...body, kind: body.scanKind }));
+    if (body.kind === "usage") {
+      publishAfter("ivion");
+      return NextResponse.json(await saveIvionUsage(body));
+    }
+    if (body.kind === "scan") {
+      // Sites come in batches during a read; the saved results are rebuilt
+      // when it ends (or when SyncHub says it is done, /api/synchub/done).
+      if (body.finishedAt) publishAfter("ivion");
+      return NextResponse.json(await saveIvionScan({ ...body, kind: body.scanKind }));
+    }
     return NextResponse.json({ error: "Unknown kind" }, { status: 400 });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Save failed" }, { status: 500 });

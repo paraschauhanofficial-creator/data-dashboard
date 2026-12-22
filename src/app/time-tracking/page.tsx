@@ -1,6 +1,7 @@
 "use client";
 
 import SubTabs, { TEAMS_TABS } from "@/components/ui/SubTabs";
+import { getSnapshot, useSnapshotUpdates } from "@/lib/use-snapshot";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet, Send } from "lucide-react";
@@ -14,7 +15,6 @@ import Name from "@/components/ui/Name";
 import Card from "@/components/ui/Card";
 import CreateTeamPanel, { TeamJobLine, TeamJobReport, startChannelPlan, startPlan, type PanelPlan } from "./CreateTeamPanel";
 import type { TeamJobView } from "@/lib/teams-create-defaults";
-import { everyWhileVisible } from "@/lib/every-while-visible";
 
 type SheetKey = "pc" | "arch" | "mep" | "dwg" | "pdf" | "qc";
 type SheetView = {
@@ -454,35 +454,35 @@ export default function TimeTrackingPage() {
   // Each project's IVION sites (live or not, what is waiting).
   const [ivion, setIvion] = useState<Record<string, IvSum[]>>({});
 
+  // The saved Time Tracking result and each project's IVION summary, straight
+  // from Supabase; reloaded only when SyncHub updates them (no timers).
   const load = useCallback(async () => {
     try {
-      const res = await authFetch("/api/timetracking");
-      if (!res) {
+      const body = await getSnapshot<Payload>("timetracking", "/api/timetracking");
+      if (!body) {
         router.push("/login");
         return;
       }
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
       setData(body);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load time tracking");
     }
   }, [router]);
-
-  useEffect(() => {
-    load();
-    return everyWhileVisible(load, 0);
-  }, [load]);
-
-  useEffect(() => {
-    const get = async () => {
-      const res = await authFetch("/api/ivion/projects").catch(() => null);
-      if (res && res.ok) setIvion((await res.json()).projects || {});
-    };
-    get();
-    return everyWhileVisible(get, 0);
+  const loadIvion = useCallback(async () => {
+    const d = await getSnapshot<{ projects: Record<string, IvSum[]> }>("ivion-projects", "/api/ivion/projects").catch(() => null);
+    if (d) setIvion(d.projects || {});
   }, []);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      load();
+      loadIvion();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [load, loadIvion]);
+  useSnapshotUpdates(["timetracking"], load);
+  useSnapshotUpdates(["ivion-projects"], loadIvion);
 
   // Links from the Dashboard and the IVION page:
   // ?project=NO shows that project, open; ?status=A,B picks statuses;
@@ -714,6 +714,12 @@ export default function TimeTrackingPage() {
     }
     return null;
   }, []);
+
+  // The last post once, when the page opens (a stopped post shows its reason).
+  useEffect(() => {
+    const t = setTimeout(loadTeamsJob, 0);
+    return () => clearTimeout(t);
+  }, [loadTeamsJob]);
 
   // While a post is on its way, check on it every few seconds.
   const teamsPending = teamsJob?.status === "queued" || teamsJob?.status === "posting";
@@ -1272,6 +1278,19 @@ export default function TimeTrackingPage() {
 
       {!data && !error && <div className="text-sm text-[var(--muted)]">Loading…</div>}
 
+      {/* A Teams report stopped before posting: say why, with Continue / Cancel. */}
+      {teamsJob?.status === "blocked" && !teamsOpen && (
+        <div className="mb-4 max-w-2xl">
+          <TeamsJobStatus
+            job={teamsJob}
+            onAction={async (action) => {
+              await authFetch("/api/teams-post", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => null);
+              await loadTeamsJob();
+            }}
+          />
+        </div>
+      )}
+
       {noData && (
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-sm text-[var(--muted)]">
           <p className="mb-1 font-medium text-[var(--text)]">No time tracking data yet.</p>
@@ -1578,7 +1597,15 @@ export default function TimeTrackingPage() {
           long report is split into numbered posts. SyncHub types it into Teams from your browser, so it appears under your
           name, usually within a few minutes.
         </p>
-        {teamsJob && <TeamsJobStatus job={teamsJob} />}
+        {teamsJob && (
+          <TeamsJobStatus
+            job={teamsJob}
+            onAction={async (action) => {
+              await authFetch("/api/teams-post", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => null);
+              await loadTeamsJob();
+            }}
+          />
+        )}
         {teamsError && (
           <p role="alert" className="mt-3 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-3 py-2 text-sm text-[var(--red)]">
             {teamsError}
@@ -1591,7 +1618,7 @@ export default function TimeTrackingPage() {
 
 type TeamsJobView = {
   id: string;
-  status: "queued" | "posting" | "posted" | "failed";
+  status: "queued" | "posting" | "posted" | "failed" | "blocked";
   createdAt: string;
   finishedAt?: string;
   title: string;
@@ -1604,9 +1631,15 @@ const timeOf = (iso?: string) =>
   iso ? new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
 
 // How the last Teams post went.
-function TeamsJobStatus({ job }: { job: TeamsJobView }) {
+function TeamsJobStatus({ job, onAction }: { job: TeamsJobView; onAction: (a: "continue" | "cancel") => Promise<void> }) {
+  const [acting, setActing] = useState<string | null>(null);
+  const act = async (a: "continue" | "cancel") => {
+    setActing(a);
+    await onAction(a);
+    setActing(null);
+  };
   const tone =
-    job.status === "posted" ? "var(--green)" : job.status === "failed" ? "var(--red)" : "var(--accent)";
+    job.status === "posted" ? "var(--green)" : job.status === "failed" ? "var(--red)" : job.status === "blocked" ? "var(--amber)" : "var(--accent)";
   const text =
     job.status === "queued"
       ? "Waiting for SyncHub to pick it up (the dashboard wakes it straight away)…"
@@ -1614,7 +1647,9 @@ function TeamsJobStatus({ job }: { job: TeamsJobView }) {
         ? `Posting in ${job.channel.channel}…`
         : job.status === "posted"
           ? `Posted in ${job.channel.channel} at ${timeOf(job.finishedAt)}${job.parts && job.parts > 1 ? ` (${job.parts} posts)` : ""}.`
-          : job.result?.error || "Posting failed.";
+          : job.status === "blocked"
+            ? `Nothing was posted: ${job.result?.error || "SyncHub needs you."} Fix it, then press Continue.`
+            : job.result?.error || "Posting failed.";
   return (
     <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm">
       <p className="text-xs text-[var(--muted)]">Last post · {timeOf(job.createdAt)}</p>
@@ -1622,6 +1657,16 @@ function TeamsJobStatus({ job }: { job: TeamsJobView }) {
       <p className="mt-1" style={{ color: tone }}>
         {text}
       </p>
+      {job.status === "blocked" && (
+        <div className="mt-2 flex gap-2">
+          <button type="button" onClick={() => act("continue")} disabled={!!acting} className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-60">
+            {acting === "continue" ? "Sending…" : "Continue"}
+          </button>
+          <button type="button" onClick={() => act("cancel")} disabled={!!acting} className="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted)] hover:text-[var(--text)] disabled:opacity-60">
+            Cancel
+          </button>
+        </div>
+      )}
       {job.status === "posted" && job.result && (
         <>
           {job.result.tagged.length > 0 && (
@@ -1631,8 +1676,8 @@ function TeamsJobStatus({ job }: { job: TeamsJobView }) {
           )}
           {job.result.untagged.length > 0 && (
             <p className="mt-1 text-[var(--muted)]">
-              Not found in the channel, written as plain names:{" "}
-              <span className="text-[var(--amber)]">{job.result.untagged.join(", ")}</span>
+              Not tagged (not found in the @ list), written as plain names:{" "}
+              <span className="text-[var(--amber)]">{job.result.untagged.join(", ")}</span>. Add them to the channel&apos;s team so they are tagged next time.
             </p>
           )}
         </>

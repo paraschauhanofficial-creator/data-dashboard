@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publishAfter } from "@/lib/snapshots";
 import { authorize } from "@/lib/synchub-store";
 import { saveProjects, saveTeams, saveTijori, saveTrackers } from "@/lib/timetracking";
 
@@ -21,6 +22,8 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+  // The pages' saved results are rebuilt once the read's calls are in.
+  publishAfter("tijori");
   try {
     if (body?.kind === "tijori") {
       return NextResponse.json({

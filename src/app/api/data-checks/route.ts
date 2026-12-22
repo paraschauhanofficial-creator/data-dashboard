@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publishAfter } from "@/lib/snapshots";
 import { authorize } from "@/lib/synchub-store";
 import { saveCheck } from "@/lib/data-overview";
 
@@ -11,6 +12,7 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
   try {
     await saveCheck(body, auth.userId || "");
+    publishAfter("drives");
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Could not save" }, { status: 400 });

@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { publishAfter } from "@/lib/snapshots";
+import { buildIvionView } from "@/lib/ivion-view";
 import { wakeSyncHub } from "@/lib/synchub-wake";
 import { authorize } from "@/lib/synchub-store";
 import { buildIvion, requestIvionRefresh, setIvionHandover, setIvionLink } from "@/lib/ivion";
@@ -9,6 +11,8 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  // ?view=1: the IVION page's view (the same as its saved result "ivion").
+  if (new URL(req.url).searchParams.get("view")) return NextResponse.json(await buildIvionView());
   return NextResponse.json(await buildIvion());
 }
 
@@ -27,10 +31,12 @@ export async function POST(req: Request) {
   if (b.action === "link" && typeof b.site === "string") {
     const no = typeof b.no === "string" && b.no.trim() ? b.no.trim().slice(0, 20) : null;
     await setIvionLink(b.site.slice(0, 200), no);
+    publishAfter("ivion");
     return NextResponse.json({ ok: true });
   }
   if (b.action === "handover" && typeof b.site === "string" && (b.field === "cropped" || b.field === "cerqa" || b.field === "nas")) {
     await setIvionHandover(b.site.slice(0, 200), b.field, !!b.on);
+    publishAfter("ivion");
     return NextResponse.json({ ok: true });
   }
   if (b.action === "refresh") {

@@ -14,11 +14,29 @@ export async function POST(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status || 401 });
 
-  let body: { posts?: Partial<TeamsPost>[] };
+  let body: { posts?: Partial<TeamsPost>[]; action?: string };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  // A blocked post: Continue (SyncHub tries again) or Cancel.
+  if (body.action === "continue" || body.action === "cancel") {
+    const cur = await getJob();
+    if (!cur || cur.status !== "blocked") return NextResponse.json({ error: "No post is waiting for you." }, { status: 409 });
+    if (body.action === "continue") {
+      cur.status = "queued";
+      cur.createdAt = new Date().toISOString();
+      cur.result = undefined;
+      await saveJob(cur);
+      await wakeSyncHub("teams-post");
+    } else {
+      cur.status = "failed";
+      cur.finishedAt = new Date().toISOString();
+      cur.result = { tagged: [], untagged: [], error: "Cancelled" };
+      await saveJob(cur);
+    }
+    return NextResponse.json({ ok: true, status: cur.status });
   }
   const posts: TeamsPost[] = (Array.isArray(body.posts) ? body.posts : []).slice(0, 12).map((p) => ({
     title: str(p?.title, 200),

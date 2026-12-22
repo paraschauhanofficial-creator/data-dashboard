@@ -114,6 +114,8 @@ export async function buildPipeline(maxAgeMs = 30_000): Promise<PipelineData> {
 
 // For the bell: deliveries overdue or at risk (built at most every 10 minutes).
 export async function deliveryRisks(): Promise<PipelineItem[]> {
-  const data = await buildPipeline(10 * 60_000);
+  // The saved Pipeline result when there is one (no rebuilding for the bell).
+  const { readSnapshot } = await import("@/lib/snapshots");
+  const data = (await readSnapshot<PipelineData>("pipeline")) || (await buildPipeline(10 * 60_000));
   return data.items.filter((i) => i.risk && i.risk.level !== "ok" && (i.daysLeft ?? 99) >= -30 && (i.daysLeft ?? 99) <= 14);
 }

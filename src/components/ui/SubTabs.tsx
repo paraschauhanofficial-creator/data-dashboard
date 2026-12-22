@@ -47,6 +47,7 @@ export default function SubTabs({ tabs, active, onPick, label }: { tabs: SubTab[
 
 // Oversight: the To-do sections and the Pipeline, in one row.
 export const OVERSIGHT_TABS: SubTab[] = [
+  { id: "board", label: "Board", href: "/board" },
   { id: "list", label: "List", href: "/todo" },
   { id: "pipeline", label: "Pipeline", href: "/pipeline" },
   { id: "checks", label: "Project checks", href: "/todo?tab=checks" },

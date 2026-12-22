@@ -51,11 +51,12 @@ export async function GET(req: Request) {
 
   if (auth.via === "extension" && new URL(req.url).searchParams.get("claim")) {
     if (changed) await saveMomStore(s);
-    if (!s.settings.enabled || !due) return NextResponse.json({ job: null });
+    // "why" tells SyncHub whether to stop for the day ("done") or try later.
+    if (!s.settings.enabled || !due) return NextResponse.json({ job: null, why: "notDue" });
     const day: MomDay = s.days[due] || emptyDay(due);
-    if (["shared", "skipped", "manual", "missed"].includes(day.status)) return NextResponse.json({ job: null });
-    if (day.status === "failed" && !day.runRequested) return NextResponse.json({ job: null });
-    if (day.claimedAt && now - Date.parse(day.claimedAt) < CLAIM_MS && day.status === "working") return NextResponse.json({ job: null });
+    if (["shared", "skipped", "manual", "missed"].includes(day.status)) return NextResponse.json({ job: null, why: "done" });
+    if (day.status === "failed" && !day.runRequested) return NextResponse.json({ job: null, why: "failed" });
+    if (day.claimedAt && now - Date.parse(day.claimedAt) < CLAIM_MS && day.status === "working") return NextResponse.json({ job: null, why: "busy" });
     const resume = day.status === "built" || (day.fileId && day.orgUrl) ? { fileId: day.fileId, webUrl: day.webUrl } : null;
     day.claimedAt = new Date(now).toISOString();
     if (day.status !== "built") day.status = "working";

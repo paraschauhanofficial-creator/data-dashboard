@@ -1,12 +1,11 @@
 "use client";
 
-import { authFetch } from "@/lib/auth-fetch";
+import { useSnapshot } from "@/lib/use-snapshot";
 import { Overview, type Summary } from "@/components/dashboard/Overview";
 import { PageShell, PageLoading } from "@/components/ui/Page";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useRouter } from "next/navigation";
-import { everyWhileVisible } from "@/lib/every-while-visible";
 
 // The Dashboard: one summary of Tijori, Teams and IVION. Every number links to
 // the page (and filter) that shows the projects behind it. Projects come from
@@ -14,7 +13,8 @@ import { everyWhileVisible } from "@/lib/every-while-visible";
 export default function Home() {
   const router = useRouter();
   const [authLoading, setAuthLoading] = useState(true);
-  const [sum, setSum] = useState<Summary | null>(null);
+  // The saved summary, straight from Supabase; updated live (lib/use-snapshot.ts).
+  const { data: sum } = useSnapshot<Summary>("dashboard", "/api/dashboard");
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
@@ -22,21 +22,6 @@ export default function Home() {
       else setAuthLoading(false);
     });
   }, [router]);
-
-  // Loaded when the page opens or is shown again.
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      const res = await authFetch("/api/dashboard").catch(() => null);
-      if (res && res.ok && alive) setSum(await res.json());
-    };
-    load();
-    const stop = everyWhileVisible(load, 0);
-    return () => {
-      alive = false;
-      stop();
-    };
-  }, []);
 
   if (authLoading) return <PageLoading />;
 

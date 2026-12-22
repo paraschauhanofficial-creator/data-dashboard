@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publishAfter } from "@/lib/snapshots";
 import { adminSupabase, getSettings, saveStatus } from "@/lib/synchub-store";
 
 export const dynamic = "force-dynamic";
@@ -140,5 +141,6 @@ export async function POST(req: Request) {
     });
   } catch {}
 
+  publishAfter("tijori");
   return NextResponse.json(result);
 }

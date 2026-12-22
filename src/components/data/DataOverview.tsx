@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getSnapshot, useSnapshotUpdates } from "@/lib/use-snapshot";
 import Link from "next/link";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import Pill from "@/components/ui/Pill";
 import { Panel, EmptyState } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
-import { everyWhileVisible } from "@/lib/every-while-visible";
 import SortSelect from "@/components/ui/SortSelect";
 import { compareNo, dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import { lastDriveScan } from "@/lib/drive-scan";
@@ -58,10 +58,8 @@ export default function DataOverview() {
 
   const load = useCallback(async () => {
     try {
-      const res = await authFetch("/api/data-overview");
-      if (!res) return;
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || `Error ${res.status}`);
+      const d = await getSnapshot<Data>("data", "/api/data-overview");
+      if (!d) return;
       setData(d);
       setError(null);
     } catch (e) {
@@ -70,12 +68,10 @@ export default function DataOverview() {
   }, []);
   useEffect(() => {
     const t = setTimeout(() => void load(), 0);
-    const stop = everyWhileVisible(load, 0);
-    return () => {
-      clearTimeout(t);
-      stop();
-    };
+    return () => clearTimeout(t);
   }, [load]);
+  // Reloaded when its saved result is updated (no timers).
+  useSnapshotUpdates(["data"], load);
 
   // This browser has the drives: read them again if the last read is older
   // than 30 minutes (names and dates only), then show the new result.

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { authFetch } from "@/lib/auth-fetch";
+import { subscribeUpdates } from "@/lib/use-snapshot";
 
 type SourceState = "in" | "out" | "unknown" | "off";
 
@@ -62,6 +63,7 @@ function askLocal(ms = 700): Promise<LocalStatus | null> {
   });
 }
 let local = false;
+let offUpdates: (() => void) | null = null;
 async function ask() {
   clearTimeout(timer);
   if (document.visibilityState !== "visible" || asking) return;
@@ -92,7 +94,8 @@ async function ask() {
   } finally {
     asking = false;
   }
-  if (listeners.size) timer = setTimeout(ask, shared.presence.syncing ? 30_000 : 120_000);
+  // From the server: no timer. The page is told when SyncHub checks in
+  // (Supabase Realtime), and asks again when the tab is shown.
 }
 function onShow() {
   if (document.visibilityState === "visible" && Date.now() - lastAsk > (local ? 5_000 : 60_000)) ask();
@@ -106,6 +109,7 @@ export function useSyncHubPresence() {
     if (listeners.size === 1) {
       document.addEventListener("visibilitychange", onShow);
       window.addEventListener("focus", onShow);
+      offUpdates = subscribeUpdates((names) => names.includes("presence") && !local && ask());
     }
     if (Date.now() - lastAsk > 60_000) ask();
     else setTimeout(() => setState(shared), 0);
@@ -115,6 +119,8 @@ export function useSyncHubPresence() {
         clearTimeout(timer);
         document.removeEventListener("visibilitychange", onShow);
         window.removeEventListener("focus", onShow);
+        offUpdates?.();
+        offUpdates = null;
       }
     };
   }, []);
