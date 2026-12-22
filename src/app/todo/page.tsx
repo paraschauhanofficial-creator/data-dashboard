@@ -148,6 +148,7 @@ function TodoInner() {
   }, [data]);
 
   const tabs = [
+    { id: "board", label: "Board", href: "/board" },
     { id: "list", label: "List" },
     { id: "pipeline", label: "Pipeline", href: "/pipeline" },
     { id: "checks", label: "Project checks", count: counts?.checks ?? null },
