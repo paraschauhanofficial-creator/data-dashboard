@@ -61,7 +61,7 @@ export function useNotifications() {
   useEffect(() => {
     setSeenAt(readSeen());
     poll();
-    const stop = everyWhileVisible(poll, 120_000);
+    const stop = everyWhileVisible(poll, 0);
     window.addEventListener("focus", poll);
     return () => {
       stop();

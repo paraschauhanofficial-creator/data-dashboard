@@ -753,7 +753,8 @@ export default function TimeTrackingPage() {
   useEffect(() => {
     const first = setTimeout(loadTeamJobs, 0);
     // Only while the page is on screen; it catches up when shown again.
-    const t = setInterval(() => document.visibilityState === "visible" && loadTeamJobs(), teamJobsActive ? 10_000 : 120_000);
+    // Every 10 seconds only while a request is running; otherwise no timer.
+    const t = teamJobsActive ? setInterval(() => document.visibilityState === "visible" && loadTeamJobs(), 10_000) : undefined;
     const onShow = () => document.visibilityState === "visible" && loadTeamJobs();
     document.addEventListener("visibilitychange", onShow);
     return () => {

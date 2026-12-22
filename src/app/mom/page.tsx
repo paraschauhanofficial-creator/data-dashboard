@@ -183,7 +183,7 @@ export default function MomPage() {
 
   useEffect(() => {
     load();
-    return everyWhileVisible(load, 120_000);
+    return everyWhileVisible(load, 0);
   }, [load]);
 
   const act = async (body: object) => {

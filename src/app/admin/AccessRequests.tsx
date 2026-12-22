@@ -41,7 +41,7 @@ export default function AccessRequests({ onCreated }: { onCreated: () => void })
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const stop = everyWhileVisible(load, 120_000);
+    const stop = everyWhileVisible(load, 0);
     return () => {
       clearTimeout(first);
       stop();
