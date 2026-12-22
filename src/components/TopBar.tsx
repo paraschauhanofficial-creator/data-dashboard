@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck, Loader2, X } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
+import AppUpdate from "@/components/AppUpdate";
 import SearchBox from "@/components/SearchBox";
 import { startPush } from "@/lib/native-app";
 import { useSyncHubPresence } from "@/components/SyncHubStatus";
@@ -103,6 +104,7 @@ export default function TopBar() {
           </div>
         </div>
         <Tabs className="flex px-4 pb-2 md:px-8 lg:hidden" />
+        <AppUpdate />
       </div>
       <Toasts toasts={n.toasts} dismiss={n.dismiss} />
     </>

@@ -6,6 +6,7 @@
 # Needs these repository secrets (Settings -> Secrets and variables -> Actions):
 #   ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS   (npm run keystore)
 #   GOOGLE_SERVICES_JSON_B64   optional: Firebase app config, turns on push notifications
+#   TIJORI_IMPORT_SECRET       optional: same value as on Vercel; lets the app offer each new build
 name: Android app
 
 on:
@@ -104,9 +105,34 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12" android/app/google-services.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: BIMstream-1.0.${{ github.run_number }}
           path: android-app/out/*.apk
           retention-days: 30
           if-no-files-found: error
+
+      # Sends the APK to the dashboard, so the app shows "App update ready".
+      # Uses the same import secret as SyncHub (repository secret TIJORI_IMPORT_SECRET).
+      # Waits for Vercel to finish deploying the same push, if it has not yet.
+      - name: Offer the update in the app
+        env:
+          SECRET: ${{ secrets.TIJORI_IMPORT_SECRET }}
+          URL: https://data-dashboard-henna-chi.vercel.app/api/app/release
+        run: |
+          if [ -z "$SECRET" ]; then
+            echo "::warning::No TIJORI_IMPORT_SECRET secret: the app won't show this update. Download it from Artifacts instead."
+            exit 0
+          fi
+          for i in 1 2 3 4 5 6; do
+            CODE=$(curl -s -o out/release.txt -w "%{http_code}" -X POST "$URL" \
+              -H "x-import-secret: $SECRET" \
+              -H "x-version-code: ${{ github.run_number }}" \
+              -H "x-version-name: 1.0.${{ github.run_number }}" \
+              -H "content-type: application/vnd.android.package-archive" \
+              --data-binary @out/BIMstream-1.0.${{ github.run_number }}.apk)
+            if [ "$CODE" = "200" ]; then echo "The app will offer 1.0.${{ github.run_number }}."; exit 0; fi
+            echo "Dashboard answered $CODE, trying again in 60 s"
+            sleep 60
+          done
+          echo "::warning::Could not send the APK to the dashboard; the app won't show this update."
