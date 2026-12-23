@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { getPause } from "@/lib/synchub-pause";
+import { supabaseUsage } from "@/lib/supabase-usage";
 import { authorize, getPresence, readJson } from "@/lib/synchub-store";
 import { ALL_SNAPSHOTS, getIndex, lastErrors, rebuild } from "@/lib/snapshots";
 import { getUsage, istDay, SYNC_DAILY_LIMIT, CPU_DAILY_WARN_MS, flushUsage } from "@/lib/usage-meter";
@@ -14,7 +16,14 @@ export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
   await flushUsage();
-  const [index, usage, presence, jobs] = await Promise.all([getIndex(), getUsage(), getPresence(), readJson<Record<string, unknown>>("synchub-jobs.json", {})]);
+  const [index, usage, presence, jobs, paused, supabase] = await Promise.all([
+    getIndex(),
+    getUsage(),
+    getPresence(),
+    readJson<Record<string, unknown>>("synchub-jobs.json", {}),
+    getPause(),
+    supabaseUsage(),
+  ]);
   const today = istDay();
   const month = today.slice(0, 7);
   const monthDays = Object.entries(usage.days || {}).filter(([d]) => d.startsWith(month));
@@ -29,6 +38,8 @@ export async function GET(req: Request) {
     limits: { syncDaily: SYNC_DAILY_LIMIT, cpuDailyWarnMs: CPU_DAILY_WARN_MS, cpuMonthMs: 4 * 3600_000, egressMonthKB: 5 * 1024 * 1024 },
     presence,
     jobs,
+    paused,
+    supabase,
   });
 }
 

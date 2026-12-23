@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getPause } from "@/lib/synchub-pause";
 import { announce } from "@/lib/snapshots";
 import { authorize, readJson, writeJson, savePresence, type SourceState } from "@/lib/synchub-store";
 import { slowMode } from "@/lib/usage-meter";
@@ -84,6 +85,10 @@ export async function POST(req: Request) {
 
   // Open pages update SyncHub's status when told (no polling).
   await announce(["presence"]);
+
+  // Paused from the SyncHub page: SyncHub only learns that, and does nothing.
+  const paused = await getPause().catch(() => null);
+  if (paused) return NextResponse.json({ ok: true, paused });
 
   // New overdue / at-risk deliveries to the Android app (every 10 minutes at most).
   await checkPushAlerts();

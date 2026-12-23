@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { gunzipSync, gzipSync } from "zlib";
+import { createHash } from "crypto";
 import { adminSupabase, holdReads, readJson, writeJson } from "@/lib/synchub-store";
 import { countSnapshot, flushUsage } from "@/lib/usage-meter";
 
@@ -36,7 +37,7 @@ export const UPDATES_CHANNEL = "bs-updates";
 export const lastErrors: Record<string, string> = {};
 const BUCKET = "synchub";
 const INDEX = "snap/index.json";
-export type SnapIndex = Record<string, { v: string; at: string; kb: number }>;
+export type SnapIndex = Record<string, { v: string; at: string; kb: number; h?: string }>;
 
 // Imported lazily: each builder pulls in its own stores.
 async function build(name: SnapName): Promise<unknown> {
@@ -73,6 +74,13 @@ async function build(name: SnapName): Promise<unknown> {
     case "projects":
       return (await import("@/lib/projects-view")).buildProjects();
   }
+}
+
+// What a result says, leaving out when it was worked out.
+const VOLATILE = new Set(["now", "updatedAt", "generatedAt"]);
+function contentHash(data: unknown): string {
+  const json = JSON.stringify(data, (k, v) => (VOLATILE.has(k) ? undefined : v));
+  return createHash("sha1").update(json).digest("hex");
 }
 
 async function save(name: SnapName, data: unknown): Promise<{ v: string; kb: number }> {
@@ -117,10 +125,14 @@ async function rebuildInner(names: SnapName[]): Promise<SnapIndex> {
   const one = async (name: SnapName) => {
     try {
       const data = await build(name);
-      const r = await save(name, data);
       // Later results in this rebuild (the board, projects) read this one fresh.
       serverCopies.set(name, { at: Date.now(), data });
-      index[name] = { v: r.v, at: new Date().toISOString(), kb: r.kb };
+      // Unchanged (apart from its time stamp): not saved again, and pages are
+      // not told, so no device downloads it again.
+      const h = contentHash(data);
+      if (index[name]?.h === h) return;
+      const r = await save(name, data);
+      index[name] = { v: r.v, at: new Date().toISOString(), kb: r.kb, h };
       done.push(name);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

@@ -18,6 +18,20 @@ type Health = {
   limits: { syncDaily: number; cpuDailyWarnMs: number; cpuMonthMs: number; egressMonthKB: number };
   presence: { lastSeen?: string; version?: string; wake?: boolean; slow?: boolean };
   jobs: Record<string, { at: string; ok: boolean; note?: string }>;
+  paused: { at: string; by: string } | null;
+  supabase: SupabaseUsage | null;
+};
+type SbMeter = { total: number; days: { day: string; q: number }[]; breakdown: { key: string; q: number }[] };
+type SupabaseUsage = {
+  ok: boolean;
+  error?: string;
+  from: string;
+  to: string;
+  cycle: boolean;
+  egress?: SbMeter;
+  logs?: SbMeter;
+  storage?: SbMeter;
+  limits: { egressBytes: number; logsBytes: number; storageBytes: number };
 };
 
 // SyncHub's schedule (India time). Shown here; SyncHub keeps its own copy.
@@ -78,6 +92,8 @@ const ago = (iso?: string) => {
 };
 const mins = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${(ms / 60_000).toFixed(1)} min`);
 const mb = (kb: number) => (kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`);
+const gb = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`);
+const dayLabel = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
 function Meter({ label, used, total, text, warn = 0.6, bad = 0.85 }: { label: string; used: number; total: number; text: string; warn?: number; bad?: number }) {
   const f = total ? Math.min(1, used / total) : 0;
@@ -100,6 +116,9 @@ export default function SyncHubHealth() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
+  const [pauseAsk, setPauseAsk] = useState(false);
+  const [pausing, setPausing] = useState(false);
+
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -114,6 +133,15 @@ export default function SyncHubHealth() {
     const t = setTimeout(() => void load(), 0);
     return () => clearTimeout(t);
   }, [load]);
+
+  const setPaused = async (paused: boolean) => {
+    setPausing(true);
+    setPauseAsk(false);
+    const res = await authFetch("/api/synchub/pause", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paused }) }).catch(() => null);
+    setPausing(false);
+    if (res?.ok) load();
+    else setErr(paused ? "Could not pause SyncHub." : "Could not resume SyncHub.");
+  };
 
   const rebuildAll = async () => {
     setRebuilding(true);
@@ -131,9 +159,11 @@ export default function SyncHubHealth() {
   const m = h?.month;
   // Month estimate: this month's average day so far × 30 (measured since the meter started).
   const monthCpu = m ? (m.cpuMs / Math.max(1, m.days)) * 30 : 0;
-  // Supabase egress: what the server read, plus pages downloading changed results
-  // (estimated as 3 devices per saved result written).
-  const monthEgressKB = m ? ((m.readKB + m.snapKB * 3) / Math.max(1, m.days)) * 30 : 0;
+  // Supabase egress, an upper bound: what the server downloaded (counted
+  // before Supabase's own compression on the wire, so the real figure is
+  // lower). Pages' downloads of changed saved results are small and not
+  // counted. Supabase's Usage page has the billed figure.
+  const monthEgressKB = m ? (m.readKB / Math.max(0.25, m.days)) * 30 : 0;
 
   return (
     <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
@@ -142,22 +172,49 @@ export default function SyncHubHealth() {
           <h2 className="text-sm font-semibold">Health and usage</h2>
           <p className="mt-0.5 text-xs text-[var(--muted)]">Vercel and Supabase use, SyncHub&apos;s schedule and the pages&apos; saved results.</p>
         </div>
-        <Button onClick={load} disabled={busy}>
-          <RefreshCw size={14} className={busy ? "animate-spin motion-reduce:animate-none" : ""} />
-          Check now
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {h &&
+            (h.paused ? (
+              <Button variant="primary" onClick={() => setPaused(false)} disabled={pausing}>
+                {pausing ? "Resuming…" : "Resume SyncHub"}
+              </Button>
+            ) : pauseAsk ? (
+              <>
+                <Button onClick={() => setPaused(true)} disabled={pausing}>
+                  {pausing ? "Pausing…" : "Yes, pause everywhere"}
+                </Button>
+                <Button onClick={() => setPauseAsk(false)}>Cancel</Button>
+              </>
+            ) : (
+              <Button onClick={() => setPauseAsk(true)}>Pause SyncHub</Button>
+            ))}
+          <Button onClick={load} disabled={busy}>
+            <RefreshCw size={14} className={busy ? "animate-spin motion-reduce:animate-none" : ""} />
+            Check now
+          </Button>
+        </div>
       </div>
+      {pauseAsk && <p className="mt-2 text-sm text-[var(--amber)]">Pausing stops every SyncHub (every profile and computer): no reads, Teams posts, team creation or MOM until you resume it here. A run already in progress finishes first.</p>}
       {err && <p className="mt-3 text-sm text-[var(--red)]">{err}</p>}
       {h && (
         <>
+          {h.paused && (
+            <p className="mt-4 rounded-lg border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-3 py-2 text-sm">
+              SyncHub is paused everywhere, since {new Date(h.paused.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })} by {h.paused.by}. Nothing is read or posted until you resume it.
+            </p>
+          )}
+
+          {/* Supabase's own figures for the whole organisation */}
+          <SupabaseBlock s={h.supabase} />
+
           {/* Budget */}
           <div className="mt-5 grid gap-5 md:grid-cols-2">
             <div className="space-y-3">
               <Meter label="Vercel CPU, this month (estimate)" used={monthCpu} total={h.limits.cpuMonthMs} text={`${mins(monthCpu)} of ${mins(h.limits.cpuMonthMs)}`} />
               <Meter label="Vercel CPU, today" used={t?.cpuMs || 0} total={h.limits.cpuDailyWarnMs} text={mins(t?.cpuMs || 0)} />
-              <Meter label="Supabase egress from now on, per month (estimate)" used={monthEgressKB} total={h.limits.egressMonthKB} text={`${mb(monthEgressKB)} of 5 GB`} />
+              <Meter label="Supabase reads at today's pace, per month (upper bound)" used={monthEgressKB} total={h.limits.egressMonthKB} text={`${mb(monthEgressKB)} of 5 GB`} />
               <p className="text-xs text-[var(--faint)]">
-                Estimates from {h.month.days < 1 ? `the last ${Math.round(h.month.days * 24)} hours` : `${h.month.days.toFixed(1)} days`} of use; they settle after a few days. Supabase&apos;s own Usage page has the exact figures.
+                Projected from {h.month.days < 1 ? `the last ${Math.round(h.month.days * 24)} hours` : `${h.month.days.toFixed(1)} days`} of use, counted before Supabase compresses the data, so the real egress is lower. Supabase&apos;s Usage page has the billed figure.
               </p>
             </div>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
@@ -261,6 +318,49 @@ export default function SyncHubHealth() {
             </ul>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+// Supabase's billed usage (the whole organisation, every project in it).
+function SupabaseBlock({ s }: { s: SupabaseUsage | null }) {
+  if (!s)
+    return (
+      <p className="mt-4 text-xs text-[var(--faint)]">
+        Supabase&apos;s own usage figures appear here once SUPABASE_USAGE_TOKEN and SUPABASE_ORG_SLUG are set on Vercel (a read-only usage token).
+      </p>
+    );
+  if (!s.ok) return <p className="mt-4 text-xs text-[var(--red)]">Supabase usage: {s.error}</p>;
+  const period = s.cycle ? `since ${dayLabel(s.from.slice(0, 10))} (this billing cycle)` : "last 30 days";
+  const days = (s.egress?.days || []).slice(-14);
+  const top = Math.max(1, ...days.map((d) => d.q));
+  return (
+    <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
+      <p className="text-xs text-[var(--muted)]">Supabase, whole organisation, {period}: the billed figures</p>
+      <div className="mt-2 grid gap-3 md:grid-cols-3">
+        {s.egress && <Meter label="Egress" used={s.egress.total} total={s.limits.egressBytes} text={`${gb(s.egress.total)} of 5 GB`} />}
+        {s.logs && <Meter label="Log ingestion" used={s.logs.total} total={s.limits.logsBytes} text={`${gb(s.logs.total)} of 1 GB`} warn={0.6} bad={1} />}
+        {s.storage && <Meter label="File storage" used={s.storage.total} total={s.limits.storageBytes} text={`${gb(s.storage.total)} of 1 GB`} />}
+      </div>
+      {days.length > 0 && (
+        <div className="mt-3">
+          <p className="text-[11px] text-[var(--faint)]">Egress per day</p>
+          <div className="mt-1 flex h-14 items-end gap-1" role="img" aria-label="Supabase egress per day">
+            {days.map((d) => (
+              <span key={d.day} title={`${dayLabel(d.day)}: ${gb(d.q)}`} className="flex-1 rounded-t bg-[var(--accent)]/70" style={{ height: `${Math.max(3, (d.q / top) * 100)}%` }} />
+            ))}
+          </div>
+          <div className="mt-0.5 flex justify-between text-[10px] text-[var(--faint)]">
+            <span>{dayLabel(days[0].day)}</span>
+            <span>{dayLabel(days[days.length - 1].day)}</span>
+          </div>
+        </div>
+      )}
+      {s.egress && s.egress.breakdown.length > 0 && (
+        <p className="mt-2 text-[11px] text-[var(--muted)]">
+          By service: {s.egress.breakdown.sort((a, b) => b.q - a.q).map((b) => `${b.key} ${gb(b.q)}`).join(" · ")}
+        </p>
       )}
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import SubTabs, { TEAMS_TABS } from "@/components/ui/SubTabs";
-import { getSnapshot, useSnapshotUpdates } from "@/lib/use-snapshot";
+import { getSnapshot, subscribeUpdates, useSnapshotUpdates } from "@/lib/use-snapshot";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronRight, ExternalLink, FileSpreadsheet, Send } from "lucide-react";
@@ -13,7 +13,7 @@ import { PageShell } from "@/components/ui/Page";
 import { Chip, ChipRow, SearchBox, fieldClass } from "@/components/ui/Controls";
 import Name from "@/components/ui/Name";
 import Card from "@/components/ui/Card";
-import CreateTeamPanel, { TeamJobLine, TeamJobReport, startChannelPlan, startPlan, type PanelPlan } from "./CreateTeamPanel";
+import CreateTeamPanel, { ManualStart, TeamJobLine, TeamJobReport, startChannelPlan, startPlan, type PanelPlan } from "./CreateTeamPanel";
 import type { TeamJobView } from "@/lib/teams-create-defaults";
 
 type SheetKey = "pc" | "arch" | "mep" | "dwg" | "pdf" | "qc";
@@ -447,6 +447,11 @@ export default function TimeTrackingPage() {
   // "Create team": which project's panel is open, the plans being edited
   // (kept here so edits survive the page's refreshes), and the requests.
   const [createFor, setCreateFor] = useState<string | null>(null);
+  // Made by hand: "Create team" / "Add channel" at the top (any team), and
+  // "Add channel" on a linked team. ask: the small form for the name first.
+  const [manualAsk, setManualAsk] = useState<{ kind: "team" | "channel"; p?: ProjectView } | null>(null);
+  const [manualPlan, setManualPlan] = useState<PanelPlan | null>(null);
+  const [manualConfirm, setManualConfirm] = useState(false);
   const [teamPlans, setTeamPlans] = useState<Record<string, PanelPlan>>({});
   const [teamConfirm, setTeamConfirm] = useState<string | null>(null);
   const [teamJobs, setTeamJobs] = useState<(TeamJobView & { log?: string[] })[]>([]);
@@ -726,10 +731,14 @@ export default function TimeTrackingPage() {
   useEffect(() => {
     if (!teamsOpen && !teamsPending) return;
     const first = setTimeout(loadTeamsJob, 0);
-    const t = teamsPending ? setInterval(() => document.visibilityState === "visible" && loadTeamsJob(), 8000) : undefined;
+    // Told when SyncHub reports (Supabase Realtime); a slow check every
+    // 2 minutes only in case that message is missed.
+    const off = subscribeUpdates((n) => n.includes("teams-jobs") && loadTeamsJob());
+    const t = teamsPending ? setInterval(() => document.visibilityState === "visible" && loadTeamsJob(), 120_000) : undefined;
     return () => {
       clearTimeout(first);
       clearInterval(t);
+      off();
     };
   }, [teamsOpen, teamsPending, loadTeamsJob]);
 
@@ -769,14 +778,17 @@ export default function TimeTrackingPage() {
   const teamJobsActive = teamJobs.some((j) => !["done", "failed"].includes(j.status));
   useEffect(() => {
     const first = setTimeout(loadTeamJobs, 0);
-    // Only while the page is on screen; it catches up when shown again.
-    // Every 10 seconds only while a request is running; otherwise no timer.
-    const t = teamJobsActive ? setInterval(() => document.visibilityState === "visible" && loadTeamJobs(), 10_000) : undefined;
+    // Told when SyncHub reports a step (Supabase Realtime). While a request
+    // is open, a slow check every 2 minutes only in case a message is missed;
+    // and when the page is shown again.
+    const off = subscribeUpdates((n) => n.includes("teams-jobs") && loadTeamJobs());
+    const t = teamJobsActive ? setInterval(() => document.visibilityState === "visible" && loadTeamJobs(), 120_000) : undefined;
     const onShow = () => document.visibilityState === "visible" && loadTeamJobs();
     document.addEventListener("visibilitychange", onShow);
     return () => {
       clearTimeout(first);
       clearInterval(t);
+      off();
       document.removeEventListener("visibilitychange", onShow);
     };
   }, [loadTeamJobs, teamJobsActive]);
@@ -825,6 +837,23 @@ export default function TimeTrackingPage() {
               Add channel
             </button>
           )}
+          {job && <TeamJobLine job={job} />}
+        </div>
+      );
+    }
+    if (p.teamState === "active" && p.teamName && !busy) {
+      return (
+        <div className={box}>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setManualAsk({ kind: "channel", p });
+            }}
+            title={`Add a channel by hand in ${p.teamName}`}
+            className="rounded-md border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)] hover:border-[var(--accent)]/50 hover:text-[var(--accent)]"
+          >
+            Add channel
+          </button>
           {job && <TeamJobLine job={job} />}
         </div>
       );
@@ -1243,6 +1272,8 @@ export default function TimeTrackingPage() {
       action={
         data && projects.length > 0 ? (
           <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setManualAsk({ kind: "team" })}>Create team</Button>
+            <Button onClick={() => setManualAsk({ kind: "channel" })}>Add channel</Button>
             <Button onClick={() => { setTeamsError(null); setTeamsOpen(true); }}>
               <Send size={16} />
               Share report on Teams
@@ -1264,6 +1295,48 @@ export default function TimeTrackingPage() {
     >
       <SubTabs tabs={TEAMS_TABS} active="time-tracking" label="Teams" />
       <SyncProgressBar />
+
+      {/* A team or channel made by hand: reviewed here before SyncHub makes it. */}
+      {manualPlan && (
+        <div className="mb-4">
+          <CreateTeamPanel
+            layout={typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches ? "desktop" : "mobile"}
+            plan={manualPlan}
+            onPlan={setManualPlan}
+            subsCount={0}
+            confirm={manualConfirm}
+            onConfirm={setManualConfirm}
+            onClose={() => {
+              setManualPlan(null);
+              setManualConfirm(false);
+            }}
+            onQueued={(j) => {
+              setTeamJobs((list) => [...list, j]);
+              setManualPlan(null);
+              setManualConfirm(false);
+              loadTeamJobs();
+            }}
+          />
+        </div>
+      )}
+      {manualAsk && (
+        <ManualStart
+          ask={manualAsk}
+          onClose={() => setManualAsk(null)}
+          onStart={(plan) => {
+            setManualAsk(null);
+            setManualConfirm(false);
+            setManualPlan(plan);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
+      )}
+      {/* Requests made by hand (not under a Tijori project) and how they went. */}
+      {teamJobs.filter((j) => j.no.startsWith("manual-") || (!projects.some((x) => x.no === j.no) && !["done", "failed"].includes(j.status))).slice(-3).map((j) => (
+        <div key={j.id} className="mb-3 max-w-3xl rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3">
+          <TeamJobReport job={j} />
+        </div>
+      ))}
 
       {error && !data && (
         <div className="mb-4 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-4 py-3 text-sm text-[var(--red)]">

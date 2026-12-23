@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { publishAfter } from "@/lib/snapshots";
+import { announce, publishAfter } from "@/lib/snapshots";
 import { authorize } from "@/lib/synchub-store";
 import { getJob, saveJob } from "@/lib/teams-post-store";
 import { notify } from "@/lib/notifications";
@@ -40,5 +40,6 @@ export async function POST(req: Request) {
         : { kind: "teams-post", level: "error", title: "Time Tracker report could not be posted", body: job.result.error, href: "/time-tracking", key: `tp-${job.id}` },
   ]);
   publishAfter("teams");
+  await announce(["teams-jobs"]);
   return NextResponse.json({ ok: true });
 }

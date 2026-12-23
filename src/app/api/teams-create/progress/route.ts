@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { announce } from "@/lib/snapshots";
 import { authorize } from "@/lib/synchub-store";
 import { getJobs, saveJobs } from "@/lib/teams-create-store";
 import { notify } from "@/lib/notifications";
@@ -22,5 +23,7 @@ export async function POST(req: Request) {
   await saveJobs(jobs);
   if (typeof b.step === "string" && /could not start/i.test(b.step))
     await notify([{ kind: "teams-create", level: "warning", title: `Team creation can't start: ${job.teamName}`, body: b.step.slice(0, 300), href: "/time-tracking", key: `tc-start-${job.id}` }]);
+  // Open pages update the request at once (no polling).
+  await announce(["teams-jobs"]);
   return NextResponse.json({ ok: true });
 }

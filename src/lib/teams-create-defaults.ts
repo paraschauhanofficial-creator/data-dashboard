@@ -271,3 +271,62 @@ export type TeamJobView = {
     error?: string;
   };
 };
+
+// ---------------------------------------------------------------------------
+// Made by hand (the project is not in Tijori yet, or Tijori is behind).
+
+// The project number in a team name: "P-803-Gensler- …" → "803", "P-769-21 …" → "769-21".
+export function noFromTeamName(teamName: string): string | null {
+  const m = /^\s*P\s*-?\s*(\d{3,4}(?:-\d{1,3}(?=\s*-|\s*$))?)/i.exec(teamName || "");
+  return m ? m[1] : null;
+}
+
+// A new team by name: the usual team members and the usual channels
+// (Managers, Modeling and QC, Field Team off), as SyncHub always does. When
+// the project reaches Tijori, the team is linked by the P-number in its name.
+export function manualTeamPlan(teamName: string): TeamPlan {
+  const name = noEndDot(teamName.trim());
+  const no = noFromTeamName(name) || `manual-${Date.now().toString(36)}`;
+  const plan = defaultPlan({ no, team: {} }, []);
+  return { ...plan, no, teamName: name, channels: plan.channels.map((c) => (c.key === "modeling" && !noFromTeamName(name) ? { ...c, tracker: undefined } : c)) };
+}
+
+// One channel added by hand to a team that exists. Its people follow the
+// kind of channel: "managers" (Managers list, plus the project's PM, Arch and
+// MEP managers) or "modeling" (Modeling and QC list, plus Arch, MEP and QC as
+// owners; never the US team). No Time Tracker unless asked for.
+export function manualChannelPlan(o: {
+  teamName: string;
+  channelName: string;
+  type: "managers" | "modeling";
+  no?: string;
+  team?: ProjectPeople;
+}): TeamPlan {
+  const team = o.team || {};
+  const pms = splitNames(team.pm);
+  const arch = splitNames(team.arch);
+  const mep = splitNames(team.mep);
+  const qc = splitNames(team.qc);
+  const members =
+    o.type === "managers"
+      ? mergePeople([
+          ...MANAGERS_DEFAULTS,
+          ...tagged(pms, "member", "Tijori project manager (US)"),
+          ...tagged(arch, "member", "Tijori Arch manager"),
+          ...tagged(mep, "member", "Tijori MEP manager"),
+        ])
+      : mergePeople([
+          ...MODELING_DEFAULTS,
+          ...tagged(arch, "owner", "Tijori Arch manager"),
+          ...tagged(mep, "owner", "Tijori MEP manager"),
+          ...tagged(qc, "owner", "Tijori QC"),
+        ]).filter((x) => !isUS(x.name, pms));
+  const no = o.no || noFromTeamName(o.teamName) || `manual-${Date.now().toString(36)}`;
+  return {
+    no,
+    teamName: o.teamName,
+    kind: "channel",
+    teamMembers: [],
+    channels: [{ key: "manual", name: noEndDot(o.channelName.trim()), on: true, members }],
+  };
+}

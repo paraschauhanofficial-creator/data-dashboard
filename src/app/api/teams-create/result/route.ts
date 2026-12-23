@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { publishAfter } from "@/lib/snapshots";
+import { announce, publishAfter } from "@/lib/snapshots";
 import { authorize } from "@/lib/synchub-store";
 import { emptyResult, getJobs, saveJobs } from "@/lib/teams-create-store";
 import { notify } from "@/lib/notifications";
@@ -63,5 +63,6 @@ export async function POST(req: Request) {
   else if (job.status === "channels")
     await notify([{ kind: "teams-create", level: "info", title: `Team created: ${job.teamName}`, body: "Your main profile now adds the channels", href: "/time-tracking", key: `tc-made-${job.id}` }]);
   publishAfter("teams");
+  await announce(["teams-jobs"]);
   return NextResponse.json({ ok: true, status: job.status });
 }

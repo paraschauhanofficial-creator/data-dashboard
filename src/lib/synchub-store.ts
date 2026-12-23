@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { createHash, timingSafeEqual } from "crypto";
+import { gunzipSync, gzipSync } from "zlib";
 import { isApproved } from "@/lib/approved";
 import { countCall } from "@/lib/usage-meter";
 
@@ -85,36 +86,66 @@ async function ensureBucket() {
   bucketReady = true;
 }
 
-// A store read within the last few seconds is reused: building the saved
-// results reads the same stores for several pages, and each read is Supabase
-// egress. Writing a store drops its copy.
-// A minute: the same store is not downloaded again by every page call. A
-// write from this instance drops the copy at once; another instance's write
-// shows here within the minute.
-const READ_REUSE_MS = 60_000;
-// While the saved results are rebuilt, each store is read once for the whole
-// rebuild (it writes nothing), not once per page.
+// Stores are kept gzipped in Supabase (about 6–10× smaller to download;
+// downloads are Supabase egress, uploads are free). Older plain-JSON files
+// are still read, and become gzipped the next time they are written.
+//
+// Each server instance keeps the stores it read or wrote. Before using its
+// copy again it asks Supabase whether the file changed (a tiny listing, no
+// download) and downloads it only if it did. While the saved results are
+// rebuilt, copies are used without asking.
 let rebuildScope = 0;
 export function holdReads(on: boolean) {
   rebuildScope = Math.max(0, rebuildScope + (on ? 1 : -1));
 }
-const recentReads = new Map<string, { at: number; text: Promise<string | null> }>();
+type Copy = { at: number; text: Promise<string | null>; tag: string | null };
+const copies = new Map<string, Copy>();
+const FRESH_MS = 20_000; // used without asking for this long
+
+async function remoteTag(file: string): Promise<string | null> {
+  const cut = file.lastIndexOf("/");
+  const dir = cut < 0 ? "" : file.slice(0, cut);
+  const name = file.slice(cut + 1);
+  const { data } = await adminSupabase.storage.from(BUCKET).list(dir, { search: name, limit: 10 });
+  const o = data?.find((x) => x.name === name);
+  if (!o) return null;
+  const m = (o.metadata || {}) as { eTag?: string; size?: number };
+  return `${m.eTag || ""}|${o.updated_at || ""}|${m.size ?? ""}`;
+}
+
+function decode(buf: ArrayBuffer): string {
+  const b = Buffer.from(buf);
+  return b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b).toString("utf8") : b.toString("utf8");
+}
+
+async function download(file: string): Promise<{ text: string | null; tag: string | null }> {
+  // The tag first: if the file changes during the download, the next check
+  // sees a newer tag and downloads again (never the other way round).
+  const tag = await remoteTag(file).catch(() => null);
+  const res = await adminSupabase.storage.from(BUCKET).download(file, { cacheNonce: String(Date.now()) });
+  if (res.error || !res.data) return { text: null, tag }; // not written yet
+  const buf = await res.data.arrayBuffer();
+  countRead(buf.byteLength, file);
+  return { text: decode(buf), tag };
+}
 
 export async function readJson<T>(file: string, fallback: T): Promise<T> {
   await ensureBucket();
   const now = Date.now();
-  let hit = recentReads.get(file);
-  if (!hit || (now - hit.at > READ_REUSE_MS && !rebuildScope) || now - hit.at > 120_000) {
-    const text = (async () => {
-      const { data, error } = await adminSupabase.storage.from(BUCKET).download(file, { cacheNonce: String(now) });
-      if (error || !data) return null; // not written yet
-      const t = await data.text();
-      countRead(t.length, file);
-      return t;
-    })();
-    hit = { at: now, text };
-    recentReads.set(file, hit);
-    if (recentReads.size > 200) recentReads.clear();
+  let hit = copies.get(file);
+  if (hit && !rebuildScope && now - hit.at > FRESH_MS) {
+    // Still the same file in Supabase? Then keep the copy.
+    const tag = await remoteTag(file).catch(() => null);
+    if (tag && tag === hit.tag) hit.at = now;
+    else hit = undefined;
+  }
+  if (!hit) {
+    const p = download(file);
+    hit = { at: now, text: p.then((r) => r.text), tag: null };
+    const h = hit;
+    p.then((r) => (h.tag = r.tag)).catch(() => {});
+    copies.set(file, hit);
+    if (copies.size > 200) copies.clear();
   }
   const text = await hit.text.catch(() => null);
   if (text == null) return fallback;
@@ -142,15 +173,17 @@ export function takeReadBytes() {
 
 export async function writeJson(file: string, value: unknown) {
   await ensureBucket();
-  recentReads.delete(file);
-  const { error } = await adminSupabase.storage
-    .from(BUCKET)
-    // Compact (no indenting): smaller files, less work to read and write.
-    .upload(file, JSON.stringify(value), {
-      upsert: true,
-      contentType: "application/json",
-    });
+  copies.delete(file);
+  const text = JSON.stringify(value);
+  const { error } = await adminSupabase.storage.from(BUCKET).upload(file, gzipSync(Buffer.from(text)), {
+    upsert: true,
+    contentType: "application/gzip",
+  });
   if (error) throw new Error(error.message);
+  // What was just written is the store now: the next read here (SyncHub sends
+  // IVION in batches, each reading the store) uses it without a download.
+  const tag = await remoteTag(file).catch(() => null);
+  copies.set(file, { at: Date.now(), text: Promise.resolve(text), tag });
 }
 
 export async function getSources(): Promise<SyncSource[]> {

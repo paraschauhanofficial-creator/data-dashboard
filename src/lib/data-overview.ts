@@ -43,10 +43,17 @@ export async function saveDriveScan(body: unknown, by: string) {
   }
   const store = await readJson<DriveStore>(DRIVE_FILE, {});
   store.roots ||= {};
-  store.roots[id] = { label: str(b.label, 60) || str(b.root, 60), root: str(b.root, 120), at: new Date().toISOString(), by, projects };
-  await writeJson(DRIVE_FILE, store);
-  cache = null;
-  return Object.keys(projects).length;
+  const label = str(b.label, 60) || str(b.root, 60);
+  const root = str(b.root, 120);
+  const before = store.roots[id];
+  // Same files as last time: nothing is written and nothing rebuilt.
+  const changed = !before || before.label !== label || before.root !== root || JSON.stringify(before.projects) !== JSON.stringify(projects);
+  if (changed) {
+    store.roots[id] = { label, root, at: new Date().toISOString(), by, projects };
+    await writeJson(DRIVE_FILE, store);
+    cache = null;
+  }
+  return { n: Object.keys(projects).length, changed };
 }
 
 export async function removeDriveRoot(id: string) {

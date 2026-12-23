@@ -61,7 +61,10 @@ export async function POST(req: Request) {
   // A new team's name never ends with a full stop. Adding a channel to a team
   // that exists keeps that team's name exactly as it is in Teams.
   const teamName = kind === "channel" ? str(b.teamName, 120) : noEndDot(str(b.teamName, 120));
-  if (!no || !/^P-/.test(teamName)) return NextResponse.json({ error: "The team name must start with P-." }, { status: 400 });
+  // Made by hand (project not in Tijori yet): any team name; otherwise the
+  // team name starts with P- as every project team does.
+  const manual = b.manual === true;
+  if (!no || !teamName || (!manual && !/^P-/.test(teamName))) return NextResponse.json({ error: manual ? "Give the team a name." : "The team name must start with P-." }, { status: 400 });
   const channels = (Array.isArray(b.channels) ? b.channels : [])
     .slice(0, 60)
     .map((c) => {

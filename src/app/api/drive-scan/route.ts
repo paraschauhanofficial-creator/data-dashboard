@@ -14,9 +14,9 @@ export async function POST(req: Request) {
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
   const body = await req.json().catch(() => null);
   try {
-    const n = await saveDriveScan(body, auth.userId || "");
-    publishAfter("drives");
-    return NextResponse.json({ ok: true, projects: n });
+    const r = await saveDriveScan(body, auth.userId || "");
+    if (r.changed) publishAfter("drives");
+    return NextResponse.json({ ok: true, projects: r.n, changed: r.changed });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Could not save" }, { status: 400 });
   }

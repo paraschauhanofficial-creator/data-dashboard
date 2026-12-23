@@ -10,7 +10,6 @@ import { Chip, ChipRow, SearchBox } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 import SortSelect from "@/components/ui/SortSelect";
 import { compareNo, dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
-import { lastDriveScan } from "@/lib/drive-scan";
 import { scanAllDrives, useDriveFolders } from "@/components/data/DriveFolders";
 
 // Every active project: IVION's processed data, what is on the project drives
@@ -30,7 +29,6 @@ const DRIVE: Record<DriveState, { label: (u: Unit) => string; tone: "amber" | "g
   noIvion: { label: () => "No IVION data", tone: "neutral" },
   notScanned: { label: () => "Drives not read yet", tone: "blue" },
 };
-const SCAN_EVERY_MS = 30 * 60000;
 
 const when = (iso?: string | null) => {
   if (!iso) return "—";
@@ -73,8 +71,7 @@ export default function DataOverview() {
   // Reloaded when its saved result is updated (no timers).
   useSnapshotUpdates(["data"], load);
 
-  // This browser has the drives: read them again if the last read is older
-  // than 30 minutes (names and dates only), then show the new result.
+  // The drives are read only when SyncHub asks (names and dates only).
   // ?readDrives=1: opened by SyncHub (a "Read project drives" from the phone,
   // or its 10:00 / 17:00 run): read now, then tell SyncHub it is done.
   useEffect(() => {
@@ -91,7 +88,9 @@ export default function DataOverview() {
       }
       return;
     }
-    if (!forced && Date.now() - lastDriveScan() < SCAN_EVERY_MS) return;
+    // Only when SyncHub asks (10:00 and 17:00, or "Read project drives"):
+    // opening the page does not read the drives again.
+    if (!forced) return;
     tried.current = true;
     const t = setTimeout(async () => {
       setScanning("Reading the project drives");

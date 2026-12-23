@@ -10,6 +10,8 @@ import {
   MAIN_ACCOUNT,
   TEMPLATE_TEAM,
   defaultPlan,
+  manualChannelPlan,
+  manualTeamPlan,
   noEndDot,
   subChannelPlan,
   type Role,
@@ -20,7 +22,8 @@ import {
 
 type Person = TeamPerson & { off?: boolean };
 type Channel = { key: string; name: string; on: boolean; members: Person[]; tracker?: string; noTracker?: boolean };
-export type PanelPlan = Omit<TeamPlan, "channels" | "teamMembers"> & { teamMembers: Person[]; channels: Channel[] };
+// manual: made by hand (the project is not in Tijori, or Tijori is behind).
+export type PanelPlan = Omit<TeamPlan, "channels" | "teamMembers"> & { teamMembers: Person[]; channels: Channel[]; manual?: boolean };
 
 // The plan a panel starts from (kept by the page, so edits survive refreshes).
 export const startPlan = (p: ProjectLike, subs: ProjectLike[]): PanelPlan => defaultPlan(p, subs) as PanelPlan;
@@ -150,6 +153,7 @@ export default function CreateTeamPanel({
           no: plan.no,
           teamName: plan.teamName.trim(),
           kind: plan.kind,
+          manual: plan.manual || undefined,
           teamMembers: kept(plan.teamMembers),
           channels: channelsOn.map((c) => ({
             name: c.name.trim(),
@@ -175,11 +179,13 @@ export default function CreateTeamPanel({
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">
-            {channelOnly ? "Add the sub-project's channel" : "Create the team in Teams"}
+            {channelOnly ? (plan.manual ? "Add a channel" : "Add the sub-project's channel") : "Create the team in Teams"}
           </h3>
           <p className="mt-0.5 text-xs text-[var(--muted)]">
             {channelOnly
-              ? `A private channel (Posts) in the parent's team, added as ${MAIN_ACCOUNT}. If the team already has a channel for this sub-project, SyncHub uses it and only adds missing people.`
+              ? plan.manual
+                ? `A private channel (Posts) in this team, added as ${MAIN_ACCOUNT}. If the team already has a channel with this name, SyncHub uses it and only adds missing people.`
+                : `A private channel (Posts) in the parent's team, added as ${MAIN_ACCOUNT}. If the team already has a channel for this sub-project, SyncHub uses it and only adds missing people.`
               : `Public team copied from “${TEMPLATE_TEAM}” (channels, team settings, members), created as ${CREATOR_ACCOUNT}. The channels below are then added as ${MAIN_ACCOUNT}.`}{" "}
             Ticked people are added; untick anyone to leave them out.
           </p>
@@ -209,7 +215,7 @@ export default function CreateTeamPanel({
         <div className="text-xs text-[var(--muted)]">
           Kind
           <div className="mt-1 flex h-8 items-center gap-3 text-sm text-[var(--text)]">
-            {channelOnly ? "Sub-project channel" : plan.kind === "parent" ? `Parent project, ${subsCount} sub-projects` : "Single project"}
+            {channelOnly ? (plan.manual ? "Channel added by hand" : "Sub-project channel") : plan.manual ? "Team made by hand (linked by its P-number later)" : plan.kind === "parent" ? `Parent project, ${subsCount} sub-projects` : "Single project"}
           </div>
         </div>
       </div>
@@ -269,7 +275,7 @@ export default function CreateTeamPanel({
       )}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={() => setConfirm(true)} disabled={!/^P-/.test(plan.teamName.trim()) || !channelsOn.length && channelOnly}>
+        <Button variant="primary" onClick={() => setConfirm(true)} disabled={!(plan.manual ? plan.teamName.trim() : /^P-/.test(plan.teamName.trim())) || (!channelsOn.length && channelOnly)}>
           {channelOnly ? "Add channel" : "Create team"}
         </Button>
       </div>
@@ -451,5 +457,87 @@ function JobSteps({ job }: { job: TeamJobView & { log?: string[] } }) {
         ))}
       </ul>
     </details>
+  );
+}
+
+// "Create team" / "Add channel" by hand: the name first, then the usual
+// review panel (people ticked, owners and members) before SyncHub makes it.
+export function ManualStart({
+  ask,
+  onClose,
+  onStart,
+}: {
+  ask: { kind: "team" | "channel"; p?: ProjectLike & { teamName?: string } };
+  onClose: () => void;
+  onStart: (plan: PanelPlan) => void;
+}) {
+  const [team, setTeam] = useState(ask.p?.teamName || "");
+  const [channel, setChannel] = useState("");
+  const [type, setType] = useState<"managers" | "modeling">("modeling");
+  const isTeam = ask.kind === "team";
+  const ready = isTeam ? team.trim().length > 2 : team.trim().length > 2 && channel.trim().length > 0;
+  const go = () => {
+    if (!ready) return;
+    const plan = isTeam
+      ? manualTeamPlan(team)
+      : manualChannelPlan({ teamName: team.trim(), channelName: channel, type, no: ask.p?.no, team: ask.p?.team });
+    onStart({ ...(plan as PanelPlan), manual: true });
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={isTeam ? "Create a team" : "Add a channel"}
+      subtitle={
+        isTeam
+          ? "For a project not in Tijori yet. Start the name with P-number (e.g. P-812-Client- Project) so it links to the project once Tijori has it."
+          : ask.p
+            ? `A private channel in ${ask.p.teamName}.`
+            : "A private channel in a team that exists. Type the team's name exactly as it is in Teams."
+      }
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={go} disabled={!ready}>
+            Next: choose the people
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {(isTeam || !ask.p) && (
+          <label className="block text-xs text-[var(--muted)]">
+            {isTeam ? "Team name" : "Team (exact name in Teams)"}
+            <input autoFocus value={team} onChange={(e) => setTeam(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} placeholder="P-812-Client- Project name" className={`${field} mt-1`} />
+          </label>
+        )}
+        {!isTeam && (
+          <>
+            <label className="block text-xs text-[var(--muted)]">
+              Channel name
+              <input autoFocus={!!ask.p} value={channel} onChange={(e) => setChannel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} placeholder="e.g. 812-2 - Level 3" className={`${field} mt-1`} />
+            </label>
+            <fieldset className="text-xs text-[var(--muted)]">
+              <legend>Who goes in it</legend>
+              <label className="mt-1.5 flex items-start gap-2 text-sm text-[var(--text)]">
+                <input type="radio" checked={type === "modeling"} onChange={() => setType("modeling")} className="mt-1 accent-[var(--accent)]" />
+                <span>
+                  Modeling and QC list
+                  <span className="block text-xs text-[var(--muted)]">The modeling team, plus the project&apos;s Arch, MEP and QC as owners. Never the US team.</span>
+                </span>
+              </label>
+              <label className="mt-1.5 flex items-start gap-2 text-sm text-[var(--text)]">
+                <input type="radio" checked={type === "managers"} onChange={() => setType("managers")} className="mt-1 accent-[var(--accent)]" />
+                <span>
+                  Managers list
+                  <span className="block text-xs text-[var(--muted)]">The managers, plus the project&apos;s PM, Arch and MEP managers.</span>
+                </span>
+              </label>
+            </fieldset>
+          </>
+        )}
+        {isTeam && <p className="text-xs text-[var(--muted)]">Next you review the team members and its Managers, Modeling and QC and Field Team channels, as for every new team.</p>}
+      </div>
+    </Modal>
   );
 }
