@@ -464,16 +464,23 @@ function JobSteps({ job }: { job: TeamJobView & { log?: string[] } }) {
 // review panel (people ticked, owners and members) before SyncHub makes it.
 export function ManualStart({
   ask,
+  teams,
   onClose,
   onStart,
 }: {
   ask: { kind: "team" | "channel"; p?: ProjectLike & { teamName?: string } };
+  teams: string[]; // active teams in Teams (from SyncHub's Teams list)
   onClose: () => void;
   onStart: (plan: PanelPlan) => void;
 }) {
   const [team, setTeam] = useState(ask.p?.teamName || "");
   const [channel, setChannel] = useState("");
   const [type, setType] = useState<"managers" | "modeling">("modeling");
+  const [teamQ, setTeamQ] = useState("");
+  // Every word typed must be in the team's name: project number, client or
+  // project name, in any order ("needham 803", "gensler second").
+  const words = teamQ.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  const teamList = teams.filter((t) => words.every((w) => t.toLowerCase().includes(w))).slice(0, 50);
   const isTeam = ask.kind === "team";
   const ready = isTeam ? team.trim().length > 2 : team.trim().length > 2 && channel.trim().length > 0;
   const go = () => {
@@ -493,7 +500,7 @@ export function ManualStart({
           ? "For a project not in Tijori yet. Start the name with P-number (e.g. P-812-Client- Project) so it links to the project once Tijori has it."
           : ask.p
             ? `A private channel in ${ask.p.teamName}.`
-            : "A private channel in a team that exists. Type the team's name exactly as it is in Teams."
+            : "A private channel in one of your active teams. It shows under that team's project."
       }
       footer={
         <>
@@ -505,11 +512,63 @@ export function ManualStart({
       }
     >
       <div className="space-y-3">
-        {(isTeam || !ask.p) && (
+        {isTeam && (
           <label className="block text-xs text-[var(--muted)]">
-            {isTeam ? "Team name" : "Team (exact name in Teams)"}
+            Team name
             <input autoFocus value={team} onChange={(e) => setTeam(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} placeholder="P-812-Client- Project name" className={`${field} mt-1`} />
           </label>
+        )}
+        {!isTeam && !ask.p && (
+          <div className="text-xs text-[var(--muted)]">
+            Team
+            {teams.length ? (
+              <>
+                {team ? (
+                  <div className="mt-1 flex items-center gap-2 rounded-md border border-[var(--accent)]/50 bg-[var(--accent)]/10 px-2.5 py-1.5 text-sm text-[var(--text)]">
+                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{team}</span>
+                    <button type="button" onClick={() => setTeam("")} className="shrink-0 text-xs text-[var(--muted)] hover:text-[var(--text)]">
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      autoFocus
+                      value={teamQ}
+                      onChange={(e) => setTeamQ(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && teamList.length === 1 && setTeam(teamList[0])}
+                      placeholder="Project number, client or project name"
+                      role="combobox"
+                      aria-expanded={words.length > 0}
+                      aria-controls="team-results"
+                      className={`${field} mt-1`}
+                    />
+                    {words.length > 0 && (
+                      <ul id="team-results" role="listbox" className="mt-1 max-h-56 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--bg)] text-sm">
+                        {teamList.length ? (
+                          teamList.map((t) => (
+                            <li key={t}>
+                              <button type="button" role="option" aria-selected={false} onClick={() => setTeam(t)} className="w-full px-2.5 py-1.5 text-left text-[var(--text)] hover:bg-[var(--surface-2)]">
+                                {t}
+                              </button>
+                            </li>
+                          ))
+                        ) : (
+                          <li className="px-2.5 py-2 text-xs text-[var(--faint)]">No active team matches.</li>
+                        )}
+                      </ul>
+                    )}
+                    <span className="mt-1 block text-[11px] text-[var(--faint)]">{teams.length} active teams. Type to find one.</span>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <input autoFocus value={team} onChange={(e) => setTeam(e.target.value)} placeholder="Exact team name in Teams" className={`${field} mt-1`} />
+                <span className="mt-1 block text-[11px] text-[var(--faint)]">The Teams list has not been read yet: type the name exactly as it is in Teams.</span>
+              </>
+            )}
+          </div>
         )}
         {!isTeam && (
           <>

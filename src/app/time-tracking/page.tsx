@@ -73,6 +73,7 @@ type Payload = {
   scan?: { found?: number; read?: number; failed?: number; pending?: number };
   trackerCount: number;
   teamsReadAt?: string;
+  activeTeamNames?: string[];
   projects: ProjectView[];
   unmatched: { file?: string; site?: string; path: string; modified?: string }[];
   now: string;
@@ -1322,6 +1323,7 @@ export default function TimeTrackingPage() {
       {manualAsk && (
         <ManualStart
           ask={manualAsk}
+          teams={data?.activeTeamNames || []}
           onClose={() => setManualAsk(null)}
           onStart={(plan) => {
             setManualAsk(null);

@@ -749,6 +749,8 @@ export async function buildTimeTracking() {
     scan: tr.scan,
     trackerCount: Object.keys(tr.trackers).length,
     teamsReadAt: tr.activeTeams?.readAt,
+    // Every active team's name (from the Teams list), for "Add channel".
+    activeTeamNames: [...(activeTeams || [])].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })),
     trackersReady,
     detailsCount: Object.keys(tj.details).length,
     projects,
