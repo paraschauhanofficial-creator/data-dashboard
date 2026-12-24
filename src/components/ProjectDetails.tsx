@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ProjectLinks } from "@/components/ui/ProjectFocus";
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, X } from "lucide-react";
 import Pill from "@/components/ui/Pill";
@@ -77,6 +78,7 @@ export default function ProjectDetails({
             <p className="num text-xs text-[var(--faint)]">#{no}</p>
             <h2 className="mt-0.5 text-lg font-semibold leading-snug [overflow-wrap:anywhere]">{p?.name || fallback?.project_name || "Project"}</h2>
             <p className="mt-0.5 text-sm text-[var(--muted)]">{p?.client || fallback?.client || ""}</p>
+            <ProjectLinks no={no} className="mt-2" />
             <div className="mt-2 flex flex-wrap gap-1.5">
               {p?.status && <Pill tone="blue">{p.status}</Pill>}
               {p?.projectStatus && p.projectStatus !== p.status && <Pill tone="neutral">Projects page: {p.projectStatus}</Pill>}
@@ -188,7 +190,7 @@ export default function ProjectDetails({
                 )}
               </Block>
 
-              <Block title="IVION" href={ivion?.[0] ? `/ivion?site=${encodeURIComponent(ivion[0].site)}` : "/ivion"}>
+              <Block title="IVION" href={`/ivion?project=${encodeURIComponent(no)}`}>
                 {!ivion || !ivion.length ? (
                   <p className="text-[var(--muted)]">No IVION site is linked to this project. Link one from the IVION page if it has one.</p>
                 ) : (

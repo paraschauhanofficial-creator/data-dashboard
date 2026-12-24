@@ -9,6 +9,10 @@ import { authFetch } from "@/lib/auth-fetch";
 import { CHECKS } from "@/lib/todo-types";
 import { STAGES } from "@/lib/pipeline-types";
 import type { ProjectPage } from "@/lib/project-view";
+import { StageBlocks, STAGE_LEGEND } from "@/components/StageBlocks";
+import { BOARD_STAGES, waitingLink } from "@/lib/board-types";
+import { ProjectLinks } from "@/components/ui/ProjectFocus";
+import ProjectText from "@/components/ProjectText";
 
 const SHEET: Record<string, string> = { pc: "PC Align", arch: "Arch", mep: "MEP", dwg: "DWG", pdf: "PDF", qc: "QC" };
 const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -74,11 +78,70 @@ export default function ProjectViewPage({ params }: { params: Promise<{ no: stri
             )}
           </div>
 
+          <ProjectLinks no={p.no} here="project" className="mb-4" />
+
+          {/* Stages (Oversight Board) and what the project is waiting for */}
+          {data.board && (
+            <Panel className="mb-5 overflow-hidden">
+              <Head title="Stages" link={{ href: `/board?project=${encodeURIComponent(p.no)}`, label: "Open on the Board" }} />
+              <div className="px-4">
+                <div className="mb-1 hidden grid-cols-6 gap-[3px] px-[3px] text-center text-[11px] text-[var(--faint)] md:grid">
+                  {BOARD_STAGES.map((st) => (
+                    <span key={st.key} className="truncate" title={st.label}>
+                      {st.short}
+                    </span>
+                  ))}
+                </div>
+                <StageBlocks cells={data.board.cells} />
+                <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--muted)]">
+                  {(["done", "partial", "current", "todo", "na"] as const).map((k) => (
+                    <span key={k} className="inline-flex items-center gap-1.5">
+                      <span className="h-[9px] w-[15px] rounded-[2px]" style={STAGE_LEGEND[k]} />
+                      {k === "done" ? "Done" : k === "partial" ? "Partly" : k === "current" ? "Now" : k === "todo" ? "Not yet" : "Not needed"}
+                    </span>
+                  ))}
+                </p>
+              </div>
+              {data.board.newData && (
+                <p className="mx-4 mt-3 rounded-md bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--accent)]">
+                  New data: {data.board.newData.count} of {data.board.newData.total} datasets
+                  {data.board.newData.since ? ` since ${fmtDate(data.board.newData.since)}` : ""}. The project is back at{" "}
+                  {BOARD_STAGES.find((x) => x.key === data.board!.newData!.at)?.label}.
+                </p>
+              )}
+              <div className="mt-3 border-t border-[var(--border)] px-4 py-3">
+                <h3 className="text-xs font-medium text-[var(--muted)]">Waiting for</h3>
+                {data.board.waiting.length ? (
+                  <ul className="mt-1.5 space-y-1 text-sm">
+                    {data.board.waiting.map((w) => {
+                      const go = waitingLink(p.no, w);
+                      return (
+                        <li key={w} className="flex gap-2">
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: /overdue|failed|archived/i.test(w) ? "var(--red)" : "var(--amber)" }} />
+                          <span className="min-w-0">
+                            {w}
+                            {go && (
+                              <Link href={go.href} className="ml-1.5 whitespace-nowrap text-xs text-[var(--accent)] hover:underline">
+                                {go.label} →
+                              </Link>
+                            )}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-sm text-[var(--muted)]">Nothing is holding it.</p>
+                )}
+              </div>
+            </Panel>
+          )}
+
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
             <div className="space-y-5">
               {/* Checks */}
               <Panel className="overflow-hidden">
-                <Head title="Checks" link={{ href: "/todo?tab=checks", label: "Tick on the To-do page" }} />
+                <Head title="Checks" link={{ href: `/todo?tab=checks&project=${encodeURIComponent(p.no)}`, label: "Tick on the To-do page" }} />
                 {data.checks ? (
                   <div className="grid gap-px bg-[var(--border)] sm:grid-cols-2">
                     {CHECKS.map((c) => {
@@ -108,7 +171,7 @@ export default function ProjectViewPage({ params }: { params: Promise<{ no: stri
 
               {/* IVION */}
               <Panel className="overflow-hidden">
-                <Head title="IVION" count={data.sites.length} link={{ href: "/ivion", label: "Open IVION page" }} />
+                <Head title="IVION" count={data.sites.length} link={{ href: `/ivion?project=${encodeURIComponent(p.no)}`, label: "Open on the IVION page" }} />
                 {data.sites.length === 0 ? (
                   <p className="px-4 pb-4 text-sm text-[var(--muted)]">No IVION site linked to this project.</p>
                 ) : (
@@ -123,7 +186,9 @@ export default function ProjectViewPage({ params }: { params: Promise<{ no: stri
                     return (
                       <div key={s.site} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[var(--border)] px-4 py-2.5">
                         <div className="min-w-0 flex-1 text-sm">
-                          {s.site}
+                          <Link href={`/ivion?site=${encodeURIComponent(s.site)}`} className="hover:text-[var(--accent)] hover:underline">
+                            {s.site}
+                          </Link>
                           {s.no !== p.no && <span className="num ml-2 text-xs text-[var(--faint)]">{s.no}</span>}
                         </div>
                         <Pill tone={s.live === "live" ? "green" : s.live === "unloaded" ? "amber" : "neutral"}>
@@ -133,6 +198,37 @@ export default function ProjectViewPage({ params }: { params: Promise<{ no: stri
                       </div>
                     );
                   })
+                )}
+              </Panel>
+
+              {/* Project drives (Data page) */}
+              <Panel className="overflow-hidden">
+                <Head title="Project drives" link={{ href: `/data?project=${encodeURIComponent(p.no)}`, label: "Open on the Data page" }} />
+                {!data.data ? (
+                  <p className="px-4 pb-4 text-sm text-[var(--muted)]">Not on the Data page (only active projects are).</p>
+                ) : (
+                  <>
+                    <Facts
+                      rows={[
+                        ["Folder", data.data.folders.length ? data.data.folders.join(" · ") : "No project folder found"],
+                        ["Point-cloud files", data.data.files ? `${data.data.files}${data.data.latestFile ? `, newest ${fmtDate(data.data.latestFile)}` : ""}` : "None"],
+                        ["IVION data", data.data.missing.length ? `${data.data.missing.length} processed ${data.data.missing.length === 1 ? "dataset" : "datasets"} not on the drives` : data.data.state === "ok" ? "All on the drives" : undefined],
+                      ]}
+                    />
+                    {data.data.missing.length > 0 && (
+                      <ul className="border-t border-[var(--border)] px-4 py-2.5 text-xs">
+                        {data.data.missing.slice(0, 6).map((m) => (
+                          <li key={m.name} className="flex justify-between gap-3 py-0.5">
+                            <span className="truncate" title={m.name}>
+                              {m.name}
+                            </span>
+                            <span className="num shrink-0 text-[var(--faint)]">processed {fmtDate(m.processedAt || undefined)}</span>
+                          </li>
+                        ))}
+                        {data.data.missing.length > 6 && <li className="pt-1 text-[var(--faint)]">and {data.data.missing.length - 6} more</li>}
+                      </ul>
+                    )}
+                  </>
                 )}
               </Panel>
 
@@ -176,7 +272,7 @@ export default function ProjectViewPage({ params }: { params: Promise<{ no: stri
                       <ul className="mt-1.5 space-y-1 pl-6 text-xs text-[var(--muted)]">
                         {m.lines.map((l, i) => (
                           <li key={i} className="[overflow-wrap:anywhere]">
-                            {l}
+                            <ProjectText text={l} />
                           </li>
                         ))}
                       </ul>
@@ -232,7 +328,7 @@ export default function ProjectViewPage({ params }: { params: Promise<{ no: stri
 
               {/* Teams */}
               <Panel className="overflow-hidden">
-                <Head title="Teams" link={{ href: "/time-tracking", label: "Time Tracking" }} />
+                <Head title="Teams" link={{ href: `/time-tracking?project=${encodeURIComponent(p.no)}`, label: "Time Tracking" }} />
                 <Facts
                   rows={[
                     ["Team", p.teamName || (p.teamState === "none" ? "No team yet" : p.teamState === "archived" ? "Archived" : undefined)],

@@ -1,13 +1,19 @@
-import { buildTimeTracking, getTijoriStore, getTrackerStore, type ProjectView } from "@/lib/timetracking";
-import { buildIvion, ivionByProject, type IvSiteSummary } from "@/lib/ivion";
+import { getTijoriStore, type ProjectView } from "@/lib/timetracking";
+import type { IvSiteSummary } from "@/lib/ivion";
+import type { IvionView } from "@/lib/ivion-view";
+import type { OverviewProject } from "@/lib/data-overview";
+import type { BoardData, BoardRow } from "@/lib/board-types";
 import { getJobs } from "@/lib/teams-create-store";
 import { getMomStore } from "@/lib/mom-store";
-import { buildTodo } from "@/lib/todo";
-import { buildPipeline } from "@/lib/pipeline";
+import { readOrBuild } from "@/lib/snapshots";
 import { scopeOf, type Scope } from "@/lib/scope";
-import type { ProjectTodo } from "@/lib/todo-types";
-import type { PipelineItem } from "@/lib/pipeline-types";
+import type { ProjectTodo, TodoData } from "@/lib/todo-types";
+import type { PipelineData, PipelineItem } from "@/lib/pipeline-types";
 
+// Built from the saved results (see snapshots.ts), not worked out again on
+// every visit: that keeps the project page and search light on Vercel CPU.
+type TtData = { projects: ProjectView[]; teamsReadAt?: string; activeTeamNames?: string[] };
+const timetracking = () => readOrBuild<TtData>("timetracking");
 // ---------------------------------------------------------------------------
 // Search across the dashboard: projects, IVION sites, Teams teams and MOMs.
 // ---------------------------------------------------------------------------
@@ -31,8 +37,13 @@ const WHERE: Record<string, string> = { active: "Production Tracker", archive: "
 
 async function buildIndex(): Promise<Index> {
   if (index && Date.now() - index.at < 120_000) return index.body;
-  const [tt, iv, tr, mom] = await Promise.all([buildTimeTracking(), buildIvion(), getTrackerStore(), getMomStore()]);
+  const [tt, iv, mom] = await Promise.all([timetracking(), readOrBuild<IvionView>("ivion"), getMomStore()]);
   const names = new Map(tt.projects.map((p) => [p.no, p.name || ""]));
+  // Every IVION site with the project it belongs to.
+  const ivSites = [
+    ...iv.projects.flatMap((p) => [...p.sites.map((x) => ({ name: x.name, no: x.no || p.no })), ...p.subs.flatMap((sp) => sp.sites.map((x) => ({ name: x.name, no: x.no || sp.no })))]),
+    ...iv.unlinked.map((x) => ({ name: x.name, no: x.no || undefined })),
+  ];
   const body: Index = {
     projects: tt.projects.map((p) => ({
       no: p.no,
@@ -42,8 +53,8 @@ async function buildIndex(): Promise<Index> {
       where: WHERE[p.source] || p.source,
       hay: low(`${p.no} ${p.name || ""} ${p.client || ""}`),
     })),
-    sites: iv.sites.map((s) => ({ site: s.name, no: s.link?.no, name: s.link?.no ? names.get(s.link.no) : undefined, hay: low(`${s.name} ${s.link?.no || ""}`) })),
-    teams: (tr.activeTeams?.names || []).map((t) => {
+    sites: ivSites.map((s) => ({ site: s.name, no: s.no, name: s.no ? names.get(s.no) : undefined, hay: low(`${s.name} ${s.no || ""}`) })),
+    teams: (tt.activeTeamNames || []).map((t) => {
       const m = /^\s*P\s*-?\s*(\d+(?:-\d+(?=\s*-|\s*$))?)/i.exec(t);
       return { team: t, no: m ? m[1] : undefined, hay: low(t) };
     }),
@@ -102,18 +113,25 @@ export type ProjectPage = {
   sites: (IvSiteSummary & { no: string })[];
   teamJobs: { id: string; teamName: string; status: string; updatedAt: string; failed: string[] }[];
   moms: { date: string; fileName?: string; momNo?: string; orgUrl?: string; lines: string[] }[];
+  // The Oversight Board's row (stages, what it is waiting for).
+  board?: BoardRow;
+  // The project drives (Data page): files, and IVION data not downloaded yet.
+  data?: { folders: string[]; files: number; latestFile: string | null; state: string; missing: { name: string; processedAt: string | null }[] };
 };
 
 export async function projectPage(no: string): Promise<ProjectPage | null> {
-  const [tt, tj, todo, pipe, ivion, jobs, mom] = await Promise.all([
-    buildTimeTracking(),
+  const [tt, tj, todo, pipe, ivp, jobs, mom, board, data] = await Promise.all([
+    timetracking(),
     getTijoriStore(),
-    buildTodo(),
-    buildPipeline(),
-    ivionByProject().catch(() => ({}) as Record<string, IvSiteSummary[]>),
+    readOrBuild<TodoData>("todo"),
+    readOrBuild<PipelineData>("pipeline"),
+    readOrBuild<{ projects: Record<string, IvSiteSummary[]> }>("ivion-projects").catch(() => null),
     getJobs().catch(() => []),
     getMomStore(),
+    readOrBuild<BoardData>("board").catch(() => null),
+    readOrBuild<{ projects: OverviewProject[] }>("data").catch(() => null),
   ]);
+  const ivion = ivp?.projects || {};
   const p = tt.projects.find((x) => x.no === no);
   if (!p) return null;
   const parentNo = p.parent || (no.includes("-") ? no.split("-")[0] : undefined);
@@ -159,5 +177,28 @@ export async function projectPage(no: string): Promise<ProjectPage | null> {
     sites,
     teamJobs,
     moms,
+    board: boardRow(board, no),
+    data: dataOf(data, no),
+  };
+}
+
+function boardRow(b: BoardData | null, no: string): BoardRow | undefined {
+  for (const r of b?.rows || []) {
+    if (r.no === no) return r;
+    const s = r.subs.find((x) => x.no === no);
+    if (s) return s;
+  }
+  return undefined;
+}
+
+function dataOf(d: { projects: OverviewProject[] } | null, no: string): ProjectPage["data"] {
+  const p = d?.projects.find((x) => x.no === no);
+  if (!p) return undefined;
+  return {
+    folders: p.folders,
+    files: p.unit.files,
+    latestFile: p.unit.latestFile,
+    state: p.unit.state,
+    missing: p.unit.missing.slice(0, 12).map((m) => ({ name: m.name, processedAt: m.processedAt })),
   };
 }

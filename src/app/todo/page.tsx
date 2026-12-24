@@ -389,9 +389,11 @@ function DateBadge({ iso, tone }: { iso: string; tone?: "red" | "amber" }) {
 // ---------- Project checks ----------
 
 function ChecksTab({ data, act }: { data: TodoData; act: Act }) {
-  const [show, setShow] = useState<"open" | "all">("open");
-  const [q, setQ] = useState("");
-  const [doneOpen, setDoneOpen] = useState(false);
+  // ?project=804 (from the project page): search for it, done ones shown too.
+  const asked = useSearchParams().get("project") || "";
+  const [show, setShow] = useState<"open" | "all">(asked ? "all" : "open");
+  const [q, setQ] = useState(asked);
+  const [doneOpen, setDoneOpen] = useState(!!asked);
   const [sort, setSort] = useState<ProjectSort>("attention");
 
   const match = (p: ProjectTodo) => !q || `${p.no} ${p.name} ${p.client || ""}`.toLowerCase().includes(q.toLowerCase());

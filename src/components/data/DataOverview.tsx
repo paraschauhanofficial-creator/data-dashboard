@@ -11,6 +11,7 @@ import { authFetch } from "@/lib/auth-fetch";
 import SortSelect from "@/components/ui/SortSelect";
 import { compareNo, dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import { scanAllDrives, useDriveFolders } from "@/components/data/DriveFolders";
+import ProjectFocus, { ProjectLinks, inProject, useProjectParam } from "@/components/ui/ProjectFocus";
 
 // Every active project: IVION's processed data, what is on the project drives
 // (T: and archives), and your Revit check (aligned, version 2022–2027).
@@ -48,8 +49,10 @@ export default function DataOverview() {
   const [show, setShow] = useState<Show>("all");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<ProjectSort>("attention");
-  const [open, setOpen] = useState<string | null>(null);
-  const [open2, setOpen2] = useState<string | null>(null); // a sub-project opened inside its main project
+  // ?project=804: that project only, opened.
+  const [project, clearProject] = useProjectParam();
+  const [open, setOpen] = useState<string | null>(() => (project ? `g:${project.split("-")[0]}` : null));
+  const [open2, setOpen2] = useState<string | null>(() => (project.includes("-") ? project : null)); // a sub-project opened inside its main project
   const [scanning, setScanning] = useState<string | null>(null);
   const { folders } = useDriveFolders();
   const tried = useRef(false);
@@ -161,12 +164,12 @@ export default function DataOverview() {
         const headFits = !!g.head && fits(g.head, show) && groupHit;
         return { ...g, shownSubs: subs, visible: groupHit && (headFits || subs.length > 0), rank: Math.min(...all.map(rank)), latest: all.map((p) => p.unit.latestProcessed || "").sort().pop() || "" };
       })
-      .filter((g) => g.visible)
+      .filter((g) => g.visible && inProject(project, g.main, members(g).map((p) => p.no)))
       .sort((a, b) => a.rank - b.rank || b.latest.localeCompare(a.latest) || b.main.localeCompare(a.main, undefined, { numeric: true }));
     // Newest added: the newest Tijori "Added on" in the group.
     const sorted = sortProjects(base, sort, (g) => g.main, (g) => Math.max(0, ...members(g).map((p) => dayMs(p.added))));
     return sort === "numDesc" ? sorted.map((g) => ({ ...g, shownSubs: [...g.shownSubs].sort((a, b) => compareNo(b.no, a.no)) })) : sorted;
-  }, [groups, show, q, fits, sort]);
+  }, [groups, show, q, fits, sort, project]);
 
   const versions = data?.revitVersions || ["2022", "2023", "2024", "2025", "2026", "2027"];
   const drivesLine = data?.drives.length
@@ -222,13 +225,18 @@ export default function DataOverview() {
         <span>Project drives</span>
         <span>Revit</span>
       </div>
+      {project && (
+        <div className="px-4">
+          <ProjectFocus no={project} onClear={clearProject} count={data ? list.length : undefined} />
+        </div>
+      )}
       <div className="divide-y divide-[var(--border)] border-t border-[var(--border)] md:border-t-0">
         {!data && !error ? (
           <p className="px-4 py-6 text-sm text-[var(--faint)]">Loading…</p>
         ) : list.length ? (
           list.map((g) =>
             !g.subs.length && g.head ? (
-              <ProjectRow key={g.main} p={g.head} isOpen={open === g.head.no} onToggle={() => setOpen(open === g.head!.no ? null : g.head!.no)} versions={versions} drivesRead={!!data?.drives.length} saveCheck={saveCheck} />
+              <ProjectRow key={g.main} p={g.head} isOpen={open === g.head.no || open === `g:${g.main}`} onToggle={() => setOpen(open === g.head!.no ? null : g.head!.no)} versions={versions} drivesRead={!!data?.drives.length} saveCheck={saveCheck} />
             ) : (
               <GroupRow
                 key={g.main}
@@ -305,6 +313,7 @@ function ProjectRow({ p, isOpen, onToggle, versions, drivesRead, saveCheck, sub 
                 </div>
                 {isOpen && (
                   <div className="border-t border-[var(--border)] bg-[var(--bg)]/40 px-4 pb-3">
+                    <ProjectLinks no={p.no} here="data" className="pt-3" />
                     {p.folders.length > 0 && (
                       <p className="pt-3 text-xs text-[var(--faint)]">
                         Folder: {p.folders.join(" · ")}
@@ -333,7 +342,12 @@ function ProjectRow({ p, isOpen, onToggle, versions, drivesRead, saveCheck, sub 
                     )}
                     {p.unit.missing.length > 0 && (
                       <>
-                        <p className="pb-1 pt-3 text-xs font-semibold">On IVION, not found on the drives</p>
+                        <p className="flex flex-wrap items-baseline justify-between gap-2 pb-1 pt-3 text-xs font-semibold">
+                          On IVION, not found on the drives
+                          <Link href={`/ivion?tab=dm&project=${encodeURIComponent(p.no)}`} className="font-normal text-[var(--accent)] hover:underline">
+                            See them in IVION
+                          </Link>
+                        </p>
                         <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
                           {p.unit.missing.map((m) => (
                             <li key={m.name} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-1.5 text-xs">

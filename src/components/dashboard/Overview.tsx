@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import Pill from "@/components/ui/Pill";
 import { CountUp, DayBars, Donut, StageBar, type Slice } from "@/components/dashboard/Charts";
+import BoardStrip from "@/components/dashboard/BoardStrip";
 
 // The Dashboard's summary of Tijori, Teams and IVION (from /api/dashboard).
 
@@ -191,14 +192,16 @@ export function Overview({ sum }: { sum: Summary | null }) {
         <Kpi label="Projects in work" value={tj.working} of={tj.total} hint="Awaiting data, in production or on hold" color="var(--accent)" href={tt({ status: workingStatuses.join(",") })} delay={0} />
         <Kpi label="Projects without a team" value={teams.noTeamWorkingCount ?? teams.noTeamWorking.length} hint={`${teams.active} teams active in Teams`} color="var(--green)" href={tt({ team: "none" })} delay={60} />
         <Kpi label="Time Trackers with gaps" value={tr.withIssues} of={tr.evaluated} hint={`${tr.complete} complete · ${tr.hours.toLocaleString("en-US")} h logged`} color="var(--amber)" href={tt({ issues: "1" })} delay={120} />
-        <Kpi label="IVION sites" value={iv?.sites || 0} hint={iv ? (iv.live != null && iv.usageReadAt ? `${iv.live} live · ${iv.unloaded} unloaded${iv.newToday ? ` · ${iv.newToday} new today` : ""}` : `${iv.published} published`) : "Not read yet"} color="#7C8BA1" href="/ivion?tab=projects" delay={180} />
+        <Kpi label="IVION sites" value={iv?.sites || 0} hint={iv ? (iv.live != null && iv.usageReadAt ? `${iv.live} live · ${iv.unloaded} unloaded${iv.newToday ? ` · ${iv.newToday} new today` : ""}` : `${iv.published} published`) : "Not read yet"} color="#7C8BA1" href="/ivion" delay={180} />
         <Kpi label="Processing in IVION" value={iv?.running.length || 0} hint={iv ? `${iv.finishedTasks7d} tasks finished this week` : undefined} color="var(--amber)" href="/ivion?tab=processing" delay={240} />
         <Kpi label="Waiting in IVION" value={waiting} hint={iv ? `${iv.stage.ready} to process · ${iv.stage.processed} to download & align` : undefined} color="var(--red)" href="/ivion?filter=ready" delay={300} />
       </div>
 
+      <BoardStrip />
+
       {iv && (
         <section className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Panel title="IVION pipeline" sub="Every dataset received, by where it is now. Click a stage to see its sites." href="/ivion?tab=projects">
+          <Panel title="IVION pipeline" sub="Every dataset received, by where it is now. Click a stage to see its sites." href="/ivion">
             <StageBar stages={stages} />
             <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
               {stages.map((s) => (
@@ -213,7 +216,7 @@ export function Overview({ sum }: { sum: Summary | null }) {
                 </li>
               ))}
             </ul>
-            <Link href="/ivion?tab=health" className="mt-5 grid gap-4 border-t border-[var(--border)] pt-4 hover:opacity-80 sm:grid-cols-3" aria-label="IVION instance health">
+            <Link href="/ivion" className="mt-5 grid gap-4 border-t border-[var(--border)] pt-4 hover:opacity-80 sm:grid-cols-3" aria-label="IVION instance health">
               {iv.instance?.panoramas && (
                 <Meter label="Panoramas loaded" used={iv.instance.panoramas.used} total={iv.instance.panoramas.total} text={`${iv.instance.panoramas.used.toLocaleString("en-US")} of ${iv.instance.panoramas.total.toLocaleString("en-US")}`} />
               )}

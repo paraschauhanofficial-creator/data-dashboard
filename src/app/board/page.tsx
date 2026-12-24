@@ -1,7 +1,11 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties } from "react";
-import { Check, ChevronDown, ChevronRight, Hand } from "lucide-react";
+import { Suspense, useMemo, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { ArrowUpRight } from "lucide-react";
+import ProjectFocus, { ProjectLinks, inProject, useProjectParam } from "@/components/ui/ProjectFocus";
+import { ChevronDown, ChevronRight, Hand } from "lucide-react";
 import { PageShell, Panel, PageLoading } from "@/components/ui/Page";
 import SubTabs, { OVERSIGHT_TABS } from "@/components/ui/SubTabs";
 import Button from "@/components/ui/Button";
@@ -11,20 +15,15 @@ import SortSelect from "@/components/ui/SortSelect";
 import { sortProjects, dayMs, type ProjectSort } from "@/lib/sort-projects";
 import { authFetch } from "@/lib/auth-fetch";
 import { useSnapshot } from "@/lib/use-snapshot";
-import { BOARD_STAGES, type BoardData, type BoardRow, type BoardStageKey, type Cell } from "@/lib/board-types";
+import { StageBlocks, STAGE_LEGEND, cellText } from "@/components/StageBlocks";
+import { BOARD_STAGES, waitingLink, type BoardData, type BoardRow, type BoardStageKey } from "@/lib/board-types";
 
 // Oversight → Board: every project on the Production Tracker as a row of
 // stages, Awaiting data → Delivered. Pick a project for what it is waiting
 // for, its dates and its sub-projects. A stage can be set by hand.
 
-type Show = "all" | "awaiting" | "production" | "done" | "delivered" | "due";
-const LEGEND: Record<string, CSSProperties> = {
-  done: { backgroundColor: "var(--green)" },
-  partial: { background: "linear-gradient(90deg, var(--amber) 50%, color-mix(in srgb, var(--amber) 18%, var(--surface-2)) 50%)" },
-  current: { backgroundColor: "var(--accent-soft)", boxShadow: "inset 0 0 0 2px var(--accent)" },
-  todo: { backgroundColor: "var(--surface-2)" },
-  na: { background: "repeating-linear-gradient(135deg, var(--surface-2) 0 4px, var(--surface) 4px 8px)" },
-};
+type Show = "all" | "awaiting" | "production" | "done" | "delivered" | "due" | "newdata" | `at-${BoardStageKey}`;
+const SHOWS: string[] = ["all", "awaiting", "production", "done", "delivered", "due", "newdata", ...BOARD_STAGES.map((s) => `at-${s.key}`)];
 
 const fmt = (s?: string) => {
   if (!s) return "—";
@@ -35,19 +34,35 @@ const dueText = (d: number | null) => (d == null ? "" : d < 0 ? `${-d}d overdue`
 const dueTone = (d: number | null) => (d == null ? "var(--faint)" : d < 0 ? "var(--red)" : d <= 7 ? "var(--amber)" : "var(--muted)");
 
 export default function BoardPage() {
+  return (
+    <Suspense>
+      <Board />
+    </Suspense>
+  );
+}
+
+// ?project=804 opens that project (picked, its sub-projects open);
+// ?show=due|awaiting|production|done|delivered|newdata picks a filter (Dashboard links).
+function Board() {
   const { data, loading, error, refresh } = useSnapshot<BoardData>("board", "/api/board");
+  const params = useSearchParams();
+  const [project, clearProject] = useProjectParam();
   const [q, setQ] = useState("");
-  const [show, setShow] = useState<Show>("all");
+  const [show, setShow] = useState<Show>(() => {
+    const v = params.get("show") as Show;
+    return v && SHOWS.includes(v) ? v : "all";
+  });
   const [client, setClient] = useState("");
   const [sort, setSort] = useState<ProjectSort>("attention");
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [picked, setPicked] = useState<string | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>(() => (project ? { [project.split("-")[0]]: true } : {}));
+  const [picked, setPicked] = useState<string | null>(() => project || null);
   const [editing, setEditing] = useState<{ row: BoardRow; stage: BoardStageKey } | null>(null);
 
   const rows = useMemo(() => {
     if (!data) return [];
     const t = q.trim().toLowerCase();
     const fits = (r: BoardRow) => {
+      if (project) return inProject(project, r.no, r.subs.map((x) => x.no));
       if (client && r.client !== client) return false;
       const all = [r, ...r.subs];
       if (t && !all.some((x) => [x.no, `p${x.no}`, x.name, x.client].some((v) => v && v.toLowerCase().includes(t)))) return false;
@@ -56,12 +71,18 @@ export default function BoardPage() {
       if (show === "done") return all.some((x) => x.cells.delivered.state === "current");
       if (show === "delivered") return r.cells.delivered.state === "done";
       if (show === "due") return r.daysLeft != null && r.daysLeft <= 7;
+      if (show === "newdata") return !!r.newData;
+      if (show.startsWith("at-")) {
+        // Projects at that stage now (Dashboard "Where projects are").
+        const i = BOARD_STAGES.findIndex((s) => `at-${s.key}` === show);
+        return r.cells.delivered.state !== "done" && r.at === i;
+      }
       return r.cells.delivered.state !== "done";
     };
     // Needs attention first: nearest (or overdue) delivery, then furthest behind.
     const base = data.rows.filter(fits).sort((a, b) => (a.daysLeft ?? 9999) - (b.daysLeft ?? 9999) || a.at - b.at);
     return sortProjects(base, sort, (r) => r.no, (r) => dayMs(r.dates.added));
-  }, [data, q, show, client, sort]);
+  }, [data, q, show, client, sort, project]);
 
   const count = (f: (r: BoardRow) => boolean) => (data ? data.rows.filter(f).length : 0);
   const sel = data?.rows.find((r) => r.no === picked) || data?.rows.flatMap((r) => r.subs).find((r) => r.no === picked) || null;
@@ -79,6 +100,7 @@ export default function BoardPage() {
     <PageShell title="Oversight" subtitle="Every project on the Production Tracker, from awaiting data to delivered. Pick a project to see what it is waiting for.">
       <SubTabs label="Oversight sections" tabs={OVERSIGHT_TABS} active="board" />
       {error && !data && <p className="text-sm text-[var(--red)]">{error}</p>}
+      <ProjectFocus no={project} onClear={clearProject} count={data ? rows.length : undefined} />
       {data && (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -95,6 +117,11 @@ export default function BoardPage() {
           </div>
           <div className="mb-4">
             <ChipRow>
+              {show.startsWith("at-") && (
+                <Chip active onClick={() => setShow("all")}>
+                  At {BOARD_STAGES.find((s) => `at-${s.key}` === show)?.label} ×
+                </Chip>
+              )}
               <Chip active={show === "all"} onClick={() => setShow("all")} count={count((r) => r.cells.delivered.state !== "done")}>
                 Not delivered
               </Chip>
@@ -110,6 +137,9 @@ export default function BoardPage() {
               <Chip active={show === "due"} onClick={() => setShow("due")} count={count((r) => r.daysLeft != null && r.daysLeft <= 7)} tone="red">
                 Due within 7 days
               </Chip>
+              <Chip active={show === "newdata"} onClick={() => setShow("newdata")} count={count((r) => !!r.newData)}>
+                New data
+              </Chip>
               <Chip active={show === "delivered"} onClick={() => setShow("delivered")} count={count((r) => r.cells.delivered.state === "done")}>
                 Delivered
               </Chip>
@@ -123,8 +153,9 @@ export default function BoardPage() {
                 <span>Project</span>
                 <span className="grid grid-cols-6 gap-[3px] px-[3px]">
                   {BOARD_STAGES.map((s) => (
-                    <span key={s.key} className="text-center">
-                      {s.label}
+                    <span key={s.key} className="truncate text-center" title={s.label}>
+                      <span className="2xl:hidden">{s.short}</span>
+                      <span className="hidden 2xl:inline">{s.label}</span>
                     </span>
                   ))}
                 </span>
@@ -150,7 +181,7 @@ export default function BoardPage() {
               <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--border)] px-4 py-2.5 text-[11px] text-[var(--muted)]">
                 {(["done", "partial", "current", "todo", "na"] as const).map((k) => (
                   <span key={k} className="inline-flex items-center gap-1.5">
-                    <span className="h-[11px] w-[18px] rounded-[2px]" style={LEGEND[k]} />
+                    <span className="h-[11px] w-[18px] rounded-[2px]" style={STAGE_LEGEND[k]} />
                     {k === "done" ? "Done" : k === "partial" ? "Partly (fill shows how much)" : k === "current" ? "Now" : k === "todo" ? "Not yet" : "Not needed"}
                   </span>
                 ))}
@@ -183,11 +214,6 @@ export default function BoardPage() {
   );
 }
 
-function cellText(c: Cell) {
-  const s = c.state === "done" ? "Done" : c.state === "partial" ? "Partly done" : c.state === "current" ? "Now" : c.state === "na" ? "Not needed" : "Not yet";
-  const m = c.manual ? ` · set by ${c.manual.by}, ${fmt(c.manual.at)}` : "";
-  return `${s}${c.note ? `: ${c.note}` : ""}${m}`;
-}
 
 // One project: its name, then its six stages as a track.
 function RowLine({ r, picked, open, onToggle, onPick, onCell }: { r: BoardRow; picked: boolean; open?: boolean; onToggle?: () => void; onPick: () => void; onCell: (s: BoardStageKey) => void }) {
@@ -216,59 +242,12 @@ function RowLine({ r, picked, open, onToggle, onPick, onCell }: { r: BoardRow; p
           )}
         </button>
       </div>
-      <Track r={r} onCell={onCell} />
+      <StageBlocks cells={r.cells} onCell={onCell} />
       <span className="num text-xs md:text-right" style={{ color: dueTone(r.daysLeft) }}>
         {dueText(r.daysLeft) || (r.dates.target ? fmt(r.dates.target) : "")}
       </span>
     </div>
   );
-}
-
-// Six stages as a strip of blocks: green done, amber filled as far as it is
-// done, blue outline for where the project is now, striped when not needed.
-function Track({ r, onCell }: { r: BoardRow; onCell: (s: BoardStageKey) => void }) {
-  return (
-    <div className="grid grid-cols-6 gap-[3px] rounded-[7px] bg-[var(--bg)] p-[3px]">
-      {BOARD_STAGES.map((s, i) => {
-        const c = r.cells[s.key];
-        const pct = Math.round(Math.max(0.08, Math.min(0.95, c.part ?? 0.5)) * 100);
-        const look: CSSProperties =
-          c.state === "done"
-            ? { backgroundColor: "var(--green)", color: "#0d2a19" }
-            : c.state === "partial"
-              ? { background: `linear-gradient(90deg, color-mix(in srgb, var(--amber) 85%, transparent) ${pct}%, color-mix(in srgb, var(--amber) 18%, var(--surface-2)) ${pct}%)`, color: "var(--text)", textShadow: "0 1px 2px rgba(0,0,0,.55)" }
-              : c.state === "current"
-                ? { backgroundColor: "var(--accent-soft)", color: "var(--accent)", boxShadow: "inset 0 0 0 2px var(--accent)" }
-                : c.state === "na"
-                  ? { background: "repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--surface) 6px 12px)", color: "var(--faint)" }
-                  : { backgroundColor: "var(--surface-2)", color: "var(--faint)" };
-        const label = c.state === "done" ? "" : c.state === "current" ? "Now" : c.state === "partial" ? shortNote(c.note) : c.state === "na" ? "Not needed" : "";
-        return (
-          <button
-            key={s.key}
-            type="button"
-            onClick={() => onCell(s.key)}
-            title={`${s.label}: ${cellText(c)}`}
-            aria-label={`${s.label}: ${cellText(c)}`}
-            className={`relative flex h-[30px] min-w-0 items-center justify-center gap-1 px-1 text-[11.5px] font-semibold transition-[filter] hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] ${
-              i === 0 ? "rounded-l-[5px] rounded-r-[3px]" : i === 5 ? "rounded-l-[3px] rounded-r-[5px]" : "rounded-[3px]"
-            }`}
-            style={look}
-          >
-            {c.state === "done" && <Check size={14} strokeWidth={3} />}
-            {label && <span className="hidden truncate md:inline">{label}</span>}
-            {c.manual && <Hand size={10} className="absolute right-1 top-1 opacity-80" />}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-// "3 of 5 processed" → "3 of 5"; "Done for the earlier data (8 of 10 datasets)" → "8 of 10".
-function shortNote(note?: string) {
-  const m = /(\d+)\s+of\s+(\d+)/.exec(note || "");
-  return m ? `${m[1]} of ${m[2]}` : "Partly";
 }
 
 function Notes({ r, main, onPick }: { r: BoardRow; main: BoardRow | null; onPick: (no: string) => void }) {
@@ -280,7 +259,10 @@ function Notes({ r, main, onPick }: { r: BoardRow; main: BoardRow | null; onPick
           ← P{main.no} {main.name}
         </button>
       )}
-      <p className="num text-sm font-semibold text-[var(--accent)]">P{r.no}</p>
+      <Link href={`/project/${encodeURIComponent(r.no)}`} className="group inline-flex items-center gap-1">
+        <span className="num text-sm font-semibold text-[var(--accent)]">P{r.no}</span>
+        <ArrowUpRight size={13} className="text-[var(--accent)] opacity-70 group-hover:opacity-100" />
+      </Link>
       <h2 className="text-base font-semibold">{r.name}</h2>
       <p className="text-xs text-[var(--muted)]">{[r.client, r.status].filter(Boolean).join(" · ")}</p>
       <p className="mt-2 text-sm">
@@ -292,15 +274,27 @@ function Notes({ r, main, onPick }: { r: BoardRow; main: BoardRow | null; onPick
         )}
       </p>
 
+      <ProjectLinks no={r.no} here="board" className="mt-2" />
+
       <h3 className="mt-4 text-xs font-medium text-[var(--muted)]">Waiting for</h3>
       {r.waiting.length ? (
         <ul className="mt-1.5 space-y-1 text-sm">
-          {r.waiting.map((w) => (
-            <li key={w} className="flex gap-2">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: /overdue|failed/i.test(w) ? "var(--red)" : "var(--amber)" }} />
-              {w}
-            </li>
-          ))}
+          {r.waiting.map((w) => {
+            const go = waitingLink(r.no, w);
+            return (
+              <li key={w} className="flex gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: /overdue|failed/i.test(w) ? "var(--red)" : "var(--amber)" }} />
+                <span className="min-w-0">
+                  {w}
+                  {go && (
+                    <Link href={go.href} className="ml-1.5 whitespace-nowrap text-xs text-[var(--accent)] hover:underline">
+                      {go.label} →
+                    </Link>
+                  )}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="mt-1 text-sm text-[var(--muted)]">Nothing is holding it.</p>

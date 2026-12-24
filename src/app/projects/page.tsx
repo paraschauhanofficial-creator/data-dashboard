@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { PageShell, Panel, PageLoading, EmptyState } from "@/components/ui/Page";
 import Pill, { type Tone } from "@/components/ui/Pill";
 import { Chip, ChipRow, SearchBox, Select } from "@/components/ui/Controls";
 import SortSelect from "@/components/ui/SortSelect";
 import ProjectDetails from "@/components/ProjectDetails";
+import ProjectFocus, { inProject, useProjectParam } from "@/components/ui/ProjectFocus";
 import { sortProjects, dayMs, type ProjectSort } from "@/lib/sort-projects";
 import { getSnapshot, useSnapshot, useSnapshotUpdates } from "@/lib/use-snapshot";
 import type { ProjectListRow, ProjectsData } from "@/lib/projects-view";
@@ -50,13 +51,23 @@ const fmt = (s?: string) => {
 };
 
 export default function ProjectsPage() {
+  return (
+    <Suspense>
+      <Projects />
+    </Suspense>
+  );
+}
+
+function Projects() {
   const { data, loading, error } = useSnapshot<ProjectsData>("projects", "/api/projects/list");
+  // ?project=804: that project only, its details open.
+  const [project, clearProject] = useProjectParam();
   const [q, setQ] = useState("");
   const [show, setShow] = useState<Show>("active");
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState<ProjectSort>("newest");
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [details, setDetails] = useState<string | null>(null);
+  const [details, setDetails] = useState<string | null>(() => project || null);
   const [ivion, setIvion] = useState<Record<string, IvSum[]>>({});
 
   // Each project's IVION sites for the details panel.
@@ -94,9 +105,9 @@ export default function ProjectsPage() {
     }
     const list = [...byMain.entries()]
       .map(([no, g]) => ({ no, main: g.main, subs: g.subs.sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true })), lead: g.main || g.subs[0] }))
-      .filter((g) => [g.main, ...g.subs].some((p) => p && fits(p)));
+      .filter((g) => (project ? inProject(project, g.no, g.subs.map((x) => x.no)) : [g.main, ...g.subs].some((p) => p && fits(p))));
     return sortProjects(list, sort, (g) => g.no, (g) => Math.max(...[g.main, ...g.subs].map((p) => dayMs(p?.added))));
-  }, [data, q, show, status, sort]);
+  }, [data, q, show, status, sort, project]);
 
   if (loading && !data) return <PageLoading />;
   const count = (f: (p: ProjectListRow) => boolean) => (data ? data.projects.filter(f).length : 0);
@@ -104,6 +115,7 @@ export default function ProjectsPage() {
   return (
     <PageShell title="Projects" subtitle="Every Tijori project with its team, time tracker, IVION data and project drives. Pick one for the details.">
       {error && !data && <p className="text-sm text-[var(--red)]">{error}</p>}
+      <ProjectFocus no={project} onClear={clearProject} count={data ? groups.length : undefined} />
       {data && (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">

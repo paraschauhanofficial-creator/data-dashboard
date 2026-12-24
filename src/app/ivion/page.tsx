@@ -13,6 +13,7 @@ import SortSelect from "@/components/ui/SortSelect";
 import { sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import { authFetch } from "@/lib/auth-fetch";
 import { useSnapshot } from "@/lib/use-snapshot";
+import ProjectFocus, { ProjectLinks, inProject, useProjectParam } from "@/components/ui/ProjectFocus";
 import type { Counts, DsState, IvionView, ViewDataset, ViewProject, ViewSite, ViewTask } from "@/lib/ivion-view";
 
 // IVION: what is happening now, what is being processed, and what is in
@@ -67,7 +68,13 @@ export default function IvionPageWrap() {
 function IvionPage() {
   const router = useRouter();
   const params = useSearchParams();
-  const { data, loading, error, refresh } = useSnapshot<IvionView>("ivion", "/api/ivion?view=1");
+  const { data: all, loading, error, refresh } = useSnapshot<IvionView>("ivion", "/api/ivion?view=1");
+  // ?project=804: that project only.
+  const [project, clearProject] = useProjectParam();
+  const data = useMemo(
+    () => (all && project ? { ...all, projects: all.projects.filter((p) => inProject(project, p.no, p.subs.map((x) => x.no))) } : all),
+    [all, project]
+  );
   const [now] = useState(() => Date.now());
 
   // ?tab=now|processing|dm (older links: health, projects → now), ?site=NAME,
@@ -80,7 +87,12 @@ function IvionPage() {
       : tabParam === "dm" || ["bundled", "added", "dm"].includes(filterParam)
         ? "dm"
         : "now";
-  const pick = (id: string) => router.replace(id === "now" ? "/ivion" : `/ivion?tab=${id}`, { scroll: false });
+  const pick = (id: string) => {
+    const q = new URLSearchParams();
+    if (id !== "now") q.set("tab", id);
+    if (project) q.set("project", project);
+    router.replace(q.toString() ? `/ivion?${q}` : "/ivion", { scroll: false });
+  };
 
   const [q, setQ] = useState(() => params.get("site") || "");
   const [sort, setSort] = useState<ProjectSort>("attention");
@@ -137,6 +149,7 @@ function IvionPage() {
         ]}
       />
       {error && !data && <p className="text-sm text-[var(--red)]">{error}</p>}
+      <ProjectFocus no={project} onClear={clearProject} count={data?.projects.length} />
       {data && (
         <>
           {tab === "now" && <NowTab data={data} now={now} q={q} setQ={setQ} sort={sort} setSort={setSort} onLink={setLinking} onTick={(site, field, on) => post({ action: "handover", site, field, on })} />}
@@ -425,7 +438,9 @@ function DmTab({ data, ...lp }: { data: IvionView } & ListProps) {
 // Project list with dropdowns
 
 function ProjectList({ list, empty, render, summary }: { list: ViewProject[]; empty: string; render: (p: ViewProject) => React.ReactNode; summary: (p: ViewProject) => React.ReactNode }) {
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  // Opened at one project (?project=): its dropdown starts open.
+  const asked = useSearchParams().get("project");
+  const [open, setOpen] = useState<Record<string, boolean>>(() => (list.length === 1 && asked ? { [list[0].no]: true } : {}));
   const [limit, setLimit] = useState(40);
   if (!list.length) return <Panel className="p-5 text-sm text-[var(--muted)]">{empty}</Panel>;
   return (
@@ -456,7 +471,12 @@ function ProjectList({ list, empty, render, summary }: { list: ViewProject[]; em
                   </span>
                 </span>
               </button>
-              {isOpen && <div className="border-t border-[var(--border)] bg-[var(--bg)] px-4 py-4">{render(p)}</div>}
+              {isOpen && (
+                <div className="border-t border-[var(--border)] bg-[var(--bg)] px-4 py-4">
+                  {p.name && <ProjectLinks no={p.no} here="ivion" className="mb-3" />}
+                  {render(p)}
+                </div>
+              )}
             </li>
           );
         })}

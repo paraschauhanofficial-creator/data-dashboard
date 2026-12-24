@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { PageShell, PageLoading } from "@/components/ui/Page";
@@ -23,7 +23,9 @@ export default function DataPage() {
   if (authLoading) return <PageLoading />;
   return (
     <PageShell title="Data" subtitle="What IVION has against what is on the project drives, and each project's Revit check.">
-      <DataOverview />
+      <Suspense>
+        <DataOverview />
+      </Suspense>
     </PageShell>
   );
 }

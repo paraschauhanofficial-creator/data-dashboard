@@ -1,5 +1,6 @@
 "use client";
 
+import ProjectText from "@/components/ProjectText";
 import SubTabs, { TEAMS_TABS } from "@/components/ui/SubTabs";
 import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, Play, RefreshCw } from "lucide-react";
@@ -106,7 +107,7 @@ function Contents({ day }: { day: Day }) {
           <ol className="space-y-2 text-sm">
             {day.tasks.map((t, i) => (
               <li key={i} className="leading-snug text-[var(--muted)]">
-                <span className="font-medium text-[var(--text)]">{t.title}:</span> {t.text}
+                <span className="font-medium text-[var(--text)]">{t.title}:</span> <ProjectText text={t.text} />
               </li>
             ))}
           </ol>
@@ -125,7 +126,9 @@ function Contents({ day }: { day: Day }) {
               {day.prevTasks.map((t, i) => (
                 <li key={i} className="flex gap-2 leading-snug">
                   <span className={t.done ? "text-[var(--green)]" : "text-[var(--faint)]"}>{t.done ? "☒" : "☐"}</span>
-                  <span className={t.done ? "text-[var(--faint)]" : "text-[var(--muted)]"}>{t.text}</span>
+                  <span className={t.done ? "text-[var(--faint)]" : "text-[var(--muted)]"}>
+                    <ProjectText text={t.text} />
+                  </span>
                 </li>
               ))}
             </ul>
@@ -143,7 +146,7 @@ function Contents({ day }: { day: Day }) {
                 </li>
               ) : (
                 <li key={i} className="ml-3 leading-snug text-[var(--muted)]">
-                  <span className="text-[var(--text)]">{n.title}:</span> {n.text}
+                  <span className="text-[var(--text)]">{n.title}:</span> <ProjectText text={n.text} />
                 </li>
               )
             )}

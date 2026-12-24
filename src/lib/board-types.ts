@@ -1,12 +1,12 @@
 // The Oversight board's stages and shapes (shared by the page and the server).
 
 export const BOARD_STAGES = [
-  { key: "awaiting", label: "Awaiting data" },
-  { key: "ivion", label: "Data in IVION" },
-  { key: "downloaded", label: "Data downloaded" },
-  { key: "production", label: "In production" },
-  { key: "productionDone", label: "Production done" },
-  { key: "delivered", label: "Delivered" },
+  { key: "awaiting", label: "Awaiting data", short: "Awaiting" },
+  { key: "ivion", label: "Data in IVION", short: "In IVION" },
+  { key: "downloaded", label: "Data downloaded", short: "On drive" },
+  { key: "production", label: "In production", short: "Production" },
+  { key: "productionDone", label: "Production done", short: "Prod. done" },
+  { key: "delivered", label: "Delivered", short: "Delivered" },
 ] as const;
 export type BoardStageKey = (typeof BOARD_STAGES)[number]["key"];
 export type CellState = "done" | "current" | "partial" | "todo" | "na";
@@ -36,3 +36,21 @@ export type BoardRow = {
 };
 export type BoardData = { updatedAt: string; rows: BoardRow[]; clients: string[] };
 
+
+// Where a "waiting for" line gets fixed. A sub-project's line starts with its
+// number ("804-1: …"); the link opens that page at that project.
+export function waitingLink(no: string, text: string): { href: string; label: string } | null {
+  const m = /^(\d+(?:-\d+)*):\s*(.*)$/.exec(text);
+  const n = m ? m[1] : no;
+  const t = m ? m[2] : text;
+  const q = `project=${encodeURIComponent(n)}`;
+  if (/in teams/i.test(t)) return { href: `/time-tracking?${q}`, label: "Teams" };
+  if (/time tracker/i.test(t)) return { href: `/time-tracking?${q}`, label: "Time Tracking" };
+  if (/production to do/i.test(t)) return null;
+  if (/not (downloaded|on the drive)|to download/i.test(t)) return { href: `/data?${q}`, label: "Data" };
+  if (/dataset management|bundle/i.test(t)) return { href: `/ivion?tab=dm&${q}`, label: "IVION" };
+  if (/processing|uploading|upload failed|uploads failed|not processed/i.test(t)) return { href: `/ivion?tab=processing&${q}`, label: "IVION" };
+  if (/ivion|scan data/i.test(t)) return { href: `/ivion?${q}`, label: "IVION" };
+  if (/delivery/i.test(t)) return { href: `/todo?tab=deliveries&${q}`, label: "Deliveries" };
+  return null;
+}

@@ -62,7 +62,7 @@ type DataProject = { no: string; folders: string[]; unit: { files: number; state
 // IVION datasets that are not processed yet (still coming in IVION).
 const IN_FLIGHT = new Set(["uploading", "ready", "processing"]); // failed uploads are listed in "waiting", not held as new data
 const STAGE_INDEX = Object.fromEntries(BOARD_STAGES.map((s, i) => [s.key, i])) as Record<BoardStageKey, number>;
-type TtProject = { no: string; issues: string[]; evaluated: boolean };
+type TtProject = { no: string; issues: string[]; evaluated: boolean; teamState?: string };
 
 export async function buildBoard(): Promise<BoardData> {
   const { readOrBuild: readSnapshot } = await import("@/lib/snapshots");
@@ -123,6 +123,9 @@ export async function buildBoard(): Promise<BoardData> {
     cells.productionDone = prodDone ? { state: "done" } : { state: "todo" };
     cells.delivered = delivered ? { state: "done", note: r.lastDelivered ? `Last ${r.lastDelivered}` : undefined } : prodDone ? { state: "current", note: "Ready to deliver" } : { state: "todo" };
     if (inProd && !prodDone && t?.issues?.length) waiting.push(...t.issues.slice(0, 2).map((x) => `Time tracker: ${x}`));
+    // In production with no team in Teams (main projects; sub-projects share it).
+    if (inProd && !delivered && !isSub && t?.teamState === "none") waiting.push("No team in Teams yet");
+    if (inProd && !prodDone && !isSub && t?.teamState === "archived") waiting.push("Its team in Teams is archived");
     if (awaiting && !(c && c.total)) waiting.unshift("Waiting for the scan data");
 
     // More data after the project moved on (re-scans, extra floors): the
