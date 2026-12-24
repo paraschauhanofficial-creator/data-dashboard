@@ -291,13 +291,18 @@ export async function saveTrackers(
   return { trackers: Object.keys(store.trackers).length };
 }
 
+// Team names compared loosely (case, spaces).
+const teamKey = (n: string) => n.toLowerCase().replace(/\s+/g, " ").trim();
+
 export async function saveTeams(namesIn: unknown, archivedIn?: unknown) {
   if (!Array.isArray(namesIn) || namesIn.length === 0) return { teams: 0 };
   const store = await getTrackerStore();
   const clean = (v: unknown[]) => v.map((n) => str(n, 200)).filter(Boolean).slice(0, 3000) as string[];
+  const archived = Array.isArray(archivedIn) ? clean(archivedIn) : null;
+  const archivedKey = new Set((archived || []).map(teamKey));
   store.activeTeams = {
-    names: clean(namesIn),
-    archived: Array.isArray(archivedIn) ? clean(archivedIn) : null,
+    names: clean(namesIn).filter((n) => !archivedKey.has(teamKey(n))),
+    archived,
     readAt: new Date().toISOString(),
   };
   await writeJson(TRACKER_FILE, store);
@@ -426,9 +431,12 @@ function projectTeamStateOf(
 ): ProjectTeamState {
   if (!teams) return "unknown";
   const parent = no.split("-")[0];
-  for (const n of [no, parent]) if (teams.active.has(n)) return "active";
+  // The project's own team first (769-36's own team), then the parent's (769).
+  for (const n of no === parent ? [no] : [no, parent]) {
+    if (teams.active.has(n)) return "active";
+    if (teams.archived?.has(n)) return "archived";
+  }
   if (!teams.archived) return "archived"; // older SyncHub: only active teams known
-  for (const n of [no, parent]) if (teams.archived.has(n)) return "archived";
   return "none";
 }
 
@@ -440,19 +448,24 @@ const squash = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
 // A team site's address starts with the team name (channel sites add the
 // channel name after it), so "P-796- Nelson- 12 Oak Park Dr" matches
 // /sites/P-796-Nelson-12OakParkDr-ModelingandQC.
-function teamStateOf(t: TrackerFile, active: string[] | null): TeamState {
+function teamStateOf(t: TrackerFile, active: string[] | null, archived: string[] = []): TeamState {
   const url = t.webUrl || t.path || "";
   if (/-my\.sharepoint\.com/i.test(url) || /\/personal\//i.test(url)) return "onedrive";
   if (!active) return "unknown";
   const seg = squash(decodeURIComponent((url.split("/sites/")[1] || "").split("/")[0] || ""));
   const title = squash(t.site || "");
   if (!seg && !title) return "unknown";
-  for (const name of active) {
-    const n = squash(name);
-    if (n.length < 4) continue;
-    if (seg.startsWith(n) || title.startsWith(n)) return "active";
+  // The longest team name the site starts with decides, so an archived
+  // "P-517-SGH-Phase 2" is not taken for the active "P-517-SGH".
+  let best: { len: number; state: TeamState } | null = null;
+  for (const [list, state] of [[active, "active"], [archived, "archived"]] as const) {
+    for (const name of list) {
+      const n = squash(name);
+      if (n.length < 4 || n.length <= (best?.len ?? 0)) continue;
+      if (seg.startsWith(n) || title.startsWith(n)) best = { len: n.length, state };
+    }
   }
-  return "archived";
+  return best ? best.state : "archived";
 }
 
 export async function buildTimeTracking() {
@@ -551,7 +564,11 @@ export async function buildTimeTracking() {
   }
 
   const now = Date.now();
-  const activeTeams = tr.activeTeams?.names?.length ? tr.activeTeams.names : null;
+  // Active teams never include an archived one (older SyncHub could list an
+  // archived team as active when Teams' archive filter wasn't read).
+  const archivedKey = new Set((tr.activeTeams?.archived || []).map(teamKey));
+  const activeList = (tr.activeTeams?.names || []).filter((n) => !archivedKey.has(teamKey(n)));
+  const activeTeams = activeList.length ? activeList : null;
   // Number → active team name, e.g. "769" → "P-769-Edge Inference- Sites Portfolio".
   const activeTeamName = new Map<string, string>();
   for (const n of activeTeams || []) {
@@ -725,7 +742,7 @@ export async function buildTimeTracking() {
             error: t.error,
             others: files.length - 1,
             shared: shared.has(r.no + "|" + t.path),
-            teamState: teamStateOf(t, activeTeams),
+            teamState: teamStateOf(t, activeTeams, tr.activeTeams?.archived || []),
           }
         : null,
       sheets,

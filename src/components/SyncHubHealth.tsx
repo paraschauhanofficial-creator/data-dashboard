@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import Button from "@/components/ui/Button";
 import { authFetch } from "@/lib/auth-fetch";
+import { subscribeUpdates } from "@/lib/use-snapshot";
+import type { SignIns } from "@/lib/signins";
 
 // SyncHub page: is everything healthy, and how much of Vercel's and
 // Supabase's free allowance is being used. Loaded when the page opens (and
@@ -20,6 +22,7 @@ type Health = {
   jobs: Record<string, { at: string; ok: boolean; note?: string }>;
   paused: { at: string; by: string } | null;
   supabase: SupabaseUsage | null;
+  signins: SignIns | null;
 };
 type SbMeter = { total: number; days: { day: string; q: number }[]; breakdown: { key: string; q: number }[] };
 type SupabaseUsage = {
@@ -134,6 +137,28 @@ export default function SyncHubHealth() {
     return () => clearTimeout(t);
   }, [load]);
 
+  // Sign-ins follow SyncHub's check-ins while the page is open (at most once a minute).
+  useEffect(() => {
+    let last = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      last = Date.now();
+      const res = await authFetch("/api/synchub/health?part=signins").catch(() => null);
+      if (!res?.ok) return;
+      const b = (await res.json().catch(() => null)) as { signins?: SignIns } | null;
+      if (b?.signins) setH((prev) => (prev ? { ...prev, signins: b.signins! } : prev));
+    };
+    const off = subscribeUpdates((names) => {
+      if (!names.includes("presence")) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void refresh(), Math.max(2000, 60_000 - (Date.now() - last)));
+    });
+    return () => {
+      off?.();
+      clearTimeout(timer);
+    };
+  }, []);
+
   const setPaused = async (paused: boolean) => {
     setPausing(true);
     setPauseAsk(false);
@@ -203,6 +228,8 @@ export default function SyncHubHealth() {
               SyncHub is paused everywhere, since {new Date(h.paused.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })} by {h.paused.by}. Nothing is read or posted until you resume it.
             </p>
           )}
+
+          {h.signins && <SignInsBlock s={h.signins} />}
 
           {/* Supabase's own figures for the whole organisation */}
           <SupabaseBlock s={h.supabase} />
@@ -362,6 +389,68 @@ function SupabaseBlock({ s }: { s: SupabaseUsage | null }) {
           By service: {s.egress.breakdown.sort((a, b) => b.q - a.q).map((b) => `${b.key} ${gb(b.q)}`).join(" · ")}
         </p>
       )}
+    </div>
+  );
+}
+
+// Sites SyncHub works in, and whether each is signed in (newest evidence wins).
+const STATE_LOOK: Record<string, { text: string; color: string }> = {
+  in: { text: "Signed in", color: "var(--green)" },
+  out: { text: "Signed out", color: "var(--red)" },
+  off: { text: "Turned off", color: "var(--faint)" },
+  unknown: { text: "Not checked", color: "var(--faint)" },
+};
+
+function SignInsBlock({ s }: { s: SignIns }) {
+  const n = s.out.length;
+  return (
+    <div className="mt-5">
+      {n > 0 && (
+        <div role="alert" className="mb-4 rounded-lg border border-[var(--red)]/45 bg-[var(--red)]/10 px-3.5 py-3 text-sm">
+          <p className="font-semibold text-[var(--red)]">
+            Signed out of {n === 1 ? "1 site" : `${n} sites`}: {s.out.join(", ")}
+          </p>
+          <p className="mt-1 text-[var(--muted)]">
+            SyncHub can&apos;t read or post there until you sign in again in the Chrome profile it runs in on the office PC. This clears by itself at SyncHub&apos;s next check-in.
+          </p>
+        </div>
+      )}
+      <p className="text-xs text-[var(--faint)]">
+        Sign-ins SyncHub uses
+        {s.stale && <span className="text-[var(--amber)]"> · SyncHub last checked in {ago(s.lastSeen)}, so these may be out of date</span>}
+      </p>
+      <ul className="mt-1.5 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+        {s.rows.map((r) => {
+          const look = STATE_LOOK[r.state] || STATE_LOOK.unknown;
+          const out = r.state === "out";
+          return (
+            <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2.5 text-sm md:grid-cols-[minmax(0,1.1fr)_8.5rem_minmax(0,1.8fr)_7.5rem]">
+              <div className="min-w-0">
+                <p className="font-medium">{r.name}</p>
+                <p className="text-xs text-[var(--faint)]">{r.uses}</p>
+              </div>
+              <span className="col-start-1 flex items-center gap-2 md:col-start-auto" style={{ color: look.color }}>
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: look.color, boxShadow: out ? "0 0 0 3px color-mix(in srgb, var(--red) 22%, transparent)" : undefined }} />
+                {look.text}
+              </span>
+              <span className="col-span-2 text-[var(--muted)] md:col-span-1">
+                {r.why}
+                {r.at && <span className="text-[var(--faint)]"> · {ago(r.at)}</span>}
+              </span>
+              <a
+                href={r.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`col-start-2 row-start-1 justify-self-end whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs md:col-start-auto md:row-start-auto ${
+                  out ? "border-[var(--red)]/50 bg-[var(--red)]/15 text-[var(--text)]" : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]"
+                }`}
+              >
+                {out ? `Open ${r.name.split(" ")[0] === "Microsoft" ? "Teams" : r.name.split(" ")[0]}` : "Open"}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

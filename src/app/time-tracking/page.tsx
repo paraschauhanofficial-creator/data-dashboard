@@ -537,6 +537,13 @@ export default function TimeTrackingPage() {
     return { clients: sorted(clients), people: sorted(people), categories: sorted(categories), issues: sorted(issues) };
   }, [projects]);
 
+  // How many projects each team filter would show.
+  const teamCounts = useMemo(() => {
+    const c = { active: 0, archived: 0, none: 0 };
+    for (const p of projects) if (p.teamState === "active" || p.teamState === "archived" || p.teamState === "none") c[p.teamState]++;
+    return c;
+  }, [projects]);
+
   // Everything except the status chip, so each chip can show its own count.
   const matchesExceptStatus = useCallback(
     (p: ProjectView) => {
@@ -1418,9 +1425,9 @@ export default function TimeTrackingPage() {
                 <option value="projects">Not in Production Tracker</option>
               </optgroup>
               <optgroup label={data?.teamsReadAt ? "Project's team in Teams" : "Project's team (waiting for SyncHub's Teams list)"}>
-                <option value="team-active" disabled={!data?.teamsReadAt}>Active teams</option>
-                <option value="team-archived" disabled={!data?.teamsReadAt}>Archived teams</option>
-                <option value="team-none" disabled={!data?.teamsReadAt}>Team not created yet</option>
+                <option value="team-active" disabled={!data?.teamsReadAt}>Active teams ({teamCounts.active})</option>
+                <option value="team-archived" disabled={!data?.teamsReadAt}>Archived teams ({teamCounts.archived})</option>
+                <option value="team-none" disabled={!data?.teamsReadAt}>Team not created yet ({teamCounts.none})</option>
               </optgroup>
               <optgroup label="Tracker location">
                 <option value="onedrive">Tracker in OneDrive</option>

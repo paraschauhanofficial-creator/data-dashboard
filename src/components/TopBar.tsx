@@ -1,30 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck, Loader2, X } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
 import AppUpdate from "@/components/AppUpdate";
 import SearchBox from "@/components/SearchBox";
+import { MobileNav } from "@/components/SideNav";
 import { startPush } from "@/lib/native-app";
 import { useSyncHubPresence } from "@/components/SyncHubStatus";
 import { useNotifications, type Alert, type Note, type Process } from "@/components/useNotifications";
 
-// The bar at the top of every page: sections, what is running, the
-// notification bell, SyncHub's state and the account menu.
-
-const TABS: { href: string; label: string; also?: string[] }[] = [
-  { href: "/", label: "Dashboard" },
-  // Oversight: the To-do list and the Pipeline, as sub-tabs.
-  { href: "/board", label: "Oversight", also: ["/todo", "/pipeline"] },
-  { href: "/projects", label: "Projects" },
-  { href: "/data", label: "Data" },
-  { href: "/ivion", label: "IVION" },
-  // Teams: Time Tracking and MOM, as sub-tabs.
-  { href: "/time-tracking", label: "Teams", also: ["/mom"] },
-  // SyncHub: opened from the SyncHub chip on the right.
-];
+// The bar at the top of every page: search, SyncHub's state, what is running,
+// the notification bell and the account menu. The sections are in the menu
+// on the left (SideNav).
 
 const LEVEL_COLOR: Record<string, string> = {
   info: "var(--accent)",
@@ -92,11 +82,8 @@ export default function TopBar() {
     <>
       <div className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur supports-[backdrop-filter]:bg-[var(--bg)]/75">
         <div className="flex w-full items-center gap-3 px-4 py-2.5 md:px-8">
-          <Link href="/" className="hidden shrink-0 items-baseline gap-1.5 text-sm font-semibold tracking-wide md:flex">
-            <span className="text-[var(--text)]">BIMstream</span>
-            <span className="font-normal text-[var(--faint)]">Data</span>
-          </Link>
-          <Tabs className="hidden min-w-0 flex-1 lg:flex" />
+          {/* Sections are in the menu on the left (SideNav); on a phone it opens from here. */}
+          <MobileNav />
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             <SearchBox />
             <SyncHubChip />
@@ -105,36 +92,10 @@ export default function TopBar() {
             <HeaderActions />
           </div>
         </div>
-        <Tabs className="flex px-4 pb-2 md:px-8 lg:hidden" />
         <AppUpdate />
       </div>
       <Toasts toasts={n.toasts} dismiss={n.dismiss} />
     </>
-  );
-}
-
-function Tabs({ className = "" }: { className?: string }) {
-  const pathname = usePathname();
-  const one = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"));
-  const active = (href: string) => one(href) || (TABS.find((t) => t.href === href)?.also || []).some(one);
-  return (
-    <nav aria-label="Sections" className={`scroll-x items-center gap-1 ${className}`}>
-      {TABS.map((t) => {
-        const on = active(t.href);
-        return (
-          <Link
-            key={t.href}
-            href={t.href}
-            aria-current={on ? "page" : undefined}
-            className={`relative shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              on ? "bg-[var(--surface-2)] text-[var(--text)]" : "text-[var(--muted)] hover:text-[var(--text)]"
-            }`}
-          >
-            {t.label}
-          </Link>
-        );
-      })}
-    </nav>
   );
 }
 

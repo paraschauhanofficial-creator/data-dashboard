@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { noteCreatorSignIn } from "@/lib/signins";
 import { wakeSyncHub } from "@/lib/synchub-wake";
 import { authorize } from "@/lib/synchub-store";
 import { accountFor, emptyResult, getJobs, saveJobs, viewOf, type TeamJob } from "@/lib/teams-create-store";
@@ -113,6 +114,8 @@ export async function GET(req: Request) {
 
   if (auth.via === "extension") {
     const account = (url.searchParams.get("account") || "").toLowerCase();
+    // The creator profile says whether its Teams tab is signed in (SyncHub page).
+    if (url.searchParams.has("signin")) await noteCreatorSignIn(url.searchParams.get("signin")).catch(() => {});
     if (url.searchParams.get("claim") !== "1") {
       // What is waiting, and for which account.
       const waiting = jobs.filter((j) => j.status === "create" || j.status === "channels");

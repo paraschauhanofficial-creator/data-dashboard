@@ -6,6 +6,7 @@
    semantic status colours. Monospace is reserved for data (numbers, IDs).
 -------------------------------------------------------------------*/
 :root {
+  --nav-w: 15rem;         /* the menu on the left (SideNav) */
   --bg: #0E1116;          /* app background            */
   --surface: #161B22;     /* panels, cards             */
   --surface-2: #1C232C;   /* raised / hover            */
@@ -145,4 +146,9 @@ body {
       -webkit-line-clamp: 3;
     }
   }
+}
+
+/* The menu on the left, narrowed to icons. */
+.nav-mini {
+  --nav-w: 4.5rem;
 }

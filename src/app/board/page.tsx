@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Hand } from "lucide-react";
+import { useMemo, useState, type CSSProperties } from "react";
+import { Check, ChevronDown, ChevronRight, Hand } from "lucide-react";
 import { PageShell, Panel, PageLoading } from "@/components/ui/Page";
 import SubTabs, { OVERSIGHT_TABS } from "@/components/ui/SubTabs";
 import Button from "@/components/ui/Button";
@@ -18,7 +18,13 @@ import { BOARD_STAGES, type BoardData, type BoardRow, type BoardStageKey, type C
 // for, its dates and its sub-projects. A stage can be set by hand.
 
 type Show = "all" | "awaiting" | "production" | "done" | "delivered" | "due";
-const COLOR = { done: "var(--green)", partial: "var(--amber)", current: "var(--accent)", todo: "var(--border-strong)", na: "var(--faint)" };
+const LEGEND: Record<string, CSSProperties> = {
+  done: { backgroundColor: "var(--green)" },
+  partial: { background: "linear-gradient(90deg, var(--amber) 50%, color-mix(in srgb, var(--amber) 18%, var(--surface-2)) 50%)" },
+  current: { backgroundColor: "var(--accent-soft)", boxShadow: "inset 0 0 0 2px var(--accent)" },
+  todo: { backgroundColor: "var(--surface-2)" },
+  na: { background: "repeating-linear-gradient(135deg, var(--surface-2) 0 4px, var(--surface) 4px 8px)" },
+};
 
 const fmt = (s?: string) => {
   if (!s) return "—";
@@ -115,7 +121,7 @@ export default function BoardPage() {
             <Panel className="overflow-hidden">
               <div className="hidden grid-cols-[minmax(0,16rem)_minmax(0,1fr)_5.5rem] gap-3 border-b border-[var(--border)] px-4 py-2.5 text-[11px] text-[var(--faint)] md:grid">
                 <span>Project</span>
-                <span className="grid grid-cols-6">
+                <span className="grid grid-cols-6 gap-[3px] px-[3px]">
                   {BOARD_STAGES.map((s) => (
                     <span key={s.key} className="text-center">
                       {s.label}
@@ -144,12 +150,12 @@ export default function BoardPage() {
               <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--border)] px-4 py-2.5 text-[11px] text-[var(--muted)]">
                 {(["done", "partial", "current", "todo", "na"] as const).map((k) => (
                   <span key={k} className="inline-flex items-center gap-1.5">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: COLOR[k] }} />
-                    {k === "done" ? "Done" : k === "partial" ? "Partly" : k === "current" ? "Now" : k === "todo" ? "Not yet" : "Not needed"}
+                    <span className="h-[11px] w-[18px] rounded-[2px]" style={LEGEND[k]} />
+                    {k === "done" ? "Done" : k === "partial" ? "Partly (fill shows how much)" : k === "current" ? "Now" : k === "todo" ? "Not yet" : "Not needed"}
                   </span>
                 ))}
                 <span className="inline-flex items-center gap-1.5">
-                  <Hand size={11} /> Set by hand (click a stage to change it)
+                  <Hand size={11} /> Set by hand (click a block to change it)
                 </span>
               </div>
             </Panel>
@@ -186,8 +192,8 @@ function cellText(c: Cell) {
 // One project: its name, then its six stages as a track.
 function RowLine({ r, picked, open, onToggle, onPick, onCell }: { r: BoardRow; picked: boolean; open?: boolean; onToggle?: () => void; onPick: () => void; onCell: (s: BoardStageKey) => void }) {
   return (
-    <div className={`grid gap-2 px-4 py-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_5.5rem] md:items-center md:gap-3 ${picked ? "bg-[var(--accent-soft)]" : ""} ${r.isSub ? "md:pl-10" : ""}`}>
-      <div className="flex min-w-0 items-start gap-2">
+    <div className={`grid gap-2 px-4 py-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_5.5rem] md:items-center md:gap-3 ${picked ? "bg-[var(--accent-soft)]" : ""}`}>
+      <div className={`flex min-w-0 items-start gap-2 ${r.isSub ? "pl-6" : ""}`}>
         {onToggle ? (
           <button type="button" onClick={onToggle} aria-expanded={open} aria-label={open ? "Hide sub-projects" : "Show sub-projects"} className="mt-0.5 text-[var(--faint)] hover:text-[var(--text)]">
             {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
@@ -203,6 +209,11 @@ function RowLine({ r, picked, open, onToggle, onPick, onCell }: { r: BoardRow; p
           <span className="block truncate text-xs text-[var(--faint)]">
             {[r.client, r.status, r.subs.length ? `${r.subs.length} sub-projects` : ""].filter(Boolean).join(" · ")}
           </span>
+          {r.newData && (
+            <span className="mt-0.5 inline-block rounded bg-[var(--accent-soft)] px-1.5 py-px text-[11px] font-medium text-[var(--accent)]">
+              New data: {r.newData.count} of {r.newData.total} datasets
+            </span>
+          )}
         </button>
       </div>
       <Track r={r} onCell={onCell} />
@@ -213,39 +224,51 @@ function RowLine({ r, picked, open, onToggle, onPick, onCell }: { r: BoardRow; p
   );
 }
 
-// Six stages joined by a line; filled up to where the project is.
+// Six stages as a strip of blocks: green done, amber filled as far as it is
+// done, blue outline for where the project is now, striped when not needed.
 function Track({ r, onCell }: { r: BoardRow; onCell: (s: BoardStageKey) => void }) {
   return (
-    <div className="grid grid-cols-6 items-center">
+    <div className="grid grid-cols-6 gap-[3px] rounded-[7px] bg-[var(--bg)] p-[3px]">
       {BOARD_STAGES.map((s, i) => {
         const c = r.cells[s.key];
-        const color = COLOR[c.state];
-        const nextDone = i < 5 && ["done", "na"].includes(r.cells[BOARD_STAGES[i + 1].key].state);
-        const lineDone = c.state === "done" && (nextDone || i + 1 <= r.at);
+        const pct = Math.round(Math.max(0.08, Math.min(0.95, c.part ?? 0.5)) * 100);
+        const look: CSSProperties =
+          c.state === "done"
+            ? { backgroundColor: "var(--green)", color: "#0d2a19" }
+            : c.state === "partial"
+              ? { background: `linear-gradient(90deg, color-mix(in srgb, var(--amber) 85%, transparent) ${pct}%, color-mix(in srgb, var(--amber) 18%, var(--surface-2)) ${pct}%)`, color: "var(--text)", textShadow: "0 1px 2px rgba(0,0,0,.55)" }
+              : c.state === "current"
+                ? { backgroundColor: "var(--accent-soft)", color: "var(--accent)", boxShadow: "inset 0 0 0 2px var(--accent)" }
+                : c.state === "na"
+                  ? { background: "repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--surface) 6px 12px)", color: "var(--faint)" }
+                  : { backgroundColor: "var(--surface-2)", color: "var(--faint)" };
+        const label = c.state === "done" ? "" : c.state === "current" ? "Now" : c.state === "partial" ? shortNote(c.note) : c.state === "na" ? "Not needed" : "";
         return (
-          <div key={s.key} className="relative flex h-8 items-center justify-center">
-            {i < 5 && <span className="absolute left-1/2 top-1/2 h-0.5 w-full -translate-y-1/2" style={{ backgroundColor: lineDone ? "var(--green)" : "var(--border)" }} />}
-            <button
-              type="button"
-              onClick={() => onCell(s.key)}
-              title={`${s.label}: ${cellText(c)}`}
-              aria-label={`${s.label}: ${cellText(c)}`}
-              className="relative z-10 flex h-6 w-6 items-center justify-center rounded-full border-2 bg-[var(--surface)] transition-transform hover:scale-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-              style={{
-                borderColor: color,
-                backgroundColor: c.state === "done" ? color : c.state === "partial" ? `color-mix(in srgb, ${color} 35%, var(--surface))` : "var(--surface)",
-                borderStyle: c.state === "na" ? "dashed" : "solid",
-                boxShadow: c.state === "current" ? `0 0 0 4px color-mix(in srgb, ${color} 25%, transparent)` : undefined,
-              }}
-            >
-              {c.manual && <Hand size={10} className={c.state === "done" ? "text-white" : "text-[var(--muted)]"} />}
-            </button>
-            <span className="sr-only md:hidden">{s.label}</span>
-          </div>
+          <button
+            key={s.key}
+            type="button"
+            onClick={() => onCell(s.key)}
+            title={`${s.label}: ${cellText(c)}`}
+            aria-label={`${s.label}: ${cellText(c)}`}
+            className={`relative flex h-[30px] min-w-0 items-center justify-center gap-1 px-1 text-[11.5px] font-semibold transition-[filter] hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] ${
+              i === 0 ? "rounded-l-[5px] rounded-r-[3px]" : i === 5 ? "rounded-l-[3px] rounded-r-[5px]" : "rounded-[3px]"
+            }`}
+            style={look}
+          >
+            {c.state === "done" && <Check size={14} strokeWidth={3} />}
+            {label && <span className="hidden truncate md:inline">{label}</span>}
+            {c.manual && <Hand size={10} className="absolute right-1 top-1 opacity-80" />}
+          </button>
         );
       })}
     </div>
   );
+}
+
+// "3 of 5 processed" → "3 of 5"; "Done for the earlier data (8 of 10 datasets)" → "8 of 10".
+function shortNote(note?: string) {
+  const m = /(\d+)\s+of\s+(\d+)/.exec(note || "");
+  return m ? `${m[1]} of ${m[2]}` : "Partly";
 }
 
 function Notes({ r, main, onPick }: { r: BoardRow; main: BoardRow | null; onPick: (no: string) => void }) {

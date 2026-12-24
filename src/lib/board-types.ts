@@ -10,7 +10,13 @@ export const BOARD_STAGES = [
 ] as const;
 export type BoardStageKey = (typeof BOARD_STAGES)[number]["key"];
 export type CellState = "done" | "current" | "partial" | "todo" | "na";
-export type Cell = { state: CellState; note?: string; manual?: { state: "done" | "na"; by: string; at: string } };
+export type Cell = {
+  state: CellState;
+  note?: string;
+  // For "partial": how much is done, 0–1 (the block fills that far).
+  part?: number;
+  manual?: { state: "done" | "na"; by: string; at: string };
+};
 
 export type BoardRow = {
   no: string;
@@ -25,6 +31,8 @@ export type BoardRow = {
   team: { pm?: string; arch?: string; mep?: string; qc?: string };
   subs: BoardRow[];
   isSub: boolean;
+  // More data came in after the project moved on: how many datasets, since when.
+  newData?: { count: number; total: number; since: string; at: BoardStageKey };
 };
 export type BoardData = { updatedAt: string; rows: BoardRow[]; clients: string[] };
 

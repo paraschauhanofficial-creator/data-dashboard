@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPause } from "@/lib/synchub-pause";
+import { getSignIns } from "@/lib/signins";
 import { supabaseUsage } from "@/lib/supabase-usage";
 import { authorize, getPresence, readJson } from "@/lib/synchub-store";
 import { ALL_SNAPSHOTS, getIndex, lastErrors, rebuild } from "@/lib/snapshots";
@@ -15,14 +16,17 @@ export const maxDuration = 300;
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (!auth.ok || auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
+  // Only the sign-ins: refreshed when SyncHub checks in, while the page is open.
+  if (new URL(req.url).searchParams.get("part") === "signins") return NextResponse.json({ signins: await getSignIns() });
   await flushUsage();
-  const [index, usage, presence, jobs, paused, supabase] = await Promise.all([
+  const [index, usage, presence, jobs, paused, supabase, signins] = await Promise.all([
     getIndex(),
     getUsage(),
     getPresence(),
     readJson<Record<string, unknown>>("synchub-jobs.json", {}),
     getPause(),
     supabaseUsage(),
+    getSignIns().catch(() => null),
   ]);
   const today = istDay();
   const month = today.slice(0, 7);
@@ -40,6 +44,7 @@ export async function GET(req: Request) {
     jobs,
     paused,
     supabase,
+    signins,
   });
 }
 

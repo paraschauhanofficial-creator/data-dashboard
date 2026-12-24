@@ -29,11 +29,11 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <head>
-        {/* Apply the saved theme before paint to avoid a flash. */}
+        {/* Apply the saved theme and menu width before paint to avoid a flash. */}
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try{if(localStorage.getItem('theme')==='light'){document.documentElement.classList.add('light')}}catch(e){}",
+              "try{var d=document.documentElement;if(localStorage.getItem('theme')==='light'){d.classList.add('light')}var n=localStorage.getItem('nav');if(n==='mini'||(!n&&window.innerWidth<1280)){d.classList.add('nav-mini')}}catch(e){}",
           }}
         />
       </head>

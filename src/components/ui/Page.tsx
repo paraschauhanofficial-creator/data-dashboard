@@ -1,4 +1,5 @@
 import TopBar from "@/components/TopBar";
+import SideNav from "@/components/SideNav";
 
 // The frame every page shares: the top bar (sections, running processes,
 // notifications, SyncHub, account), then the page title and its action.
@@ -15,7 +16,8 @@ export function PageShell({
   hideArchive?: boolean;
 }) {
   return (
-    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <main className="min-h-screen bg-[var(--bg)] text-[var(--text)] transition-[padding] duration-200 motion-reduce:transition-none md:pl-[var(--nav-w)]">
+      <SideNav />
       <TopBar />
       <div className="w-full px-4 pb-12 pt-5 md:px-8 md:pt-6">
         <header className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">

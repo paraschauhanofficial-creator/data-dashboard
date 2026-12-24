@@ -55,8 +55,13 @@ const dateMs = (s?: string) => {
 
 // What the saved IVION / Data / Time Tracking results say about one project.
 type IvCounts = { total: number; failed: number; uploading: number; ready: number; processing: number; processed: number; added: number; bundled: number };
-type IvProject = { no: string; counts: IvCounts; subs: IvProject[] };
+type IvDataset = { name: string; state: string; recordedAt: string | null; firstSeen: string | null };
+type IvProject = { no: string; counts: IvCounts; subs: IvProject[]; sites?: { datasets?: IvDataset[] }[] };
 type DataProject = { no: string; folders: string[]; unit: { files: number; state: string; missing: { name: string }[] } };
+
+// IVION datasets that are not processed yet (still coming in IVION).
+const IN_FLIGHT = new Set(["uploading", "ready", "processing"]); // failed uploads are listed in "waiting", not held as new data
+const STAGE_INDEX = Object.fromEntries(BOARD_STAGES.map((s, i) => [s.key, i])) as Record<BoardStageKey, number>;
 type TtProject = { no: string; issues: string[]; evaluated: boolean };
 
 export async function buildBoard(): Promise<BoardData> {
@@ -69,9 +74,14 @@ export async function buildBoard(): Promise<BoardData> {
     readSnapshot<{ projects: TtProject[] }>("timetracking"),
   ]);
   const iv = new Map<string, IvCounts>();
+  const ivSets = new Map<string, IvDataset[]>();
   for (const p of ivView?.projects || []) {
     iv.set(p.no, p.counts);
-    for (const s of p.subs || []) iv.set(s.no, s.counts);
+    ivSets.set(p.no, (p.sites || []).flatMap((x) => x.datasets || []));
+    for (const s of p.subs || []) {
+      iv.set(s.no, s.counts);
+      ivSets.set(s.no, (s.sites || []).flatMap((x) => x.datasets || []));
+    }
   }
   const dv = new Map((dataView?.projects || []).map((p) => [p.no, p]));
   const tv = new Map((ttView?.projects || []).map((p) => [p.no, p]));
@@ -94,7 +104,7 @@ export async function buildBoard(): Promise<BoardData> {
     // Data in IVION
     if (c && c.total) {
       const coming = c.failed + c.uploading + c.ready + c.processing;
-      cells.ivion = coming ? { state: "partial", note: `${c.total - coming} of ${c.total} processed` } : { state: "done", note: `${c.total} datasets` };
+      cells.ivion = coming ? { state: "partial", part: (c.total - coming) / c.total, note: `${c.total - coming} of ${c.total} processed` } : { state: "done", note: `${c.total} datasets` };
       if (c.failed) waiting.push(`${c.failed} IVION ${c.failed === 1 ? "upload" : "uploads"} failed`);
       if (c.uploading) waiting.push(`${c.uploading} ${c.uploading === 1 ? "dataset" : "datasets"} uploading to IVION`);
       if (c.ready) waiting.push(`${c.ready} ${c.ready === 1 ? "dataset" : "datasets"} waiting for processing`);
@@ -115,6 +125,46 @@ export async function buildBoard(): Promise<BoardData> {
     if (inProd && !prodDone && t?.issues?.length) waiting.push(...t.issues.slice(0, 2).map((x) => `Time tracker: ${x}`));
     if (awaiting && !(c && c.total)) waiting.unshift("Waiting for the scan data");
 
+    // More data after the project moved on (re-scans, extra floors): the
+    // project goes back to the stage that data is at, and the later stages
+    // count as done only for the earlier data.
+    //  - In production: data still processing in IVION, or not on the drive yet.
+    //  - Production done / delivered: also data that came in after the last
+    //    production or delivery date, until Tijori's date moves past it.
+    let newData: BoardRow["newData"];
+    const sets = ivSets.get(r.no) || [];
+    if (!awaiting && sets.length) {
+      const baseline = delivered ? dateMs(r.lastDelivered) : prodDone ? dateMs(r.lastProduction) || dateMs(r.lastDelivered) : 0;
+      const missing = new Set((d?.unit.missing || []).map((m) => m.name));
+      const arrived = (x: IvDataset) => dateMs(x.firstSeen || undefined) || dateMs(x.recordedAt || undefined);
+      const fresh = sets.filter((x) => IN_FLIGHT.has(x.state) || missing.has(x.name) || (baseline > 0 && arrived(x) > baseline));
+      // Only when some earlier data exists: if every dataset is new, it is
+      // simply the project's data and Tijori's stage stands.
+      if (fresh.length && fresh.length < sets.length) {
+        const stage: BoardStageKey = fresh.some((x) => IN_FLIGHT.has(x.state)) ? "ivion" : fresh.some((x) => missing.has(x.name)) ? "downloaded" : "production";
+        const since = Math.min(...fresh.map(arrived).filter((t) => t > 0));
+        newData = { count: fresh.length, total: sets.length, since: since && Number.isFinite(since) ? new Date(since).toISOString() : "", at: stage };
+        const part = (sets.length - fresh.length) / sets.length;
+        const words = `${fresh.length} new ${fresh.length === 1 ? "dataset" : "datasets"}`;
+        const si = STAGE_INDEX[stage];
+        BOARD_STAGES.forEach((s, i) => {
+          if (i < si) {
+            if (cells[s.key].state !== "na") cells[s.key] = { ...cells[s.key], state: "done" };
+          } else if (i === si) {
+            cells[s.key] = {
+              state: "current",
+              note: stage === "ivion" ? `${words} coming in IVION` : stage === "downloaded" ? `${words} to download` : `${words} downloaded, to model`,
+            };
+          } else if (cells[s.key].state === "done" || cells[s.key].state === "current") {
+            cells[s.key] = { state: "partial", part, note: `Done for the earlier data (${sets.length - fresh.length} of ${sets.length} datasets)` };
+          }
+        });
+        waiting.unshift(
+          stage === "ivion" ? `New data: ${words} in IVION, not processed yet` : stage === "downloaded" ? `New data: ${words} processed, not on the drive yet` : `New data: ${words} on the drive, production to do`
+        );
+      }
+    }
+
     // Hand-set stages win; a hand-set "done" fills every stage before it.
     const o = overrides[r.no] || {};
     let lastDone = -1;
@@ -126,7 +176,9 @@ export async function buildBoard(): Promise<BoardData> {
       if (m) cells[s.key] = { state: m.state, manual: m, note: m.state === "na" ? "Not needed" : "Set by hand" };
       else if (i < lastDone && cells[s.key].state !== "done") cells[s.key] = { state: "done", note: "Before a stage set by hand" };
     });
-    const at = currentStage(cells, awaiting);
+    // New data holds the marker at its own stage (unless set by hand past it).
+    const auto = currentStage(cells, awaiting);
+    const at = newData && !cells[newData.at].manual && STAGE_INDEX[newData.at] < auto ? STAGE_INDEX[newData.at] : auto;
     BOARD_STAGES.forEach((s, i) => {
       if (i === at && cells[s.key].state === "todo") cells[s.key] = { ...cells[s.key], state: "current" };
     });
@@ -149,6 +201,7 @@ export async function buildBoard(): Promise<BoardData> {
       team: { pm: r.pm, arch: r.arch, mep: r.mep, qc: r.qc },
       subs: [],
       isSub,
+      newData,
     };
   };
 
@@ -176,9 +229,23 @@ export async function buildBoard(): Promise<BoardData> {
       const all = [m.cells[s.key], ...m.subs.map((x) => x.cells[s.key])].filter((x) => x.state !== "na");
       const done = all.filter((x) => x.state === "done").length;
       if (all.length && done === all.length) m.cells[s.key] = { state: "done", note: `${m.subs.length + 1} of ${m.subs.length + 1}` };
-      else if (done > 0 || all.some((x) => x.state === "partial")) m.cells[s.key] = { state: "partial", note: `${done} of ${all.length} done` };
+      else if (done > 0 || all.some((x) => x.state === "partial")) {
+        const part = all.reduce((n, x) => n + (x.state === "done" ? 1 : x.state === "partial" ? (x.part ?? 0.5) : 0), 0) / all.length;
+        m.cells[s.key] = { state: "partial", part, note: `${done} of ${all.length} done` };
+      }
     }
-    m.at = currentStage(m.cells, [m, ...m.subs].some((x) => AWAIT.test(x.status)));
+    // "Now" is the least advanced of the main project and its sub-projects.
+    const aggAt = currentStage(m.cells, [m, ...m.subs].some((x) => AWAIT.test(x.status)));
+    m.at = Math.min(aggAt, ...m.subs.map((x) => x.at), m.at);
+    if (m.at < BOARD_STAGES.length) {
+      const k = BOARD_STAGES[m.at].key;
+      if (m.cells[k].state === "todo") m.cells[k] = { ...m.cells[k], state: "current" };
+    }
+    const fresh = [m, ...m.subs].map((x) => x.newData).filter((x): x is NonNullable<BoardRow["newData"]> => !!x);
+    if (fresh.length && !m.newData) {
+      const first = fresh.reduce((a, b) => (STAGE_INDEX[b.at] < STAGE_INDEX[a.at] ? b : a));
+      m.newData = { ...first, count: fresh.reduce((n, x) => n + x.count, 0), total: fresh.reduce((n, x) => n + x.total, 0) };
+    }
     const subWaits = m.subs.flatMap((s) => s.waiting.map((w) => `${s.no}: ${w}`));
     m.waiting = [...m.waiting, ...subWaits].slice(0, 8);
     const left = [m.daysLeft, ...m.subs.map((s) => s.daysLeft)].filter((x): x is number => x != null);
