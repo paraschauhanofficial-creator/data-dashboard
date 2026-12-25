@@ -13,10 +13,19 @@ import { e57Access, e57Folder } from "@/lib/e57-folder";
 type Want = { src: "T:" | "E57"; where: string; p: string; n: string; s: number };
 type Dir = { name: string; getDirectoryHandle(n: string): Promise<Dir>; getFileHandle(n: string): Promise<{ getFile(): Promise<File> }> };
 
+type Entry = { kind: "file" | "directory"; name: string };
 async function down(dir: Dir, path: string): Promise<Dir> {
   let d = dir;
   for (const seg of path.split("/").filter(Boolean)) d = await d.getDirectoryHandle(seg);
   return d;
+}
+// A folder by name, as the drive read finds it ("05-Incoming", "PC Data"; any
+// case, spaces, dashes or underscores).
+async function child(dir: Dir, name: string): Promise<Dir | null> {
+  const want = name.toLowerCase().replace(/[\s_-]+/g, "");
+  for await (const e of (dir as unknown as { values(): AsyncIterable<Entry> }).values())
+    if (e.kind === "directory" && e.name.toLowerCase().replace(/[\s_-]+/g, "") === want) return dir.getDirectoryHandle(e.name);
+  return null;
 }
 
 async function findFile(w: Want): Promise<File> {
@@ -32,7 +41,18 @@ async function findFile(w: Want): Promise<File> {
   if (!f) throw new Error(`The drive folder "${w.where.split(":")[0]}" is not added in this browser`);
   if ((await folderAccess(f.handle, false)) !== "granted") throw new Error(`The drive folder "${f.label}" is not allowed in this browser`);
   const project = await (f.handle as unknown as Dir).getDirectoryHandle(w.where.slice(f.label.length + 1));
-  const dir = await down(project, w.p);
+  // The drive read lists files under the project's 05-Incoming\PC Data; a path
+  // starting with "_" is from the project folder itself (no PC Data there).
+  let base: Dir = project;
+  let rel = w.p;
+  if (rel === "_" || rel.startsWith("_/")) rel = rel.slice(1);
+  else {
+    const incoming = await child(project, "05-Incoming");
+    const pc = incoming ? await child(incoming, "PC Data") : null;
+    if (!pc) throw new Error(`No 05-Incoming\\PC Data in ${project.name}`);
+    base = pc;
+  }
+  const dir = await down(base, rel);
   return (await dir.getFileHandle(w.n)).getFile();
 }
 

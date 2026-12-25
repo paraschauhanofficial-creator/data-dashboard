@@ -270,7 +270,7 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
     for (const part of parts) {
       for (const f of part.files) {
         if (!/\.rcs$/i.test(f.n)) continue;
-        const segs = (f.p || "").split("/").filter(Boolean);
+        const segs = (f.p || "").split("/").filter((x) => x && x !== "_"); // "_": the project folder itself
         // Scanner folder: a path folder named Aerial / VLX / …, or the file name.
         let kind: Kind | null = null;
         let seg = segs[segs.length - 1] || "";
@@ -306,7 +306,7 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
           const learned = L.subs[`${main}|${site}`];
           if (!sub && learned) sub = learned.sub || null;
         }
-        add(main, { src: "T:", where: `${part.root}:${part.folder}`, p: f.p, n: f.n, s: f.s, kind, sub, seg: subSeg || seg, from: `${part.root} › ${part.folder}${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}` });
+        add(main, { src: "T:", where: `${part.root}:${part.folder}`, p: f.p, n: f.n, s: f.s, kind, sub, seg: subSeg || seg, from: `${part.root} › ${part.folder}${f.p === "_" || f.p.startsWith("_/") ? f.p.slice(1).replace(/\//g, " › ") : ` › 05-Incoming › PC Data${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}`}` });
       }
     }
   }
