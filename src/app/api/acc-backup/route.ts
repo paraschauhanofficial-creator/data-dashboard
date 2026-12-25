@@ -36,7 +36,8 @@ export async function POST(req: Request) {
         const { data } = await adminSupabase.from("profiles").select("full_name, email").eq("id", auth.userId).single();
         by = (data?.full_name || data?.email || by).slice(0, 60);
       }
-      if (b.action === "e57") await saveE57(b);
+      // "e57" with a file list: the E57 folder was read; with one file: your answer.
+      if (b.action === "e57" && Array.isArray(b.files)) await saveE57(b);
       else if (b.action === "test") await startTest(b as { project?: unknown; path?: unknown; create?: unknown; file?: unknown }, by);
       else await answer(b as unknown as Answer, by);
       // Start backup / a test upload: SyncHub starts uploading straight away.

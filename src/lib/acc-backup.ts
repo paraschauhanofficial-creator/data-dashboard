@@ -259,6 +259,25 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
   const mainOf = (no: string) => no.split(/[-.]/)[0];
   const subsOf = new Map<string, { no: string; name: string }[]>();
   for (const p of info.values()) if (p.no.includes("-")) subsOf.set(mainOf(p.no), [...(subsOf.get(mainOf(p.no)) || []), { no: p.no, name: p.name }]);
+  // Site codes of the sub-projects, from Tijori's names and from the
+  // sub-project folders already on ACC ("769-8_FL08- Wilmington" → FL08 = 769-8).
+  const codeSubs = new Map<string, Set<string>>();
+  const addCode = (code: string | null, no: string) => {
+    if (code) codeSubs.set(code, new Set([...(codeSubs.get(code) || []), no]));
+  };
+  for (const p of info.values()) if (p.no.includes("-")) addCode(siteCodeOf(p.name.toUpperCase()), p.no);
+  for (const ap of acc.projects) for (const f of ap.active) for (const sf of f.subs || []) {
+    const n = subNoOf(sf.name);
+    if (n) addCode(siteCodeOf(sf.name.toUpperCase()), n);
+  }
+  // The one sub-project with this code (FL35a → FL35 if there is no FL35a), within `main` if given.
+  const subByCode = (code: string | null, main?: string): string | null => {
+    if (!code) return null;
+    const pick = (c: string) => [...(codeSubs.get(c) || [])].filter((n) => !main || mainOf(n) === main);
+    let hits = pick(code);
+    if (!hits.length && /[A-Z]$/.test(code)) hits = pick(code.slice(0, -1));
+    return hits.length === 1 ? hits[0] : null;
+  };
 
   // Files per main project: RCS from the drives, E57 from the E57 folder.
   type F = { src: "T:" | "E57"; where: string; p: string; n: string; s: number; kind: Kind | null; sub: string | null; seg: string; from: string };
@@ -298,11 +317,7 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
           }
           // The file's own name may carry the site code ("RI06-Cranston-RS.rcs"):
           // that decides it for this file, whatever folder it is in.
-          if (!sub) {
-            const code = siteCodeOf(f.n.toUpperCase());
-            const hits = code ? subs.filter((s) => siteCodeOf(s.name.toUpperCase()) === code) : [];
-            if (hits.length === 1) sub = hits[0].no;
-          }
+          if (!sub) sub = subByCode(siteCodeOf(f.n.toUpperCase().replace(/_/g, " ")), main);
           const learned = L.subs[`${main}|${site}`];
           if (!sub && learned) sub = learned.sub || null;
         }
@@ -326,13 +341,7 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
     // No project number: the site code in its name ("VLX_FL08_BldgD_….e57"),
     // when exactly one sub-project has it (FL35a → FL35 if no FL35a).
     if (!no) {
-      const code = siteCodeOf(`${f.p} ${f.n}`.toUpperCase().replace(/_/g, " "));
-      if (code) {
-        const subsWith = (c: string) => [...info.values()].filter((x) => x.no.includes("-") && siteCodeOf(x.name.toUpperCase()) === c);
-        let hits = subsWith(code);
-        if (!hits.length && /[A-Z]$/.test(code)) hits = subsWith(code.slice(0, -1));
-        if (hits.length === 1) no = hits[0].no;
-      }
+      no = subByCode(siteCodeOf(`${f.p} ${f.n}`.toUpperCase().replace(/_/g, " ")));
     }
     if (!no) {
       asks.push({ id: `e57|${fk}`, type: "e57", file: fk, text: `Which project is the E57 "${f.n}" for?` });
