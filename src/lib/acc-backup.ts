@@ -323,6 +323,17 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
         }
       }
     }
+    // No project number: the site code in its name ("VLX_FL08_BldgD_….e57"),
+    // when exactly one sub-project has it (FL35a → FL35 if no FL35a).
+    if (!no) {
+      const code = siteCodeOf(`${f.p} ${f.n}`.toUpperCase().replace(/_/g, " "));
+      if (code) {
+        const subsWith = (c: string) => [...info.values()].filter((x) => x.no.includes("-") && siteCodeOf(x.name.toUpperCase()) === c);
+        let hits = subsWith(code);
+        if (!hits.length && /[A-Z]$/.test(code)) hits = subsWith(code.slice(0, -1));
+        if (hits.length === 1) no = hits[0].no;
+      }
+    }
     if (!no) {
       asks.push({ id: `e57|${fk}`, type: "e57", file: fk, text: `Which project is the E57 "${f.n}" for?` });
       continue;
@@ -371,11 +382,9 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
         accProject = x.accProject.name;
         folder = x.folder;
         folderName = x.folder.name;
-        if (!sameName(nameAfterNo(x.folder.name), p.name)) {
-          asks.push({ id: `same|${main}`, type: "same", no: main, folder: x.folder.name, accProject: x.accProject.name, text: `P${main}: ACC folder is "${x.folder.name}" in ${x.accProject.name}; Tijori says "${p.name}". Same project?` });
-          state = "confirm";
-          why = "Confirm the ACC folder";
-        }
+        // One folder on ACC with this project number ("2611BS_769_…"): that is
+        // the project's, even if its name is written differently from Tijori's.
+        if (!sameName(nameAfterNo(x.folder.name), p.name)) why = `Found on ACC by its number as "${x.folder.name}"`;
       } else if (found.length > 1) {
         asks.push({ id: `pick|${main}`, type: "pick", no: main, text: `P${main} has ${found.length} folders on ACC. Which one is it?`, choices: found.map((x) => ({ accProject: x.accProject.name, folder: x.folder.name })) });
         state = "confirm";
