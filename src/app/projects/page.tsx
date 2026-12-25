@@ -3,11 +3,14 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { PageShell, Panel, PageLoading, EmptyState } from "@/components/ui/Page";
-import Pill, { type Tone } from "@/components/ui/Pill";
+import type { Tone } from "@/components/ui/Pill";
 import { Chip, ChipRow, SearchBox, Select } from "@/components/ui/Controls";
 import SortSelect from "@/components/ui/SortSelect";
 import ProjectDetails from "@/components/ProjectDetails";
-import ProjectFocus, { inProject, useProjectParam } from "@/components/ui/ProjectFocus";
+import ProjectFocus, { ProjectLinks, inProject, useProjectParam } from "@/components/ui/ProjectFocus";
+import { ManualFields, ProjectNotes, useManual } from "@/components/ManualPanel";
+import { authFetch } from "@/lib/auth-fetch";
+import { DRIVE_LABEL, handFields, type ManualEntry, type ManualStore } from "@/lib/project-manual-types";
 import { sortProjects, dayMs, type ProjectSort } from "@/lib/sort-projects";
 import { getSnapshot, useSnapshot, useSnapshotUpdates } from "@/lib/use-snapshot";
 import type { ProjectListRow, ProjectsData } from "@/lib/projects-view";
@@ -17,10 +20,9 @@ import type { ProjectListRow, ProjectsData } from "@/lib/projects-view";
 // Sub-projects open under their main project.
 
 type IvSum = { site: string; live: string; panoramas: number; storage: string; processing: number; uploading: number; ready: number; toDownload: number; toAlign: number };
-type Show = "active" | "awaiting" | "production" | "done" | "delivered" | "attention" | "all";
+type Show = "active" | "awaiting" | "production" | "done" | "delivered" | "attention" | "hand" | "notes" | "all";
 
 const ACTIVE = /await|production|hold|progress/i;
-const statusTone = (s: string): Tone => (/await/i.test(s) ? "amber" : /production done|qc/i.test(s) ? "blue" : /deliver/i.test(s) ? "green" : /hold/i.test(s) ? "red" : /production|progress/i.test(s) ? "blue" : "neutral");
 const TEAM: Record<string, { label: string; tone: Tone }> = {
   active: { label: "Team active", tone: "green" },
   archived: { label: "Team archived", tone: "neutral" },
@@ -34,7 +36,9 @@ const IV_STAGE: Record<string, { label: string; tone: Tone }> = {
   "to bundle": { label: "To bundle", tone: "blue" },
   done: { label: "In bundle", tone: "green" },
   "no data": { label: "No data", tone: "neutral" },
+  "not needed": { label: "Not needed", tone: "neutral" },
 };
+const TONE: Record<Tone, string> = { green: "var(--green)", amber: "var(--amber)", red: "var(--red)", blue: "var(--accent)", neutral: "var(--faint)" } as Record<Tone, string>;
 const DRIVE: Record<string, { label: string; tone: Tone }> = {
   ok: { label: "On the drive", tone: "green" },
   missing: { label: "Missing data", tone: "red" },
@@ -42,6 +46,19 @@ const DRIVE: Record<string, { label: string; tone: Tone }> = {
   noIvion: { label: "On the drive", tone: "green" },
   notScanned: { label: "Drives not read", tone: "neutral" },
 };
+
+// A row with what was set by hand on top (team, IVION, drives).
+function withHand(p: ProjectListRow, m: ManualStore): ProjectListRow {
+  const e = m.projects[p.no];
+  if (!e || !handFields(e).length) return p;
+  return {
+    ...p,
+    teams: e.team ? { ...p.teams, state: e.team.state } : p.teams,
+    ivion: e.ivion ? { ...(p.ivion || { sites: 0, live: 0, panoramas: 0, datasets: 0, issues: 0, stage: "" }), stage: e.ivion.state === "na" ? "not needed" : "done", issues: 0 } : p.ivion,
+    data: e.drive ? { ...(p.data || { files: 0, missing: 0, folders: [] }), state: "ok", missing: 0 } : p.data,
+  };
+}
+const REVITS = ["2022", "2023", "2024", "2025", "2026", "2027"];
 
 const needsAttention = (p: ProjectListRow) =>
   ACTIVE.test(p.status) && ((/production/i.test(p.status) && p.teams.state === "none") || p.teams.issues.length > 0 || (p.ivion?.issues || 0) > 0 || p.data?.state === "missing");
@@ -59,7 +76,12 @@ export default function ProjectsPage() {
 }
 
 function Projects() {
-  const { data, loading, error } = useSnapshot<ProjectsData>("projects", "/api/projects/list");
+  const { data: raw, loading, error } = useSnapshot<ProjectsData>("projects", "/api/projects/list");
+  const { store: manual, post } = useManual();
+  // What was set by hand shows straight away (the saved result follows).
+  const data = useMemo(() => (raw ? { ...raw, projects: raw.projects.map((p) => withHand(p, manual)) } : raw), [raw, manual]);
+  // What SyncHub says, for "Automatic · …" next to a value set by hand.
+  const auto = useMemo(() => new Map((raw?.projects || []).map((p) => [p.no, p])), [raw]);
   // ?project=804: that project only, its details open.
   const [project, clearProject] = useProjectParam();
   const [q, setQ] = useState("");
@@ -67,7 +89,8 @@ function Projects() {
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState<ProjectSort>("newest");
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [details, setDetails] = useState<string | null>(() => project || null);
+  const [details, setDetails] = useState<string | null>(null); // the full details window
+  const [exp, setExp] = useState<string | null>(() => project || null); // the row opened under it
   const [ivion, setIvion] = useState<Record<string, IvSum[]>>({});
 
   // Each project's IVION sites for the details panel.
@@ -93,6 +116,8 @@ function Projects() {
       if (show === "done") return /production done|qc/i.test(p.status);
       if (show === "delivered") return /deliver/i.test(p.status);
       if (show === "attention") return needsAttention(p);
+      if (show === "hand") return handFields(manual.projects[p.no]).length > 0;
+      if (show === "notes") return (manual.projects[p.no]?.notes?.length || 0) > 0;
       return true;
     };
     // Main projects with their sub-projects; a group shows if any of it fits.
@@ -107,13 +132,13 @@ function Projects() {
       .map(([no, g]) => ({ no, main: g.main, subs: g.subs.sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true })), lead: g.main || g.subs[0] }))
       .filter((g) => (project ? inProject(project, g.no, g.subs.map((x) => x.no)) : [g.main, ...g.subs].some((p) => p && fits(p))));
     return sortProjects(list, sort, (g) => g.no, (g) => Math.max(...[g.main, ...g.subs].map((p) => dayMs(p?.added))));
-  }, [data, q, show, status, sort, project]);
+  }, [data, q, show, status, sort, project, manual]);
 
   if (loading && !data) return <PageLoading />;
   const count = (f: (p: ProjectListRow) => boolean) => (data ? data.projects.filter(f).length : 0);
 
   return (
-    <PageShell title="Projects" subtitle="Every Tijori project with its team, time tracker, IVION data and project drives. Pick one for the details.">
+    <PageShell title="Projects" subtitle="Every Tijori project with its team, time tracker, IVION data and project drives. Click one for its details, notes and to set anything by hand.">
       {error && !data && <p className="text-sm text-[var(--red)]">{error}</p>}
       <ProjectFocus no={project} onClear={clearProject} count={data ? groups.length : undefined} />
       {data && (
@@ -150,6 +175,12 @@ function Projects() {
               <Chip active={show === "attention"} onClick={() => setShow("attention")} count={count(needsAttention)} tone="red">
                 Needs attention
               </Chip>
+              <Chip active={show === "hand"} onClick={() => setShow("hand")} count={count((p) => handFields(manual.projects[p.no]).length > 0)}>
+                Set by hand
+              </Chip>
+              <Chip active={show === "notes"} onClick={() => setShow("notes")} count={count((p) => (manual.projects[p.no]?.notes?.length || 0) > 0)}>
+                With notes
+              </Chip>
               <Chip active={show === "all"} onClick={() => setShow("all")} count={data.projects.length}>
                 All
               </Chip>
@@ -157,32 +188,46 @@ function Projects() {
           </div>
 
           <Panel className="overflow-hidden">
-            <div className="hidden grid-cols-[5.5rem_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5rem] gap-3 border-b border-[var(--border)] px-4 py-2.5 text-[11px] text-[var(--faint)] lg:grid">
-              <span>Proj #</span>
-              <span>Project</span>
+            <div className={`hidden h-8 items-center border-b border-[var(--border)] px-3.5 text-[11px] text-[var(--faint)] lg:grid ${COLS}`}>
+              <span className="pl-6">Project</span>
               <span>Scope</span>
               <span>Teams</span>
               <span>IVION</span>
               <span>Drives &amp; Revit</span>
               <span className="text-right">Target</span>
+              <span />
             </div>
             {groups.length === 0 && <EmptyState title="No projects match">Change the search or filters.</EmptyState>}
-            <ul className="divide-y divide-[var(--border)]">
-              {groups.map((g) => (
-                <li key={g.no}>
-                  <Row p={g.main || g.lead} subs={g.main ? g.subs.length : 0} open={!!open[g.no]} onToggle={g.main && g.subs.length ? () => setOpen((o) => ({ ...o, [g.no]: !o[g.no] })) : undefined} onPick={setDetails} />
-                  {(open[g.no] || !g.main) && g.subs.length > 0 && (
-                    <ul className="border-t border-[var(--border)] bg-[var(--bg)]">
-                      {(g.main ? g.subs : g.subs.slice(1)).map((s) => (
-                        <li key={s.no} className="border-b border-[var(--border)] last:border-b-0">
-                          <Row p={s} sub onPick={setDetails} />
-                        </li>
+            <ul>
+              {groups.map((g) => {
+                const lead = g.main || g.lead;
+                const subs = g.main ? g.subs : g.subs.slice(1);
+                return (
+                  <li key={g.no}>
+                    <Row
+                      p={lead}
+                      entry={manual.projects[lead.no]}
+                      subs={g.main ? g.subs.length : 0}
+                      subsOpen={!!open[g.no]}
+                      onSubs={g.main && g.subs.length ? () => setOpen((o) => ({ ...o, [g.no]: !o[g.no] })) : undefined}
+                      expanded={exp === lead.no}
+                      onExpand={() => setExp((x) => (x === lead.no ? null : lead.no))}
+                    />
+                    {exp === lead.no && <Expanded p={lead} auto={auto.get(lead.no) || lead} entry={manual.projects[lead.no]} post={post} onDetails={() => setDetails(lead.no)} />}
+                    {(open[g.no] || !g.main) &&
+                      subs.map((s) => (
+                        <div key={s.no}>
+                          <Row p={s} sub entry={manual.projects[s.no]} expanded={exp === s.no} onExpand={() => setExp((x) => (x === s.no ? null : s.no))} />
+                          {exp === s.no && <Expanded p={s} auto={auto.get(s.no) || s} entry={manual.projects[s.no]} post={post} onDetails={() => setDetails(s.no)} />}
+                        </div>
                       ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
+            <p className="flex items-center gap-1.5 px-3.5 py-2 text-[11px] text-[var(--faint)]">
+              <span className="h-[5px] w-[5px] rounded-full bg-[var(--amber)]" /> Set by hand
+            </p>
           </Panel>
         </>
       )}
@@ -191,80 +236,175 @@ function Projects() {
   );
 }
 
-function Row({ p, subs = 0, sub, open, onToggle, onPick }: { p: ProjectListRow; subs?: number; sub?: boolean; open?: boolean; onToggle?: () => void; onPick: (no: string) => void }) {
-  const team = TEAM[p.teams.state] || TEAM.unknown;
-  const iv = p.ivion ? IV_STAGE[p.ivion.stage] || IV_STAGE["no data"] : null;
-  const dr = p.data ? DRIVE[p.data.state] || DRIVE.notScanned : null;
-  const scope = [p.scope.archEmd && `Arch ${p.scope.archEmd}`, p.scope.mepEmd && `MEP ${p.scope.mepEmd}`, p.scope.tier, p.scope.areaSf ? `${Math.round(p.scope.areaSf).toLocaleString("en-US")} SF` : p.scope.areaText].filter(Boolean);
+const COLS = "lg:grid-cols-[minmax(0,2.5fr)_minmax(0,1.1fr)_minmax(0,1.15fr)_minmax(0,1.15fr)_minmax(0,1.15fr)_4.5rem_1rem] lg:gap-4";
+
+function scopeText(p: ProjectListRow) {
+  return [p.scope.archEmd && `Arch ${p.scope.archEmd}`, p.scope.mepEmd && `MEP ${p.scope.mepEmd}`, p.scope.tier, p.scope.areaSf ? `${Math.round(p.scope.areaSf).toLocaleString("en-US")} SF` : p.scope.areaText].filter(Boolean) as string[];
+}
+function teamOf(p: ProjectListRow) {
+  const t = TEAM[p.teams.state] || TEAM.unknown;
+  const more = p.teams.evaluated ? (p.teams.tracker ? `${p.teams.hours.toLocaleString("en-US")} h${p.teams.issues.length ? ` · ${p.teams.issues[0]}` : p.teams.complete ? " · complete" : ""}` : "No tracker") : "Tracker not due";
+  return { ...t, more };
+}
+function ivionOf(p: ProjectListRow) {
+  if (!p.ivion) return { label: "No IVION site", tone: "neutral" as Tone, more: "" };
+  const st = IV_STAGE[p.ivion.stage] || IV_STAGE["no data"];
+  return {
+    label: p.ivion.issues ? `${p.ivion.issues} to check` : st.label,
+    tone: (p.ivion.issues ? "red" : st.tone) as Tone,
+    more: p.ivion.sites ? `${p.ivion.sites} ${p.ivion.sites === 1 ? "site" : "sites"} · ${p.ivion.datasets} datasets` : "",
+  };
+}
+function driveOf(p: ProjectListRow, e: ManualEntry | undefined) {
+  if (e?.drive) return { label: DRIVE_LABEL[e.drive.state], tone: (e.drive.state === "ok" ? "green" : "neutral") as Tone, more: revitText(p) };
+  if (!p.data) return { label: "—", tone: "neutral" as Tone, more: "" };
+  const d = DRIVE[p.data.state] || DRIVE.notScanned;
+  return { label: p.data.state === "missing" ? `${p.data.missing} not on drive` : d.label, tone: d.tone, more: revitText(p) };
+}
+const revitText = (p: ProjectListRow) => (p.data ? `${p.data.revit ? `Revit ${p.data.revit}` : "Revit —"}${p.data.aligned != null ? (p.data.aligned ? " · aligned" : " · not aligned") : ""}` : "");
+
+// One project in one slim line; click it for its details, notes and to set
+// anything by hand.
+function Row({
+  p,
+  entry,
+  subs = 0,
+  sub,
+  subsOpen,
+  onSubs,
+  expanded,
+  onExpand,
+}: {
+  p: ProjectListRow;
+  entry: ManualEntry | undefined;
+  subs?: number;
+  sub?: boolean;
+  subsOpen?: boolean;
+  onSubs?: () => void;
+  expanded: boolean;
+  onExpand: () => void;
+}) {
+  const scope = scopeText(p);
+  const team = teamOf(p);
+  const iv = ivionOf(p);
+  const dr = driveOf(p, entry);
+  const notes = entry?.notes?.length || 0;
   return (
-    <div className={`grid gap-2 px-4 py-3 text-sm lg:grid-cols-[5.5rem_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5rem] lg:items-center lg:gap-3 ${sub ? "lg:pl-8" : ""}`}>
-      <span className="flex items-center gap-1.5">
-        {onToggle ? (
-          <button type="button" onClick={onToggle} aria-expanded={open} aria-label={open ? "Hide sub-projects" : `Show ${subs} sub-projects`} className="text-[var(--faint)] hover:text-[var(--text)]">
-            {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onExpand}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), onExpand())}
+      aria-expanded={expanded}
+      className={`grid cursor-pointer grid-cols-2 items-center gap-x-3 gap-y-1 border-b border-[var(--border)] px-3.5 py-2 hover:bg-white/[0.02] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)] lg:h-10 lg:py-0 ${COLS} ${expanded ? "bg-white/[0.03]" : ""} ${sub ? "bg-[var(--bg)]/60" : ""}`}
+    >
+      <span className={`col-span-2 flex min-w-0 items-baseline gap-2 lg:col-span-1 ${sub ? "pl-6" : ""}`}>
+        {onSubs ? (
+          <button type="button" onClick={(e) => (e.stopPropagation(), onSubs())} aria-expanded={subsOpen} aria-label={subsOpen ? "Hide sub-projects" : `Show ${subs} sub-projects`} className="self-center text-[var(--faint)] hover:text-[var(--text)]">
+            {subsOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
           </button>
         ) : (
-          <span className="w-[15px]" />
+          !sub && <span className="w-[15px] shrink-0" />
         )}
-        <button type="button" onClick={() => onPick(p.no)} className="num font-semibold text-[var(--accent)] hover:underline">
-          P{p.no}
-        </button>
+        <span className={`num shrink-0 whitespace-nowrap text-[12.5px] font-semibold ${sub ? "text-[var(--muted)]" : "text-[var(--accent)]"}`}>P{p.no}</span>
+        <span className="truncate text-[13px] font-medium" title={p.name}>
+          {p.name || "—"}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--faint)]">
+          {[p.client, p.status, subs ? `${subs} sub-projects` : ""].filter(Boolean).join(" · ")}
+        </span>
+        {notes > 0 && <span className="shrink-0 text-[11px] text-[var(--faint)]" title={`${notes} notes`}>💬 {notes}</span>}
       </span>
-      <button type="button" onClick={() => onPick(p.no)} className="min-w-0 text-left">
-        <span className="block truncate font-medium">{p.name || "—"}</span>
-        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--faint)]">
-          {p.client && <span className="truncate">{p.client}</span>}
-          {p.status && <Pill tone={statusTone(p.status)}>{p.status}</Pill>}
-          {subs > 0 && <span>{subs} sub-projects</span>}
-        </span>
-      </button>
-      <Cell label="Scope">{scope.length ? <span className="text-xs text-[var(--muted)]">{scope.join(" · ")}</span> : <span className="text-xs text-[var(--faint)]">—</span>}</Cell>
-      <Cell label="Teams">
-        <span className="flex flex-col gap-0.5">
-          <Pill tone={team.tone}>{team.label}</Pill>
-          <span className="text-xs text-[var(--muted)]">
-            {p.teams.evaluated ? (p.teams.tracker ? `${p.teams.hours.toLocaleString("en-US")} h${p.teams.issues.length ? ` · ${p.teams.issues[0]}` : p.teams.complete ? " · complete" : ""}` : "No tracker") : "Tracker not due"}
-          </span>
-        </span>
-      </Cell>
-      <Cell label="IVION">
-        {iv && p.ivion ? (
-          <span className="flex flex-col gap-0.5">
-            <Pill tone={p.ivion.issues ? "red" : iv.tone}>{p.ivion.issues ? `${p.ivion.issues} to check` : iv.label}</Pill>
-            <span className="text-xs text-[var(--muted)]">
-              {p.ivion.sites} {p.ivion.sites === 1 ? "site" : "sites"} · {p.ivion.datasets} datasets{p.ivion.live ? ` · ${p.ivion.panoramas.toLocaleString("en-US")} panos live` : ""}
-            </span>
-          </span>
-        ) : (
-          <span className="text-xs text-[var(--faint)]">No IVION site</span>
-        )}
-      </Cell>
-      <Cell label="Drives">
-        {dr && p.data ? (
-          <span className="flex flex-col gap-0.5">
-            <Pill tone={dr.tone}>{p.data.state === "missing" ? `${p.data.missing} not on drive` : dr.label}</Pill>
-            <span className="text-xs text-[var(--muted)]">
-              {p.data.revit ? `Revit ${p.data.revit}` : "Revit —"}
-              {p.data.aligned != null ? (p.data.aligned ? " · aligned" : " · not aligned") : ""}
-            </span>
-          </span>
-        ) : (
-          <span className="text-xs text-[var(--faint)]">—</span>
-        )}
-      </Cell>
-      <Cell label="Target">
-        <span className="num text-xs text-[var(--muted)] lg:block lg:text-right">{fmt(p.target)}</span>
-      </Cell>
+      <span className="hidden min-w-0 truncate text-[12px] text-[var(--muted)] lg:block" title={scope.join(" · ")}>
+        {scope.length ? scope.join(" · ") : "—"}
+      </span>
+      <Dot label={team.label} more={team.more} tone={team.tone} hand={!!entry?.team} />
+      <Dot label={iv.label} more={iv.more} tone={iv.tone} hand={!!entry?.ivion} />
+      <Dot label={dr.label} more={dr.more} tone={dr.tone} hand={!!entry?.drive || !!entry?.folder} />
+      <span className="num hidden text-right text-[11.5px] text-[var(--muted)] lg:block">{fmt(p.target)}</span>
+      <span className="hidden justify-end text-[var(--faint)] lg:flex">{expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
     </div>
   );
 }
 
-// On phones each value gets its label.
-function Cell({ label, children }: { label: string; children: React.ReactNode }) {
+// A value as a coloured dot, its label and (faint) more.
+function Dot({ label, more, tone, hand }: { label: string; more?: string; tone: Tone; hand?: boolean }) {
   return (
-    <span className="flex min-w-0 items-start gap-2">
-      <span className="w-14 shrink-0 text-xs text-[var(--faint)] lg:hidden">{label}</span>
-      <span className="min-w-0">{children}</span>
+    <span className="flex min-w-0 items-center gap-1.5 text-[12px]" title={[label, more].filter(Boolean).join(" · ")}>
+      <span className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ backgroundColor: TONE[tone] || "var(--faint)" }} />
+      <span className="truncate">{label}</span>
+      {more && <span className="hidden truncate text-[11px] text-[var(--faint)] 2xl:inline">{more}</span>}
+      {hand && <span className="h-[5px] w-[5px] shrink-0 rounded-full bg-[var(--amber)]" aria-label="Set by hand" />}
     </span>
+  );
+}
+
+// Opened under a project's row: its details, what can be set by hand, notes.
+function Expanded({ p, auto: a, entry, post, onDetails }: { p: ProjectListRow; auto: ProjectListRow; entry: ManualEntry | undefined; post: (b: Record<string, unknown>) => Promise<boolean>; onDetails: () => void }) {
+  const team = teamOf(p);
+  const iv = ivionOf(p);
+  const scope = scopeText(p);
+  // Revit check (also on the Data page): saved at once, shown before the saved result catches up.
+  const [revit, setRevit] = useState<{ aligned?: boolean; revit?: string }>({ aligned: p.data?.aligned, revit: p.data?.revit });
+  const saveRevit = async (patch: { aligned?: boolean; revit?: string }) => {
+    setRevit((r) => ({ ...r, ...patch }));
+    await authFetch("/api/data-checks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ no: p.no, ...patch }) }).catch(() => null);
+  };
+  const facts: [string, string][] = [
+    ["Status", p.status ? `${p.status} (Tijori)` : "—"],
+    ["Scope", scope.join(" · ") || "—"],
+    ["Team", p.teams.name || team.label],
+    ["Time Tracker", team.more],
+    ["IVION", [iv.label, iv.more].filter(Boolean).join(" · ")],
+    ["Folder", p.data?.folders?.join(" · ") || "No project folder found"],
+    ["Target", fmt(p.target)],
+  ];
+  return (
+    <div className="grid gap-6 border-b border-[var(--border)] bg-[var(--bg)] px-3.5 py-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.25fr)_minmax(0,1fr)] lg:pl-12">
+      <div className="min-w-0">
+        <h4 className="mb-2 text-[11.5px] font-medium text-[var(--muted)]">Details</h4>
+        <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12.5px]">
+          {facts.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-[var(--faint)]">{k}</dt>
+              <dd className="min-w-0 break-words">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <ProjectLinks no={p.no} className="mt-3" />
+        <button type="button" onClick={onDetails} className="mt-2 text-xs text-[var(--accent)] hover:underline">
+          Full details (sites, sheets, team channels)
+        </button>
+      </div>
+      <ManualFields
+        no={p.no}
+        entry={entry}
+        fields={["team", "ivion", "drive", "folder"]}
+        post={post}
+        auto={{
+          team: (TEAM[a.teams.state] || TEAM.unknown).label.replace(/^Team /, ""),
+          ivion: a.ivion ? (IV_STAGE[a.ivion.stage] || IV_STAGE["no data"]).label : "No site",
+          drive: a.data ? (DRIVE[a.data.state] || DRIVE.notScanned).label : "—",
+          folder: a.data?.folders?.find((f) => !f.startsWith("Set by hand")),
+        }}
+      >
+        <span className="text-[var(--muted)]">Revit</span>
+        <span className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5">
+            <input type="checkbox" checked={!!revit.aligned} onChange={(e) => saveRevit({ aligned: e.target.checked })} className="h-3.5 w-3.5 accent-[var(--green)]" />
+            <span className={revit.aligned ? "text-[var(--green)]" : "text-[var(--muted)]"}>Aligned</span>
+          </label>
+          <select value={revit.revit || ""} onChange={(e) => saveRevit({ revit: e.target.value })} aria-label="Revit version" className="h-7 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 text-xs">
+            <option value="">Revit —</option>
+            {REVITS.map((v) => (
+              <option key={v} value={v}>
+                Revit {v}
+              </option>
+            ))}
+          </select>
+        </span>
+      </ManualFields>
+      <ProjectNotes no={p.no} entry={entry} post={post} />
+    </div>
   );
 }

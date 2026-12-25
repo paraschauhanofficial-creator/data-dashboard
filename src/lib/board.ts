@@ -1,5 +1,6 @@
 import { readJson, writeJson } from "@/lib/synchub-store";
 import { getTijoriStore } from "@/lib/timetracking";
+import { getManual } from "@/lib/project-manual";
 
 // Oversight → Board: every project on the Production Tracker, as a row of
 // stages from Awaiting Data to Delivered, with what it is waiting for and its
@@ -66,12 +67,13 @@ type TtProject = { no: string; issues: string[]; evaluated: boolean; teamState?:
 
 export async function buildBoard(): Promise<BoardData> {
   const { readOrBuild: readSnapshot } = await import("@/lib/snapshots");
-  const [tj, overrides, ivView, dataView, ttView] = await Promise.all([
+  const [tj, overrides, ivView, dataView, ttView, manual] = await Promise.all([
     getTijoriStore(),
     getOverrides(),
     readSnapshot<{ projects: IvProject[] }>("ivion"),
     readSnapshot<{ projects: DataProject[] }>("data"),
     readSnapshot<{ projects: TtProject[] }>("timetracking"),
+    getManual().catch(() => ({ projects: {} }) as Awaited<ReturnType<typeof getManual>>),
   ]);
   const iv = new Map<string, IvCounts>();
   const ivSets = new Map<string, IvDataset[]>();
@@ -112,6 +114,9 @@ export async function buildBoard(): Promise<BoardData> {
       if (c.processed) waiting.push(`${c.processed} processed, not added to dataset management`);
       if (c.added) waiting.push(`${c.added} in dataset management, not in a bundle`);
     } else cells.ivion = { state: "todo", note: "No data in IVION" };
+    // IVION set by hand on the Projects page: done, or not needed.
+    const hand = manual.projects[r.no];
+    if (hand?.ivion) cells.ivion = hand.ivion.state === "na" ? { state: "na", note: `Not needed (set by ${hand.ivion.by})` } : { state: "done", note: `Done (set by ${hand.ivion.by})` };
     // Data downloaded (project drives)
     if (d && d.unit.files > 0) {
       const miss = d.unit.missing?.length || 0;
@@ -131,8 +136,9 @@ export async function buildBoard(): Promise<BoardData> {
     cells.delivered = delivered ? { state: "done", note: r.lastDelivered ? `Last ${r.lastDelivered}` : undefined } : prodDone ? { state: "current", note: "Ready to deliver" } : { state: "todo" };
     if (inProd && !prodDone && t?.issues?.length) waiting.push(...t.issues.slice(0, 2).map((x) => `Time tracker: ${x}`));
     // In production with no team in Teams (main projects; sub-projects share it).
-    if (inProd && !delivered && !isSub && t?.teamState === "none") waiting.push("No team in Teams yet");
-    if (inProd && !prodDone && !isSub && t?.teamState === "archived") waiting.push("Its team in Teams is archived");
+    const teamState = hand?.team?.state || t?.teamState;
+    if (inProd && !delivered && !isSub && teamState === "none") waiting.push("No team in Teams yet");
+    if (inProd && !prodDone && !isSub && teamState === "archived") waiting.push("Its team in Teams is archived");
     if (awaiting && !(c && c.total)) waiting.unshift("Waiting for the scan data");
 
     // More data after the project moved on (re-scans, extra floors): the

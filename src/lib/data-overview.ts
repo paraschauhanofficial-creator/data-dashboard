@@ -1,6 +1,8 @@
 import { readJson, writeJson } from "@/lib/synchub-store";
 import { getTijoriStore } from "@/lib/timetracking";
 import { buildIvion, scanKey } from "@/lib/ivion";
+import { getManual } from "@/lib/project-manual";
+import type { ManualDrive } from "@/lib/project-manual-types";
 
 // The Data page's overview: every active project with
 //  - its IVION data (processed datasets and their dates),
@@ -132,6 +134,8 @@ export type OverviewProject = {
   folders: string[]; // "T: Projects: 2610BS_769_…", "Archive 2: …"
   unit: Unit; // the whole project
   sites: Unit[]; // portfolios: one per site
+  // Set by hand (Data / Projects page): the drive state, a folder.
+  hand?: { drive?: ManualDrive; folder?: string; by?: string; at?: string };
 };
 
 let cache: { at: number; body: unknown } | null = null;
@@ -141,7 +145,13 @@ export function dropDataCache() {
 
 export async function dataOverview() {
   if (cache && Date.now() - cache.at < 60_000) return cache.body;
-  const [tj, ivion, drive, checks] = await Promise.all([getTijoriStore(), buildIvion(), readJson<DriveStore>(DRIVE_FILE, {}), readJson<ChecksStore>(CHECKS_FILE, {})]);
+  const [tj, ivion, drive, checks, manual] = await Promise.all([
+    getTijoriStore(),
+    buildIvion(),
+    readJson<DriveStore>(DRIVE_FILE, {}),
+    readJson<ChecksStore>(CHECKS_FILE, {}),
+    getManual().catch(() => ({ projects: {} }) as Awaited<ReturnType<typeof getManual>>),
+  ]);
 
   // Active projects: the Projects page, plus sub-projects only in the Production Tracker.
   const DONE = /completed|delivered|archived|cancel/i;
@@ -255,7 +265,24 @@ export async function dataOverview() {
       whole.missing = units.flatMap((u) => u.missing);
       whole.state = !whole.processed ? "noIvion" : !scanned ? "notScanned" : whole.missing.length ? (units.some((u) => u.state === "noFolder") && !units.some((u) => u.state === "missing") ? "noFolder" : "missing") : "ok";
     }
-    return { no: p.no, name: p.name, client: p.client, status: p.status, added: p.added, folders: d?.folders || [], unit: whole, sites: units };
+    // Set by hand: "on the drive", "archived" or "not needed" wins over the
+    // comparison (nothing counts as missing), and a folder typed in is listed.
+    const m = manual.projects[p.no] || manual.projects[k];
+    const folders = d?.folders || [];
+    let hand: OverviewProject["hand"];
+    if (m?.drive || m?.folder) {
+      hand = { drive: m.drive?.state, folder: m.folder?.path, by: (m.drive || m.folder)?.by, at: (m.drive || m.folder)?.at };
+      if (m.folder?.path && !folders.some((f) => f.includes(m.folder!.path))) folders.unshift(`Set by hand: ${m.folder.path}`);
+      if (m.drive) {
+        whole.state = "ok";
+        whole.missing = [];
+        for (const u of units) {
+          u.state = "ok";
+          u.missing = [];
+        }
+      }
+    }
+    return { no: p.no, name: p.name, client: p.client, status: p.status, added: p.added, folders, unit: whole, sites: units, hand };
   });
 
   const body = {
