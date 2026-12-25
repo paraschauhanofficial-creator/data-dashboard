@@ -222,7 +222,7 @@ function NowTab({ data, now, onLink, onTick, ...lp }: { data: IvionView; now: nu
       </div>
 
       {/* Every site from upload to deleted (SyncHub, plus what was set by hand) */}
-      <SiteTracker data={data} q={lp.q} setQ={lp.setQ} renderSite={(s) => <SiteDetails s={s} now={now} onLink={onLink} onTick={onTick} />} />
+      <SiteTracker data={data} q={lp.q} setQ={lp.setQ} onLink={onLink} renderSite={(s) => <SiteDetails s={s} now={now} onLink={onLink} onTick={onTick} />} />
 
       {unlinked.length > 0 && (
         <Panel className="mb-5 p-4">

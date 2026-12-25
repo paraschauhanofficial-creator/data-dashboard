@@ -598,7 +598,20 @@ export function linkSite(site: IvSite, detail: IvSiteDetail | undefined, project
   // bundle names and dataset names are all used ("SIBS.Evanslab" finds
   // "SIBS-Evans Lab & Campus"); a shared street number counts most.
   const extra = [...(detail?.bundles || []).map((b) => b.name), ...(detail?.processed || []).slice(0, 5).map((d) => d.name)].join(" ");
-  const all = `${text} ${extra}`;
+  // Dates, times, scanner serials and version stamps are not names: "12.17.26",
+  // "2026-12-16_23.33.18", "G11-0194", "261028v17", "VLX 3". Left in, their
+  // numbers matched projects with numbers in their names (P773 "Flr 8, 11,
+  // 12, 14, 26, 30" took Edge and LPL sites).
+  const noStamps = (v: string) =>
+    v
+      .replace(/\b\d{4}-\d{2}-\d{2}(?:[_ T]\d{2}[.:]\d{2}[.:]\d{2})?(?:_\w+)?/g, " ")
+      .replace(/\b\d{1,2}[._-]\d{1,2}[._-]\d{2,4}\b/g, " ")
+      .replace(/\b\d{2}[.:]\d{2}[.:]\d{2}\b/g, " ")
+      .replace(/\b[a-z]\d{2}-\d{4}\b/gi, " ")
+      .replace(/\b\d{6}v\d+\b/gi, " ")
+      .replace(/\bv\d+\b/gi, " ")
+      .replace(/\b(vlx|revo|blk\w*)\s*\d*\b/gi, " ");
+  const all = noStamps(`${text} ${extra}`);
   const sWords = new Set(words(all));
   const compact = all.toLowerCase().replace(/[^a-z0-9]+/g, "");
   const ranked: { p: TP; score: number; hits: number; numHit: boolean }[] = [];
@@ -606,6 +619,7 @@ export function linkSite(site: IvSite, detail: IvSiteDetail | undefined, project
     const pw = [...new Set(words(`${p.name || ""} ${p.client || ""}`))].filter((w) => (/^\d+$/.test(w) ? w.length >= 2 : w.length >= 3));
     if (!pw.length) continue;
     let hits = 0;
+    let wordHits = 0;
     let numHit = false;
     for (const w of pw) {
       if (/^\d+$/.test(w)) {
@@ -613,9 +627,13 @@ export function linkSite(site: IvSite, detail: IvSiteDetail | undefined, project
           hits++;
           numHit = true;
         }
-      } else if (sWords.has(w) || (w.length >= 4 && compact.includes(w))) hits++;
+      } else if (sWords.has(w) || (w.length >= 4 && compact.includes(w))) {
+        hits++;
+        wordHits++;
+      }
     }
-    if (hits < 2) continue;
+    // Numbers alone never link a site: a word of the name has to match too.
+    if (hits < 2 || !wordHits) continue;
     ranked.push({ p, hits, numHit, score: hits / pw.length + (numHit ? 0.3 : 0) });
   }
   ranked.sort((x, y) => y.score - x.score || y.hits - x.hits);

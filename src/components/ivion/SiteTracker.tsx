@@ -77,7 +77,7 @@ function resolve(r: Row, e: TrackEntry | undefined): Resolved {
   };
 }
 
-export default function SiteTracker({ data, renderSite, q, setQ }: { data: IvionView; renderSite: (s: ViewSite) => React.ReactNode; q: string; setQ: (v: string) => void }) {
+export default function SiteTracker({ data, renderSite, q, setQ, onLink }: { data: IvionView; renderSite: (s: ViewSite) => React.ReactNode; q: string; setQ: (v: string) => void; onLink: (s: ViewSite) => void }) {
   const [store, setStore] = useState<TrackerStore>({ sites: {} });
   const [loadError, setLoadError] = useState("");
   const [show, setShow] = useState<Show>("active");
@@ -253,6 +253,7 @@ export default function SiteTracker({ data, renderSite, q, setQ }: { data: Ivion
                     onToggle={() => setOpen((o) => (o === r.key ? null : r.key))}
                     post={post}
                     renderSite={renderSite}
+                    onLink={onLink}
                   />
                 ))}
             </Fragment>
@@ -326,6 +327,7 @@ function SiteRow({
   onToggle,
   post,
   renderSite,
+  onLink,
 }: {
   r: Row;
   x: Resolved;
@@ -335,6 +337,7 @@ function SiteRow({
   onToggle: () => void;
   post: (b: Record<string, unknown>) => Promise<boolean>;
   renderSite: (s: ViewSite) => React.ReactNode;
+  onLink: (s: ViewSite) => void;
 }) {
   return (
     <>
@@ -386,7 +389,7 @@ function SiteRow({
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </span>
       </button>
-      {open && <Editor r={r} x={x} entry={entry} post={post} renderSite={renderSite} />}
+      {open && <Editor r={r} x={x} entry={entry} post={post} renderSite={renderSite} onLink={onLink} />}
     </>
   );
 }
@@ -397,12 +400,14 @@ function Editor({
   entry,
   post,
   renderSite,
+  onLink,
 }: {
   r: Row;
   x: Resolved;
   entry: TrackEntry | undefined;
   post: (b: Record<string, unknown>) => Promise<boolean>;
   renderSite: (s: ViewSite) => React.ReactNode;
+  onLink: (s: ViewSite) => void;
 }) {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -458,6 +463,19 @@ function Editor({
           <BundleField label="Last saved bundle" value={x.last} disabled={!!busy} onSave={(name) => run("last", { action: "bundle", which: "last", name })} />
           <BundleField label="In dataset mgmt" value={x.current} disabled={!!busy} onSave={(name) => run("current", { action: "bundle", which: "current", name })} />
         </div>
+
+        {r.site && (
+          <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span className="text-[var(--muted)]">Project</span>
+            <span>
+              Linked to <span className="num font-medium">P{r.no}</span>
+              {r.site.how && <span className="text-[var(--faint)]"> {HOW[r.site.how] || ""}</span>}
+            </span>
+            <button type="button" onClick={() => onLink(r.site!)} className="rounded-md border border-[var(--border)] px-2 py-[3px] text-[var(--accent)] hover:bg-[var(--surface-2)]">
+              Change project
+            </button>
+          </p>
+        )}
 
         <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs">
           <span className="text-[var(--faint)]">Open:</span>
@@ -529,6 +547,8 @@ function Editor({
     </div>
   );
 }
+
+const HOW: Record<string, string> = { you: "by you", number: "by the number in its name", dataset: "by the numbers in its dataset names", code: "by its site code", name: "by its name" };
 
 function BundleField({ label, value, disabled, onSave }: { label: string; value: { name: string; by?: string; at?: string } | null; disabled: boolean; onSave: (name: string | null) => Promise<boolean> }) {
   const [editing, setEditing] = useState(false);
