@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck, Loader2, X } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
+import OurTabsMenu, { useOneTabPerSite } from "@/components/OurTabs";
 import AppUpdate from "@/components/AppUpdate";
 import SearchBox from "@/components/SearchBox";
 import { MobileNav } from "@/components/SideNav";
@@ -73,6 +74,8 @@ const panel =
 
 export default function TopBar() {
   const n = useNotifications();
+  // Links to IVION, ACC, Tijori, Teams…: one tab per site, in SyncHub's group.
+  useOneTabPerSite();
   const router = useRouter();
   // Inside the Android app: register this phone for push notifications.
   useEffect(() => {
@@ -88,6 +91,7 @@ export default function TopBar() {
             <SearchBox />
             <SyncHubChip />
             <ProcessMenu processes={n.processes} />
+            <OurTabsMenu />
             <BellMenu {...n} />
             <HeaderActions />
           </div>
