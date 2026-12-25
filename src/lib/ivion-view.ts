@@ -88,6 +88,8 @@ export type IvionView = {
   needsLook: { site: string; no: string | null; issue: string }[];
   projects: ViewProject[];
   unlinked: ViewSite[];
+  // Sites deleted from IVION in the last 180 days (site tracker: "Site deleted").
+  gone?: { name: string; no: string | null; goneAt: string; bundles: string[] }[];
   tijori: { no: string; name?: string; client?: string }[]; // for linking a site
 };
 
@@ -191,7 +193,9 @@ function siteView(
     if (pr || r.processedAt || r.status) {
       if (!pStatus.startsWith("ADDED")) state = "processed";
       else if (unb.has(k)) state = "added";
-      else state = bundlesRead ? "bundled" : "added";
+      // In a bundle only when IVION listed at least one bundle: with none
+      // listed (or the list not read), "added" is all that is known.
+      else state = bundlesRead && (d?.bundles?.length || 0) > 0 ? "bundled" : "added";
     } else if (FAILED_UP.test((up?.status || r.uploadStatus || "").toUpperCase())) state = "failed";
     else if (PENDING_UP.test((up?.status || r.uploadStatus || "").toUpperCase())) state = "uploading";
     else if (task ? !DONE_T.test(task.status) : !knownTaskSets && anyRunning) state = "processing";
@@ -311,8 +315,16 @@ export async function buildIvionView(): Promise<IvionView> {
   const tp = [...info.values()].map((p) => ({ no: p.no, name: p.name, client: p.client }));
 
   const sites: ViewSite[] = [];
+  const gone: NonNullable<IvionView["gone"]> = [];
   for (const s of Object.values(store.sites)) {
-    if (s.gone) continue;
+    if (s.gone) {
+      if (now - (Date.parse(s.gone) || 0) < 180 * 864e5) {
+        const d = store.details[s.name];
+        const link = linkSite(s, d, tp, store.links[s.name]);
+        gone.push({ name: s.name, no: link?.no || null, goneAt: s.gone, bundles: (d?.bundles || []).map((b) => b.name).slice(0, 10) });
+      }
+      continue;
+    }
     const d = store.details[s.name];
     const link = linkSite(s, d, tp, store.links[s.name]);
     const ledger = Object.values(mergeLedger(store.ledger?.[s.name] || {}));
@@ -398,6 +410,7 @@ export async function buildIvionView(): Promise<IvionView> {
     needsLook,
     projects,
     unlinked: sites.filter((s) => !s.no),
+    gone,
     tijori: tp,
   };
 }

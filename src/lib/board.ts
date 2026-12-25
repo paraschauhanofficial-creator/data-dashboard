@@ -116,8 +116,15 @@ export async function buildBoard(): Promise<BoardData> {
     if (d && d.unit.files > 0) {
       const miss = d.unit.missing?.length || 0;
       cells.downloaded = d.unit.state === "missing" && miss ? { state: "partial", note: `${miss} IVION ${miss === 1 ? "dataset" : "datasets"} not on the drive` } : { state: "done", note: `${d.unit.files} files` };
-      if (d.unit.state === "missing" && miss) waiting.push(`${miss} IVION ${miss === 1 ? "dataset" : "datasets"} not downloaded to the drive yet`);
+      if (d.unit.state === "missing" && miss && !prodDone) waiting.push(`${miss} IVION ${miss === 1 ? "dataset" : "datasets"} not downloaded to the drive yet`);
     } else cells.downloaded = { state: "todo", note: d?.folders?.length ? "Folder empty" : "Not on the drives yet" };
+    // After production is done the data is moved to the deeper archives, so it
+    // is no longer on the project drives: the data stages count as done (new
+    // data after that is handled below and takes the project back).
+    if (prodDone) {
+      if (cells.ivion.state !== "done") cells.ivion = { state: "done", note: cells.ivion.state === "todo" ? "Done (production is done)" : `${cells.ivion.note}; production is done` };
+      if (cells.downloaded.state !== "done") cells.downloaded = { state: "done", note: "Moved to the archive after production" };
+    }
     // Production
     cells.production = prodDone ? { state: "done" } : inProd ? { state: "current", note: status } : { state: "todo" };
     cells.productionDone = prodDone ? { state: "done" } : { state: "todo" };
@@ -140,7 +147,9 @@ export async function buildBoard(): Promise<BoardData> {
       const baseline = delivered ? dateMs(r.lastDelivered) : prodDone ? dateMs(r.lastProduction) || dateMs(r.lastDelivered) : 0;
       const missing = new Set((d?.unit.missing || []).map((m) => m.name));
       const arrived = (x: IvDataset) => dateMs(x.firstSeen || undefined) || dateMs(x.recordedAt || undefined);
-      const fresh = sets.filter((x) => IN_FLIGHT.has(x.state) || missing.has(x.name) || (baseline > 0 && arrived(x) > baseline));
+      // Not on the drives counts as new only before production is done (after
+      // that the data is archived on purpose).
+      const fresh = sets.filter((x) => IN_FLIGHT.has(x.state) || (!prodDone && missing.has(x.name)) || (baseline > 0 && arrived(x) > baseline));
       // Only when some earlier data exists: if every dataset is new, it is
       // simply the project's data and Tijori's stage stands.
       if (fresh.length && fresh.length < sets.length) {

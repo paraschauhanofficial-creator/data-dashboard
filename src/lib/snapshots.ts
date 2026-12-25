@@ -48,8 +48,12 @@ async function build(name: SnapName): Promise<unknown> {
       const tt = await (await import("@/lib/timetracking")).buildTimeTracking();
       return { ...tt, now: new Date().toISOString() };
     }
-    case "ivion":
-      return (await import("@/lib/ivion-view")).buildIvionView();
+    case "ivion": {
+      const view = await (await import("@/lib/ivion-view")).buildIvionView();
+      // Site tracker: note bundles SyncHub has not seen before ("last saved bundle").
+      await (await import("@/lib/ivion-tracker")).noteBundles(view).catch(() => {});
+      return view;
+    }
     case "ivion-projects":
       return { projects: await (await import("@/lib/ivion")).ivionByProject() };
     case "data": {

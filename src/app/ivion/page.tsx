@@ -14,6 +14,7 @@ import { sortProjects, type ProjectSort } from "@/lib/sort-projects";
 import { authFetch } from "@/lib/auth-fetch";
 import { useSnapshot } from "@/lib/use-snapshot";
 import ProjectFocus, { ProjectLinks, inProject, useProjectParam } from "@/components/ui/ProjectFocus";
+import SiteTracker from "@/components/ivion/SiteTracker";
 import type { Counts, DsState, IvionView, ViewDataset, ViewProject, ViewSite, ViewTask } from "@/lib/ivion-view";
 
 // IVION: what is happening now, what is being processed, and what is in
@@ -204,26 +205,9 @@ function sorted(list: ViewProject[], sort: ProjectSort, attention: (p: ViewProje
 // Now
 
 function NowTab({ data, now, onLink, onTick, ...lp }: { data: IvionView; now: number; onLink: (s: ViewSite) => void; onTick: (site: string, field: string, on: boolean) => void } & ListProps) {
-  const [show, setShow] = useState<"all" | "look" | "new" | "done" | "removed">("all");
   const c = data.cards;
   const bal = c.balance ? c.balance.used / Math.max(1, c.balance.total) : null;
-  const lookSites = new Set(data.needsLook.map((x) => x.site));
-  const look = (p: ViewProject) => allSites(p).some((s) => lookSites.has(s.name));
-  const removedOnly = (p: ViewProject) => !p.counts.total && (p.removed.length > 0 || p.subs.some((s) => s.removed.length > 0));
-  const list = sorted(
-    data.projects.filter((p) => {
-      if (!matches(p, lp.q)) return false;
-      if (show === "look") return look(p);
-      if (show === "new") return p.isNew;
-      if (show === "done") return p.stage === "done";
-      if (show === "removed") return removedOnly(p) || p.removed.length > 0;
-      return !removedOnly(p);
-    }),
-    lp.sort,
-    (p) => (look(p) ? 2 : 0) + (p.isNew ? 1 : 0)
-  );
   const unlinked = data.unlinked.filter((s) => !lp.q || [s.name, s.description || ""].some((x) => x.toLowerCase().includes(lp.q.toLowerCase())));
-  const n = (f: (p: ViewProject) => boolean) => data.projects.filter(f).length;
 
   return (
     <>
@@ -236,6 +220,31 @@ function NowTab({ data, now, onLink, onTick, ...lp }: { data: IvionView; now: nu
         <Card label="Unloaded bundles" value={num(c.unloadedSites)} hint="sites stored, not live" />
         <Card label="Sites needing a look" value={num(c.needsLook)} hint={c.needsLook ? "see below" : "all clear"} bad={c.needsLook > 0} />
       </div>
+
+      {/* Every site from upload to deleted (SyncHub, plus what was set by hand) */}
+      <SiteTracker data={data} q={lp.q} setQ={lp.setQ} renderSite={(s) => <SiteDetails s={s} now={now} onLink={onLink} onTick={onTick} />} />
+
+      {unlinked.length > 0 && (
+        <Panel className="mb-5 p-4">
+          <h3 className="text-sm font-medium">Sites not linked to a project ({unlinked.length})</h3>
+          <ul className="mt-2 divide-y divide-[var(--border)]">
+            {unlinked.map((s) => (
+              <li key={s.name} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0">
+                  <span className="block truncate">{s.name}</span>
+                  <span className="text-xs text-[var(--faint)]">
+                    {s.datasets.length} datasets{s.description ? ` · ${s.description}` : ""}
+                  </span>
+                </span>
+                <Button onClick={() => onLink(s)}>
+                  <Link2 size={14} />
+                  Link to project
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
 
       <div className="mb-5 grid gap-4 xl:grid-cols-2">
         <Panel className="p-4">
@@ -270,48 +279,6 @@ function NowTab({ data, now, onLink, onTick, ...lp }: { data: IvionView; now: nu
         </Panel>
       </div>
 
-      <h2 className="mb-2 text-sm font-semibold">Projects on IVION</h2>
-      <Toolbar {...lp}>
-        <Chip active={show === "all"} onClick={() => setShow("all")} count={data.projects.filter((p) => !removedOnly(p)).length}>
-          All
-        </Chip>
-        <Chip active={show === "look"} onClick={() => setShow("look")} count={n(look)} tone="red">
-          Needs a look
-        </Chip>
-        <Chip active={show === "new"} onClick={() => setShow("new")} count={n((p) => p.isNew)}>
-          New data
-        </Chip>
-        <Chip active={show === "done"} onClick={() => setShow("done")} count={n((p) => p.stage === "done")}>
-          Done
-        </Chip>
-        <Chip active={show === "removed"} onClick={() => setShow("removed")} count={n((p) => removedOnly(p) || p.removed.length > 0)}>
-          Removed from IVION
-        </Chip>
-      </Toolbar>
-
-      {unlinked.length > 0 && show === "all" && (
-        <Panel className="mb-3 p-4">
-          <h3 className="text-sm font-medium">Sites not linked to a project ({unlinked.length})</h3>
-          <ul className="mt-2 divide-y divide-[var(--border)]">
-            {unlinked.map((s) => (
-              <li key={s.name} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span className="min-w-0">
-                  <span className="block truncate">{s.name}</span>
-                  <span className="text-xs text-[var(--faint)]">
-                    {s.datasets.length} datasets{s.description ? ` · ${s.description}` : ""}
-                  </span>
-                </span>
-                <Button onClick={() => onLink(s)}>
-                  <Link2 size={14} />
-                  Link to project
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
-
-      <ProjectList list={list} empty="No project matches." render={(p) => <ProjectDetail p={p} now={now} onLink={onLink} onTick={onTick} />} summary={(p) => <ProgressBar c={p.counts} />} />
     </>
   );
 }
@@ -515,41 +482,27 @@ function ProgressBar({ c, only }: { c: Counts; only?: DsState[] }) {
 }
 
 // ---------------------------------------------------------------------------
-// Inside a project: sub-projects, sites, datasets
-
-function ProjectDetail({ p, now, onLink, onTick }: { p: ViewProject; now: number; onLink: (s: ViewSite) => void; onTick: (site: string, field: string, on: boolean) => void }) {
-  const groups = [{ no: p.no, name: p.name, sites: p.sites, removed: p.removed, stage: p.stage }, ...p.subs.map((s) => ({ no: s.no, name: s.name, sites: s.sites, removed: s.removed, stage: s.stage }))].filter((g) => g.sites.length || g.removed.length);
+// A site's details (site tracker): its datasets and handover ticks, and the
+// datasets that left IVION.
+function SiteDetails({ s, now, onLink, onTick }: { s: ViewSite; now: number; onLink: (s: ViewSite) => void; onTick: (site: string, field: string, on: boolean) => void }) {
   return (
-    <div className="space-y-5">
-      {groups.map((g) => (
-        <div key={g.no}>
-          {(p.subs.length > 0 || g.no !== p.no) && (
-            <p className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-              <span className="num font-semibold">P{g.no}</span>
-              <span className="text-[var(--muted)]">{g.name}</span>
-              <Pill tone={STAGE[g.stage].tone}>{STAGE[g.stage].label}</Pill>
-            </p>
-          )}
-          <div className="space-y-3">
-            {g.sites.map((s) => (
-              <SiteBlock key={s.name} s={s} now={now} onLink={onLink} onTick={onTick} />
+    <div>
+      <SiteBlock s={s} now={now} onLink={onLink} onTick={onTick} />
+      {s.removed.length > 0 && (
+        <details className="mt-2 text-xs text-[var(--muted)]">
+          <summary className="cursor-pointer">
+            {s.removed.length} {s.removed.length === 1 ? "dataset" : "datasets"} removed from IVION
+          </summary>
+          <ul className="mt-1.5 space-y-1 pl-4">
+            {s.removed.map((r) => (
+              <li key={r.site + r.name}>
+                {short(r.name)} · recorded {when(r.recordedAt)}
+                {r.goneAt ? ` · gone ${ago(r.goneAt, now)}` : ""}
+              </li>
             ))}
-          </div>
-          {g.removed.length > 0 && (
-            <details className="mt-2 text-xs text-[var(--muted)]">
-              <summary className="cursor-pointer">{g.removed.length} {g.removed.length === 1 ? "dataset" : "datasets"} removed from IVION</summary>
-              <ul className="mt-1.5 space-y-1 pl-4">
-                {g.removed.map((r) => (
-                  <li key={r.site + r.name}>
-                    {short(r.name)} · recorded {when(r.recordedAt)} · on {r.site}
-                    {r.goneAt ? ` · gone ${ago(r.goneAt, now)}` : ""}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </div>
-      ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
