@@ -186,7 +186,7 @@ export default function AccBackup() {
             </button>
           )}
         </div>
-        <Stat label="To upload" value={`${T.toUploadFiles} files`} hint={`${size(T.toUploadBytes)} · ${T.projectsToUpload} projects`} />
+        <Stat label="To upload" value={`${T.toUploadFiles} files`} hint={T.toUploadFiles ? `${size(T.toUploadBytes)} · ${T.projectsToUpload} ${T.projectsToUpload === 1 ? "project" : "projects"}` : "Nothing ready to upload"} />
         <Stat label="Uploaded and checked" value={`${T.onAccFiles} files`} hint={plan.accReadAt ? `ACC read ${when(plan.accReadAt)}` : "ACC not read yet"} />
         <Stat label="Uploading now" value={T.uploading ? T.uploading.n : "Nothing"} hint={T.uploading ? `P${T.uploading.no}` : plan.run.on ? "Waiting for SyncHub" : "Backup is stopped"} small />
         <div className="flex flex-col justify-center gap-2">

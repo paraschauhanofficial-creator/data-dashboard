@@ -282,7 +282,8 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
             break;
           }
         }
-        if (!kind) kind = kindOfSegment(f.n.split(/[_\s]/)[0]) || L.kinds[`${main}|${seg}`]?.kind || null;
+        // …or a word of the file name ("vlx_FL12_ext.rcs", "FL12_RTC_01.rcs").
+        if (!kind) kind = kindOfSegment(f.n.split(/[_\s]/)[0]) || KINDS.find((k) => f.n.replace(/\.rcs$/i, "").split(/[_\s.\-]+/).some((t) => t.toLowerCase() === k.toLowerCase())) || L.kinds[`${main}|${seg}`]?.kind || null;
         // Sub-project: the drive folder is the sub-project's, or a site folder names one.
         let sub: string | null = no.includes("-") ? no : null;
         const subs = subsOf.get(main) || [];
@@ -290,13 +291,20 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
         if (!sub && subs.length) {
           const site = segs.find((sg) => !kindOfSegment(sg)) || "";
           subSeg = site;
-          const learned = L.subs[`${main}|${site}`];
-          if (learned) sub = learned.sub || null;
-          else if (site) {
-            const code = (site.match(/\b([A-Z]{2}\d{2})\b/i) || [])[1]?.toUpperCase();
-            const hits = subs.filter((s) => sameName(site, s.name) || site.includes(s.no) || (!!code && s.name.toUpperCase().includes(code)));
+          if (site) {
+            const code = siteCodeOf(site.toUpperCase());
+            const hits = subs.filter((s) => sameName(site, s.name) || site.includes(s.no) || (!!code && siteCodeOf(s.name.toUpperCase()) === code));
             if (hits.length === 1) sub = hits[0].no;
           }
+          // The file's own name may carry the site code ("RI06-Cranston-RS.rcs"):
+          // that decides it for this file, whatever folder it is in.
+          if (!sub) {
+            const code = siteCodeOf(f.n.toUpperCase());
+            const hits = code ? subs.filter((s) => siteCodeOf(s.name.toUpperCase()) === code) : [];
+            if (hits.length === 1) sub = hits[0].no;
+          }
+          const learned = L.subs[`${main}|${site}`];
+          if (!sub && learned) sub = learned.sub || null;
         }
         add(main, { src: "T:", where: `${part.root}:${part.folder}`, p: f.p, n: f.n, s: f.s, kind, sub, seg: subSeg || seg, from: `${part.root} › ${part.folder}${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}` });
       }
