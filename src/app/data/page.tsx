@@ -1,10 +1,13 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { PageShell, PageLoading } from "@/components/ui/Page";
 import DataOverview from "@/components/data/DataOverview";
+import AccBackup from "@/components/data/AccBackup";
+import AccUploadHost from "@/components/data/AccUploadHost";
+import SubTabs from "@/components/ui/SubTabs";
 
 // Data: each active project's data on the project drives against IVION, and
 // its Revit check. (The old manual "Data entries" list is gone: projects come
@@ -22,10 +25,29 @@ export default function DataPage() {
 
   if (authLoading) return <PageLoading />;
   return (
-    <PageShell title="Data" subtitle="What IVION has against what is on the project drives, and each project's Revit check.">
+    <PageShell title="Data" subtitle="What IVION has against what is on the project drives, each project's Revit check, and the backup to ACC.">
       <Suspense>
-        <DataOverview />
+        <DataTabs />
       </Suspense>
     </PageShell>
+  );
+}
+
+// Projects (drives against IVION, Revit) and ACC backup.
+function DataTabs() {
+  const tab = useSearchParams().get("tab") === "acc" ? "acc" : "projects";
+  return (
+    <>
+      <SubTabs
+        label="Data"
+        active={tab}
+        tabs={[
+          { id: "projects", label: "Projects", href: "/data" },
+          { id: "acc", label: "ACC backup", href: "/data?tab=acc" },
+        ]}
+      />
+      <AccUploadHost />
+      {tab === "acc" ? <AccBackup /> : <DataOverview />}
+    </>
   );
 }

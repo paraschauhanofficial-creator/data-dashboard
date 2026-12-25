@@ -1,0 +1,565 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, FolderPlus, Pause, Play, RefreshCw } from "lucide-react";
+import { Chip, ChipRow, SearchBox, inputClass } from "@/components/ui/Controls";
+import { authFetch } from "@/lib/auth-fetch";
+import { subscribeUpdates } from "@/lib/use-snapshot";
+import { useDriveFolders } from "@/components/data/DriveFolders";
+import { e57Access, e57Folder, e57Supported, pickE57Folder, readE57Folder } from "@/lib/e57-folder";
+import { KINDS, type Ask, type BackupPlan, type FileState, type PlanProject } from "@/lib/acc-backup-types";
+
+// Data → ACC backup: the point-cloud files on the project drives (RCS) and in
+// the E57 folder, and where each goes on ACC. Anything not certain is asked
+// once and remembered. Uploading is done by SyncHub in your Chrome (it reads
+// ACC and uploads through ACC's own page); nothing on ACC is replaced or
+// deleted, and the drives are only read.
+
+// SyncHub 0.18 uploads (Start backup, test upload).
+const UPLOADER = true;
+type Show = "all" | "toUpload" | "uploading" | "upToDate" | "confirm" | "noClient" | "problem";
+const GB = 1024 ** 3;
+const size = (b: number) => (b >= GB ? `${(b / GB).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1024 ** 2))} MB`);
+const when = (iso?: string | null) => {
+  const t = Date.parse(iso || "");
+  return Number.isFinite(t) ? new Date(t).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+};
+const STATE: Record<PlanProject["state"], { label: string; color: string }> = {
+  toUpload: { label: "To upload", color: "var(--muted)" },
+  uploading: { label: "Uploading", color: "var(--accent)" },
+  upToDate: { label: "Up to date", color: "var(--green)" },
+  confirm: { label: "Needs confirmation", color: "var(--amber)" },
+  noClient: { label: "Client not on ACC yet", color: "var(--faint)" },
+  accNotRead: { label: "ACC not read yet", color: "var(--faint)" },
+  problem: { label: "Problem", color: "var(--red)" },
+};
+const FILE: Record<FileState, { label: string; color: string }> = {
+  onAcc: { label: "Checked on ACC", color: "var(--green)" },
+  uploading: { label: "Uploading", color: "var(--accent)" },
+  toUpload: { label: "To upload", color: "var(--faint)" },
+  failed: { label: "Upload failed", color: "var(--red)" },
+  waiting: { label: "Waiting for your answer", color: "var(--amber)" },
+};
+
+export default function AccBackup() {
+  const [plan, setPlan] = useState<BackupPlan | null>(null);
+  const [err, setErr] = useState("");
+  const [q, setQ] = useState("");
+  const [show, setShow] = useState<Show>("all");
+  const [open, setOpen] = useState<string | null>(null);
+  const [e57, setE57] = useState<{ name: string; access: string } | null>(null);
+  const [busy, setBusy] = useState("");
+  const { folders } = useDriveFolders();
+  const [asked, setAsked] = useState(false);
+  // "Read ACC now": SyncHub reads the ACC projects and the backup's folders.
+  const readAcc = useCallback(async () => {
+    setAsked(true);
+    const res = await authFetch("/api/synchub/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what: "acc" }) }).catch(() => null);
+    if (!res?.ok) {
+      setAsked(false);
+      setErr("Could not ask SyncHub to read ACC.");
+    }
+  }, []);
+
+  const load = useCallback(async () => {
+    const res = await authFetch("/api/acc-backup").catch(() => null);
+    if (!res?.ok) return setErr("Could not load the backup plan.");
+    setErr("");
+    const p = (await res.json()) as BackupPlan;
+    setPlan((prev) => {
+      if (prev && p.accReadAt !== prev.accReadAt) setAsked(false);
+      return p;
+    });
+  }, []);
+  useEffect(() => {
+    const t = setTimeout(load, 0);
+    const off = subscribeUpdates((n) => n.includes("acc-backup") && void load());
+    return () => {
+      clearTimeout(t);
+      off?.();
+    };
+  }, [load]);
+
+  // The E57 folder: read it when the page opens (if Chrome already allows it).
+  const readE57 = useCallback(
+    async (ask: boolean) => {
+      const h = await e57Folder();
+      if (!h) return setE57(null);
+      const access = await e57Access(h, ask);
+      setE57({ name: h.name, access });
+      if (access !== "granted") return;
+      setBusy("e57");
+      try {
+        await readE57Folder(h);
+        await load();
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : "Could not read the E57 folder");
+      } finally {
+        setBusy("");
+      }
+    },
+    [load]
+  );
+  useEffect(() => {
+    const t = setTimeout(() => void readE57(false), 0);
+    return () => clearTimeout(t);
+  }, [readE57]);
+
+  const post = useCallback(
+    async (body: Record<string, unknown>) => {
+      setBusy(JSON.stringify(body).slice(0, 60));
+      const res = await authFetch("/api/acc-backup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      setBusy("");
+      if (!res?.ok) {
+        const b = res ? await res.json().catch(() => null) : null;
+        setErr(b?.error || "Could not save. Try again.");
+        return;
+      }
+      await load();
+    },
+    [load]
+  );
+
+  const list = useMemo(() => {
+    if (!plan) return [];
+    const t = q.trim().toLowerCase();
+    return plan.projects.filter((p) => {
+      if (t && ![p.no, `p${p.no}`, p.name, p.client, p.accProject || "", ...p.groups.flatMap((g) => g.files.map((f) => f.n))].some((v) => v.toLowerCase().includes(t))) return false;
+      if (show === "all") return true;
+      if (show === "noClient") return p.state === "noClient";
+      return p.state === show;
+    });
+  }, [plan, q, show]);
+  const count = (s: Show) => (plan ? plan.projects.filter((p) => (s === "all" ? true : p.state === s)).length : 0);
+
+  if (!plan) return <p className="text-sm text-[var(--muted)]">{err || "Loading the backup plan…"}</p>;
+  const T = plan.totals;
+
+  return (
+    <div>
+      {/* Sources, totals, start */}
+      <div className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_auto]">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs">
+          <p className="text-[12px] text-[var(--muted)]">Sources (read only)</p>
+          {folders.length ? (
+            folders.map((f) => (
+              <p key={f.id} className="mt-1.5 flex items-center gap-2">
+                <span className="h-[7px] w-[7px] rounded-full bg-[var(--green)]" />
+                {f.label} <span className="text-[var(--faint)]">· project drives, RCS</span>
+              </p>
+            ))
+          ) : (
+            <p className="mt-1.5 text-[var(--faint)]">No project drive added: add it on the Data page.</p>
+          )}
+          {e57 ? (
+            <p className="mt-1.5 flex flex-wrap items-center gap-2">
+              <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: e57.access === "granted" ? "var(--green)" : "var(--amber)" }} />
+              {e57.name} <span className="text-[var(--faint)]">· E57{plan.e57ReadAt ? `, read ${when(plan.e57ReadAt)}` : ""}</span>
+              {e57.access === "granted" ? (
+                <button type="button" disabled={!!busy} onClick={() => readE57(false)} className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline">
+                  <RefreshCw size={11} className={busy === "e57" ? "animate-spin" : ""} /> Read now
+                </button>
+              ) : (
+                <button type="button" onClick={() => readE57(true)} className="text-[var(--accent)] hover:underline">
+                  Allow reading
+                </button>
+              )}
+            </p>
+          ) : null}
+          <p className="mt-1.5 flex flex-wrap items-center gap-2">
+            <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: plan.accReadAt ? "var(--green)" : "var(--faint)" }} />
+            Autodesk ACC <span className="text-[var(--faint)]">· {plan.accReadAt ? `read ${when(plan.accReadAt)}` : "not read yet"}</span>
+            <button type="button" disabled={asked} onClick={readAcc} className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline disabled:text-[var(--faint)] disabled:no-underline">
+              <RefreshCw size={11} className={asked ? "animate-spin" : ""} /> {asked ? "SyncHub is reading ACC" : "Read now"}
+            </button>
+          </p>
+          {e57Supported() && (
+            <button
+              type="button"
+              onClick={async () => {
+                const h = await pickE57Folder().catch(() => null);
+                if (h) await readE57(true);
+              }}
+              className="mt-2 inline-flex items-center gap-1 text-[var(--accent)] hover:underline"
+            >
+              <FolderPlus size={12} /> {e57 ? "Change the E57 folder" : "Add your E57 folder"}
+            </button>
+          )}
+        </div>
+        <Stat label="To upload" value={`${T.toUploadFiles} files`} hint={`${size(T.toUploadBytes)} · ${T.projectsToUpload} projects`} />
+        <Stat label="Uploaded and checked" value={`${T.onAccFiles} files`} hint={plan.accReadAt ? `ACC read ${when(plan.accReadAt)}` : "ACC not read yet"} />
+        <Stat label="Uploading now" value={T.uploading ? T.uploading.n : "Nothing"} hint={T.uploading ? `P${T.uploading.no}` : plan.run.on ? "Waiting for SyncHub" : "Backup is stopped"} small />
+        <div className="flex flex-col justify-center gap-2">
+          {plan.run.on ? (
+            <button type="button" disabled={!!busy} onClick={() => post({ action: "run", on: false })} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-4 text-sm font-medium">
+              <Pause size={14} /> Pause backup
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!UPLOADER || !!busy || !plan.accReadAt || !T.toUploadFiles}
+              onClick={() => post({ action: "run", on: true })}
+              title={!UPLOADER ? "Uploading comes with the next SyncHub update" : !plan.accReadAt ? "SyncHub has not read ACC yet" : !T.toUploadFiles ? "Nothing to upload" : undefined}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-[#06121f] disabled:opacity-40"
+            >
+              <Play size={14} /> Start backup
+            </button>
+          )}
+          {plan.run.on && plan.run.by && <p className="text-center text-[11px] text-[var(--faint)]">Started by {plan.run.by}</p>}
+
+        </div>
+      </div>
+
+      {!plan.accReadAt && (
+        <p className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[12.5px] text-[var(--muted)]">
+          SyncHub has not read ACC yet, so nothing can be matched or uploaded. SyncHub reads ACC at 10:30 and 18:00, or now with &quot;Read now&quot; under Sources (Autodesk ACC must be signed in in that Chrome).
+        </p>
+      )}
+      {err && <p className="mb-3 text-xs text-[var(--red)]">{err}</p>}
+
+      {/* Questions */}
+      {plan.asks.length > 0 && (
+        <div className="mb-4 rounded-xl border border-[var(--amber)]/40 bg-[var(--amber)]/[0.06] px-3.5 py-3">
+          <p className="text-[13px] font-semibold text-[var(--amber)]">Needs your confirmation ({plan.asks.length}): nothing goes to these places until you answer</p>
+          <ul className="mt-1">
+            {plan.asks.slice(0, 30).map((a) => (
+              <AskRow key={a.id} a={a} busy={!!busy} post={post} />
+            ))}
+          </ul>
+          {plan.asks.length > 30 && <p className="pt-2 text-xs text-[var(--faint)]">{plan.asks.length - 30} more after these</p>}
+        </div>
+      )}
+
+      <div className="mb-3 flex flex-col gap-2.5">
+        <SearchBox value={q} onChange={setQ} placeholder="Project, client, file" className="w-full sm:w-72" />
+        <ChipRow>
+          {(
+            [
+              ["all", "All"],
+              ["toUpload", "To upload"],
+              ["uploading", "Uploading"],
+              ["upToDate", "Up to date"],
+              ["confirm", "Needs confirmation"],
+              ["noClient", "Client not on ACC"],
+              ["problem", "Problems"],
+            ] as [Show, string][]
+          ).map(([k, l]) => (
+            <Chip key={k} active={show === k} onClick={() => setShow(k)} count={count(k)} tone={k === "problem" ? "red" : "accent"}>
+              {l}
+            </Chip>
+          ))}
+        </ChipRow>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+        <div className="hidden h-8 grid-cols-[minmax(0,2.3fr)_minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(0,1.6fr)_1rem] items-center gap-4 border-b border-[var(--border)] px-3.5 text-[11px] text-[var(--faint)] md:grid">
+          <span className="pl-6">Project</span>
+          <span>ACC project</span>
+          <span>Files</span>
+          <span>Backup</span>
+          <span />
+        </div>
+        {!list.length && <p className="px-4 py-6 text-sm text-[var(--muted)]">{plan.projects.length ? "No project matches." : "No RCS or E57 files found yet: add the project drives on the Data page and your E57 folder above."}</p>}
+        {list.map((p) => (
+          <ProjectRow key={p.no} p={p} open={open === p.no} onToggle={() => setOpen((o) => (o === p.no ? null : p.no))} />
+        ))}
+      </div>
+
+      <Learned plan={plan} busy={!!busy} post={post} />
+      <TestUpload plan={plan} busy={!!busy} post={post} />
+    </div>
+  );
+}
+
+function Stat({ label, value, hint, small }: { label: string; value: string; hint?: string; small?: boolean }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+      <p className="text-[12px] text-[var(--muted)]">{label}</p>
+      <p className={`mt-1 truncate font-semibold ${small ? "text-sm" : "text-lg"}`} title={value}>
+        {value}
+      </p>
+      {hint && <p className="text-[11.5px] text-[var(--faint)]">{hint}</p>}
+    </div>
+  );
+}
+
+function AskRow({ a, busy, post }: { a: Ask; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
+  const [v, setV] = useState("");
+  const btn = "rounded-md border px-2.5 py-1 text-xs disabled:opacity-40";
+  const ok = `${btn} border-[var(--green)]/60 text-[var(--green)]`;
+  const plain = `${btn} border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]`;
+  let controls: React.ReactNode = null;
+  if (a.type === "client")
+    controls = (
+      <>
+        <select value={v} onChange={(e) => setV(e.target.value)} className={`${inputClass} h-8 text-xs`} style={{ width: "auto", maxWidth: "18rem" }} aria-label="ACC project">
+          <option value="">Pick the ACC project…</option>
+          {a.choices.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <button type="button" disabled={busy || !v} onClick={() => post({ action: "client", client: a.client, acc: v })} className={ok}>
+          ✓ Save
+        </button>
+      </>
+    );
+  else if (a.type === "same")
+    controls = (
+      <>
+        <button type="button" disabled={busy} onClick={() => post({ action: "folder", no: a.no, accProject: a.accProject, folder: a.folder })} className={ok}>
+          ✓ Same project
+        </button>
+        <button type="button" disabled={busy} onClick={() => post({ action: "notSame", no: a.no })} className={plain}>
+          No
+        </button>
+      </>
+    );
+  else if (a.type === "pick")
+    controls = a.choices.map((c) => (
+      <button key={c.accProject + c.folder} type="button" disabled={busy} onClick={() => post({ action: "folder", no: a.no, accProject: c.accProject, folder: c.folder })} className={plain}>
+        {c.accProject} › {c.folder}
+      </button>
+    ));
+  else if (a.type === "create")
+    controls = (
+      <>
+        {a.choices.length > 1 && (
+          <select value={v || a.accProject} onChange={(e) => setV(e.target.value)} className={`${inputClass} h-8 text-xs`} style={{ width: "auto", maxWidth: "18rem" }} aria-label="In ACC project">
+            {a.choices.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        )}
+        <button type="button" disabled={busy} onClick={() => post({ action: "create", no: a.no, accProject: v || a.accProject, folder: a.folder })} className={ok}>
+          ✓ Create
+        </button>
+      </>
+    );
+  else if (a.type === "sub")
+    controls = (
+      <>
+        <select value={v} onChange={(e) => setV(e.target.value)} className={`${inputClass} h-8 text-xs`} style={{ width: "auto", maxWidth: "18rem" }} aria-label="Sub-project">
+          <option value="">Pick…</option>
+          {a.choices.map((c) => (
+            <option key={c.no || "main"} value={c.no || "__main"}>
+              {c.no ? `P${c.no} ${c.name}` : c.name}
+            </option>
+          ))}
+        </select>
+        <button type="button" disabled={busy || !v} onClick={() => post({ action: "sub", no: a.no, segment: a.segment, sub: v === "__main" ? "" : v })} className={ok}>
+          ✓ Save
+        </button>
+      </>
+    );
+  else if (a.type === "kind")
+    controls = [...KINDS, "E57" as const].map((k) => (
+      <button key={k} type="button" disabled={busy} onClick={() => post({ action: "kind", no: a.no, segment: a.segment, kind: k })} className={plain}>
+        {k}
+      </button>
+    ));
+  else if (a.type === "e57")
+    controls = (
+      <>
+        <input value={v} onChange={(e) => setV(e.target.value.replace(/[^\d-]/g, ""))} placeholder="Project no., e.g. 804" className={`${inputClass} h-8 text-xs`} style={{ width: "10rem" }} />
+        <button type="button" disabled={busy || !/^\d{3,4}(-\d{1,3})?$/.test(v)} onClick={() => post({ action: "e57", file: a.file, no: v })} className={ok}>
+          ✓ Save
+        </button>
+      </>
+    );
+  return (
+    <li className="flex flex-col gap-2 border-t border-[var(--amber)]/15 py-2 text-[12.5px] first:border-t-0 md:flex-row md:items-center md:justify-between">
+      <span className="min-w-0">{a.text}</span>
+      <span className="flex shrink-0 flex-wrap items-center gap-1.5">{controls}</span>
+    </li>
+  );
+}
+
+function ProjectRow({ p, open, onToggle }: { p: PlanProject; open: boolean; onToggle: () => void }) {
+  const st = STATE[p.state];
+  const c = p.counts;
+  const part = (n: number) => `${c.files ? (n / c.files) * 100 : 0}%`;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className={`grid w-full gap-1 border-b border-[var(--border)] px-3.5 py-2 text-left hover:bg-white/[0.02] md:h-10 md:grid-cols-[minmax(0,2.3fr)_minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(0,1.6fr)_1rem] md:items-center md:gap-4 md:py-0 ${open ? "bg-white/[0.03]" : ""}`}
+      >
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="self-center text-[var(--faint)]">{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>
+          <span className="num shrink-0 text-[12.5px] font-semibold text-[var(--accent)]">P{p.no}</span>
+          <span className="truncate text-[13px] font-medium">{p.name}</span>
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--faint)]">{[p.client, p.status].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="truncate text-[12px]">{p.accProject || <span className="text-[var(--faint)]">—</span>}</span>
+        <span className="truncate text-[12px]">
+          {[c.toUpload && `${c.toUpload} to upload`, c.uploading && `${c.uploading} uploading`, c.waiting && `${c.waiting} waiting`, c.failed && `${c.failed} failed`, c.onAcc && `${c.onAcc} checked`].filter(Boolean).join(" · ") || "—"}
+        </span>
+        <span className="flex min-w-0 items-center gap-2 text-[12px]">
+          <span className="flex h-1.5 min-w-[4rem] flex-1 overflow-hidden rounded-full bg-[var(--surface-2)]">
+            <span style={{ width: part(c.onAcc), backgroundColor: "color-mix(in srgb, var(--green) 70%, var(--surface-2))" }} />
+            <span style={{ width: part(c.uploading), backgroundColor: "var(--accent)" }} />
+            <span style={{ width: part(c.failed), backgroundColor: "var(--red)" }} />
+            <span style={{ width: part(c.waiting), backgroundColor: "var(--amber)" }} />
+          </span>
+          <span className="shrink-0" style={{ color: st.color }}>
+            {st.label}
+          </span>
+        </span>
+        <span className="hidden justify-end text-[var(--faint)] md:flex">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+      </button>
+      {open && (
+        <div className="border-b border-[var(--border)] bg-[var(--bg)] px-3.5 py-4 md:pl-12">
+          <p className="mb-3 flex flex-wrap items-center gap-x-1.5 text-[12px] text-[var(--muted)]">
+            {p.accProject ? (
+              <>
+                <b className="font-medium text-[var(--text)]">{p.accProject}</b> › Project Files › Active ›{" "}
+                <b className="font-medium text-[var(--text)]">{p.folder || "?"}</b>
+                {!p.folderExists && p.folder && <span className="rounded bg-[var(--accent-soft)] px-1.5 text-[10.5px] text-[var(--accent)]">will be created with Incoming, Milestones, WIP, Shared</span>}
+                <span>› Incoming › Point Cloud</span>
+              </>
+            ) : (
+              <span>{p.why}</span>
+            )}
+          </p>
+          {p.groups.map((g) => (
+            <div key={`${g.sub}|${g.kind}`} className="mb-2.5 overflow-hidden rounded-lg border border-[var(--border)]">
+              <p className="flex flex-wrap items-center justify-between gap-2 bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium">
+                <span>
+                  {g.subFolder && <span className="text-[var(--muted)]">{g.subFolder} › … › </span>}
+                  {g.kind}
+                  {!g.exists && <span className="ml-1.5 rounded bg-[var(--accent-soft)] px-1.5 text-[10.5px] font-normal text-[var(--accent)]">folder will be created</span>}
+                </span>
+                <span className="text-[11px] font-normal text-[var(--faint)]">
+                  {g.files.length} {g.files.length === 1 ? "file" : "files"}
+                </span>
+              </p>
+              {g.files.map((f) => (
+                <div key={f.key} className="grid gap-1 border-t border-[var(--border)] px-3 py-1.5 text-[12px] md:grid-cols-[minmax(0,2.2fr)_4.5rem_minmax(0,1.6fr)_minmax(0,1.5fr)] md:items-center md:gap-3">
+                  <span className="truncate" title={f.n}>
+                    {f.n}
+                  </span>
+                  <span className="num text-[var(--muted)]">{size(f.s)}</span>
+                  <span className="truncate text-[11px] text-[var(--faint)]" title={f.from}>
+                    {f.from}
+                  </span>
+                  <span className="flex items-center gap-1.5" style={{ color: FILE[f.state].color }}>
+                    <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: FILE[f.state].color }} />
+                    {FILE[f.state].label}
+                    {f.note && <span className="truncate text-[11px] text-[var(--faint)]">· {f.note}</span>}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))}
+          <p className="text-[11.5px] text-[var(--faint)]">
+            &quot;Checked on ACC&quot; only when SyncHub finds the file in this exact ACC folder with the same name and size. Nothing on ACC is replaced or deleted.
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
+
+// Your answers, used for every match; forget one to be asked again.
+function Learned({ plan, busy, post }: { plan: BackupPlan; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
+  const L = plan.learned;
+  const rows: { what: keyof BackupPlan["learned"]; key: string; from: string; to: string; by: string; at: string }[] = [
+    ...Object.entries(L.clients).map(([k, v]) => ({ what: "clients" as const, key: k, from: `Client "${k}"`, to: `ACC project "${v.acc}"`, by: v.by, at: v.at })),
+    ...Object.entries(L.folders).map(([k, v]) => ({ what: "folders" as const, key: k, from: `P${k}`, to: v.folder ? `${v.accProject} › ${v.folder}` : "Not the folder found by number", by: v.by, at: v.at })),
+    ...Object.entries(L.create).map(([k, v]) => ({ what: "create" as const, key: k, from: `P${k}`, to: `Create ${v.accProject} › ${v.folder}`, by: v.by, at: v.at })),
+    ...Object.entries(L.subs).map(([k, v]) => ({ what: "subs" as const, key: k, from: `P${k.split("|")[0]} drive folder "${k.split("|")[1]}"`, to: v.sub ? `P${v.sub}` : "Main project", by: v.by, at: v.at })),
+    ...Object.entries(L.kinds).map(([k, v]) => ({ what: "kinds" as const, key: k, from: `P${k.split("|")[0]} drive folder "${k.split("|")[1]}"`, to: v.kind, by: v.by, at: v.at })),
+    ...Object.entries(L.e57).map(([k, v]) => ({ what: "e57" as const, key: k, from: `E57 "${k.split("/").pop()}"`, to: `P${v.no}`, by: v.by, at: v.at })),
+  ];
+  if (!rows.length) return null;
+  return (
+    <div className="mt-6">
+      <h3 className="mb-2 text-[13px] font-semibold">Learned (used for every match)</h3>
+      <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+        {rows.map((r) => (
+          <div key={`${r.what}|${r.key}`} className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1.4fr)_minmax(0,1fr)_4rem] items-center gap-3 border-b border-[var(--border)] px-3.5 py-2 text-[12.5px] last:border-b-0">
+            <span className="truncate">{r.from}</span>
+            <span className="truncate">→ {r.to}</span>
+            <span className="truncate text-[11.5px] text-[var(--faint)]">
+              {r.by} · {when(r.at)}
+            </span>
+            <button type="button" disabled={busy} onClick={() => post({ action: "forget", what: r.what, key: r.key })} className="justify-self-end text-xs text-[var(--muted)] hover:text-[var(--red)]">
+              Forget
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// A test upload: one small file into one folder you name (created if it is
+// missing), to check that uploading works before starting the backup.
+function TestUpload({ plan, busy, post }: { plan: BackupPlan; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
+  const [project, setProject] = useState("BIMstream_Data Transfer");
+  const [path, setPath] = useState("Ivion Bundles / test");
+  const file = useMemo(
+    () =>
+      plan.projects
+        .flatMap((p) => p.groups.flatMap((g) => g.files))
+        .filter((f) => f.src === "T:" && /\.rcs$/i.test(f.n) && f.s > 0)
+        .sort((a, b) => a.s - b.s)[0] || null,
+    [plan]
+  );
+  const t = plan.test;
+  const segs = path.split(/[/›>]/).map((x) => x.trim()).filter(Boolean);
+  const tone = t?.state === "verified" ? "var(--green)" : t?.state === "failed" ? "var(--red)" : "var(--accent)";
+  const label = t ? { queued: "Waiting for SyncHub", uploading: "Uploading", verified: "Uploaded and checked", failed: "Failed" }[t.state] : "";
+  return (
+    <div className="mt-6">
+      <h3 className="mb-2 text-[13px] font-semibold">Test upload</h3>
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-[12.5px]">
+        <p className="text-[var(--muted)]">One file into one folder, to check uploading before the backup. The last folder is created if it is missing; nothing else on ACC is changed.</p>
+        <div className="mt-3 grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+          <label className="text-[11.5px] text-[var(--faint)]">
+            ACC project
+            <input value={project} onChange={(e) => setProject(e.target.value)} className={`${inputClass} mt-1 h-9 text-[12.5px]`} />
+          </label>
+          <label className="text-[11.5px] text-[var(--faint)]">
+            Folder (under Project Files)
+            <input value={path} onChange={(e) => setPath(e.target.value)} className={`${inputClass} mt-1 h-9 text-[12.5px]`} />
+          </label>
+        </div>
+        <p className="mt-2.5">
+          File:{" "}
+          {file ? (
+            <>
+              <b className="font-medium">{file.n}</b> <span className="text-[var(--muted)]">{size(file.s)}</span> <span className="text-[11.5px] text-[var(--faint)]">· {file.from}</span>
+            </>
+          ) : (
+            <span className="text-[var(--faint)]">no RCS file found on the drives yet</span>
+          )}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={busy || !file || !project.trim() || !segs.length || t?.state === "queued" || t?.state === "uploading"}
+            onClick={() => file && post({ action: "test", project: project.trim(), path: segs, create: [segs[segs.length - 1]], file: { key: file.key, n: file.n, s: file.s, src: file.src, where: file.where, p: file.p } })}
+            className="h-9 rounded-lg border border-[var(--accent)]/60 px-3.5 text-[12.5px] font-medium text-[var(--accent)] disabled:opacity-40"
+          >
+            Run test upload
+          </button>
+          {t && (
+            <span className="flex min-w-0 items-center gap-1.5" style={{ color: tone }}>
+              <span className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ backgroundColor: tone }} />
+              {label}: {t.file.n} → {t.project} › {t.path.join(" › ")}
+              {t.note && <span className="truncate text-[11.5px] text-[var(--faint)]">· {t.note}</span>}
+              <span className="shrink-0 text-[11px] text-[var(--faint)]">· {when(t.at)}</span>
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

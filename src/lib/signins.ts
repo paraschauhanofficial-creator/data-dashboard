@@ -12,7 +12,7 @@ import { getJobs } from "@/lib/teams-create-store";
 
 export type SignInState = "in" | "out" | "unknown" | "off";
 export type SignInRow = {
-  id: "tijori" | "ivion" | "teams" | "sharepoint" | "creator";
+  id: "tijori" | "ivion" | "teams" | "sharepoint" | "creator" | "acc";
   name: string;
   uses: string;
   url: string;
@@ -38,6 +38,8 @@ const JOB_LABEL: Record<string, string> = {
   teamsList: "Teams list read",
   ivion: "IVION read",
   mom: "MOM",
+  acc: "ACC read",
+  accUpload: "ACC upload",
 };
 
 // The sites each job needs, and which one a sign-in failure points at.
@@ -52,6 +54,7 @@ function jobEvidence(id: string, j: Job): Partial<Record<SignInRow["id"], Eviden
     const out: Evidence = { at, state: "out", why };
     if (/tijori/i.test(note)) return { tijori: out };
     if (/ivion|navvis/i.test(note)) return { ivion: out };
+    if (/\bacc\b|autodesk/i.test(note)) return { acc: out };
     if (/onedrive|sharepoint/i.test(note)) return { sharepoint: out };
     if (/teams|microsoft/i.test(note)) return id === "tracker" ? { sharepoint: out } : { teams: out };
     return {};
@@ -69,6 +72,9 @@ function jobEvidence(id: string, j: Job): Partial<Record<SignInRow["id"], Eviden
       return { ivion: ok };
     case "mom":
       return note === "Shared" ? { teams: ok, sharepoint: ok } : {};
+    case "acc":
+    case "accUpload":
+      return { acc: ok };
   }
   return {};
 }
@@ -89,7 +95,7 @@ export async function getSignIns(): Promise<SignIns> {
   ]);
   const urlOf = (kind: string, fallback: string) => sources.find((s) => s.kind === kind)?.url || fallback;
 
-  const ev: Record<SignInRow["id"], Evidence[]> = { tijori: [], ivion: [], teams: [], sharepoint: [], creator: [] };
+  const ev: Record<SignInRow["id"], Evidence[]> = { tijori: [], ivion: [], teams: [], sharepoint: [], creator: [], acc: [] };
 
   // The check-in: tab states, as of the last check-in.
   const seen = Date.parse(presence.lastSeen || "") || 0;
@@ -127,6 +133,7 @@ export async function getSignIns(): Promise<SignIns> {
     { id: "teams", name: "Microsoft Teams", uses: "Reports, MOM, channels", url: "https://teams.cloud.microsoft" },
     { id: "sharepoint", name: "SharePoint / OneDrive", uses: "Time trackers, MOM file", url: urlOf("trackers", "https://bimstream0.sharepoint.com") },
     { id: "creator", name: "Teams creator profile", uses: "Makes new teams", url: "https://teams.cloud.microsoft" },
+    { id: "acc", name: "Autodesk ACC", uses: "Backup folders and uploads", url: "https://acc.autodesk.com/projects" },
   ];
   const rows: SignInRow[] = base.map((b) => {
     const e = pick(ev[b.id]);

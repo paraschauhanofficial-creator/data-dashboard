@@ -45,6 +45,7 @@ const SCHEDULE: { id: string; label: string; when: string; times?: string[]; day
   { id: "tijoriFull", label: "Tijori: full read", when: "Mondays 06:00", times: ["06:00"], days: [1] },
   { id: "ivion", label: "IVION", when: "06:00 and 20:00, busy sites hourly", times: ["06:00", "20:00"] },
   { id: "drives", label: "Project drives", when: "10:00 and 17:00", times: ["10:00", "17:00"] },
+  { id: "acc", label: "ACC (backup folders)", when: "10:30 and 18:00", times: ["10:30", "18:00"] },
   { id: "mom", label: "MOM", when: "Weekdays from 20:00, every 10 min until shared", times: ["20:00"], days: [1, 2, 3, 4, 5] },
   { id: "teamsCreate", label: "Team creation", when: "When you click Create team" },
   { id: "teamsPost", label: "Teams report", when: "When you click Share" },

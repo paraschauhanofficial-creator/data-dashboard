@@ -1,0 +1,498 @@
+import { readJson, writeJson } from "@/lib/synchub-store";
+import { getTijoriStore } from "@/lib/timetracking";
+import { driveFilesByProject } from "@/lib/data-overview";
+import {
+  KINDS,
+  type AccFolder,
+  type AccProject,
+  type AccStructure,
+  type Ask,
+  type BackupPlan,
+  type FileState,
+  type Kind,
+  type Learned,
+  type PlanFile,
+  type PlanGroup,
+  type PlanProject,
+  type TestUpload,
+  type Upload,
+} from "@/lib/acc-backup-types";
+
+// ACC backup: what goes where (the plan), what to ask, what was uploaded.
+// Files: acc-backup.json (learned answers, the upload record, start/pause),
+// acc-structure.json (what SyncHub read on ACC), acc-e57.json (the E57 folder,
+// read in the browser: names, sizes, dates only).
+const FILE = "acc-backup.json";
+const STRUCT = "acc-structure.json";
+const E57 = "acc-e57.json";
+
+type Store = { learned: Learned; uploads: Record<string, Upload>; run: { on: boolean; by?: string; at?: string }; test?: TestUpload | null };
+type E57Store = { readAt: string | null; folder: string | null; files: { p: string; n: string; s: number; m: number }[] };
+
+const emptyLearned = (): Learned => ({ clients: {}, folders: {}, create: {}, subs: {}, kinds: {}, e57: {} });
+async function getStore(): Promise<Store> {
+  const s = await readJson<Partial<Store>>(FILE, {});
+  return { learned: { ...emptyLearned(), ...(s.learned || {}) }, uploads: s.uploads || {}, run: s.run || { on: false }, test: s.test || null };
+}
+const saveStore = (s: Store) => writeJson(FILE, s);
+
+const norm = (v: string) => (v || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
+const clientKey = (c: string) => norm(c.replace(/,?\s*(llc|inc|ltd|llp|pc|pllc|corp(oration)?|co)\.?$/i, ""));
+const numOf = (folder: string) => (folder.match(/^\d{4}\s*BS_\s*(\d{3,4})(?:[.\-](\d{1,3}))?[_\s-]/i) || [])[1] || null;
+const subNoOf = (folder: string) => (folder.match(/^(\d{3,4}-\d{1,3})[_\s-]/) || [])[1] || null;
+// A sub-project's folder on ACC: by its number ("769-1_FL12- Apopka"), else,
+// for folders still numbered "769-xx_…", by its site code ("NC08") when
+// exactly one folder has it.
+const siteCodeOf = (name: string) => (name.match(/(?:^|[^A-Za-z0-9])([A-Z]{2}\d{2}[A-Z]?)(?![A-Za-z0-9])/) || [])[1] || null;
+function subFolderOf(subs: AccFolder[] | undefined, sub: string, subName: string): AccFolder | null {
+  if (!subs?.length) return null;
+  const byNo = subs.find((s) => subNoOf(s.name) === sub);
+  if (byNo) return byNo;
+  const code = siteCodeOf(subName);
+  if (!code) return null;
+  const hits = subs.filter((s) => !subNoOf(s.name) && siteCodeOf(s.name) === code);
+  return hits.length === 1 ? hits[0] : null;
+}
+const nameAfterNo = (folder: string) => folder.replace(/^\d{4}\s*BS_\s*\d{3,4}(?:[.\-]\d{1,3})?[_\s-]+/i, "").replace(/^\d{3,4}-\d{1,3}[_\s-]+/, "");
+const accBase = (p: string) => p.replace(/\s*\b(19|20)\d{2}\b\s*$/, "").trim(); // "Gensler 2025" → "Gensler"
+const accYear = (p: string) => Number((p.match(/\b((?:19|20)\d{2})\b\s*$/) || [])[1] || 0);
+const sameName = (a: string, b: string) => {
+  const x = norm(a);
+  const y = norm(b);
+  return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 6 && (x.includes(y) || y.includes(x))));
+};
+const kindOfSegment = (seg: string): Kind | null => {
+  const s = seg.toLowerCase();
+  for (const k of KINDS) if (s === k.toLowerCase() || s.startsWith(k.toLowerCase()) || new RegExp(`\\b${k}\\b`, "i").test(seg)) return k;
+  return null;
+};
+const fileKey = (src: string, where: string, p: string, n: string, s: number) => `${src}|${where}|${p}|${n}|${s}`;
+
+// ---- reading and answering ---------------------------------------------------
+
+export async function getStructure(): Promise<AccStructure> {
+  const s = await readJson<AccStructure>(STRUCT, { readAt: null, projects: [] });
+  return s && Array.isArray(s.projects) ? s : { readAt: null, projects: [] };
+}
+// From SyncHub, in two steps: the list of all ACC projects ("projects"; it
+// can be hundreds, so only their names), then the folders of the ACC projects
+// that matter for the backup ("structure", partial: those projects only).
+const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : "");
+export async function saveProjectList(body: unknown): Promise<string[]> {
+  const b = body as { projects?: unknown };
+  if (!Array.isArray(b?.projects)) throw new Error("No projects");
+  const old = await getStructure();
+  const was = new Map(old.projects.map((p) => [p.name, p]));
+  const projects: AccProject[] = (b.projects as unknown[]).slice(0, 2000).map((p) => {
+    const x = p as { name?: unknown; url?: unknown; hub?: unknown };
+    const name = str(x.name, 200);
+    const prev = was.get(name);
+    return { name, url: str(x.url, 600) || prev?.url, hub: str(x.hub, 120) || undefined, readAt: prev?.readAt, active: prev?.active || [] };
+  }).filter((p) => p.name);
+  await writeJson(STRUCT, { readAt: old.readAt, listedAt: new Date().toISOString(), projects });
+  return accTargets();
+}
+
+// The ACC projects to open and read: where each project with point clouds is
+// (or could be): its confirmed or found folder's project, the client's
+// projects by name or learned name, and those you picked from.
+export async function accTargets(): Promise<string[]> {
+  const plan = await buildPlan(true);
+  const L = plan.learned;
+  const out = new Set<string>();
+  for (const p of plan.projects) if (p.accProject) out.add(p.accProject);
+  for (const a of plan.asks) {
+    if (a.type === "same") out.add(a.accProject);
+    if (a.type === "pick") a.choices.forEach((c) => out.add(c.accProject));
+    if (a.type === "create") a.choices.forEach((c) => out.add(c));
+  }
+  for (const v of Object.values(L.folders)) if (v.accProject) out.add(v.accProject);
+  for (const v of Object.values(L.create)) out.add(v.accProject);
+  return [...out].slice(0, 60);
+}
+
+export async function saveStructure(body: unknown) {
+  const b = body as { projects?: unknown; partial?: unknown };
+  if (!Array.isArray(b?.projects)) throw new Error("No projects");
+  const files = (v: unknown) => (Array.isArray(v) ? v.slice(0, 2000).map((f) => ({ n: str((f as { n?: unknown }).n, 300), s: Number((f as { s?: unknown }).s) || 0 })) : []);
+  const pc = (v: unknown) => {
+    const o: Record<string, { n: string; s: number }[]> = {};
+    if (v && typeof v === "object") for (const [k, f] of Object.entries(v as Record<string, unknown>)) if ([...KINDS, "E57"].includes(k)) o[k] = files(f);
+    return o;
+  };
+  const folder = (f: unknown, depth: number): AccFolder => {
+    const x = f as { name?: unknown; url?: unknown; pc?: unknown; subs?: unknown };
+    return { name: str(x.name, 300), url: str(x.url, 600) || undefined, pc: x.pc ? pc(x.pc) : undefined, subs: depth < 1 && Array.isArray(x.subs) ? x.subs.slice(0, 200).map((s) => folder(s, depth + 1)) : undefined };
+  };
+  const now = new Date().toISOString();
+  const read: AccProject[] = (b.projects as unknown[]).slice(0, 300).flatMap((p) => {
+    const x = p as { name?: unknown; url?: unknown; active?: unknown; error?: unknown };
+    if (x.error) return []; // not read this time: keep what was read before
+    return [{ name: str(x.name, 200), url: str(x.url, 600) || undefined, readAt: now, active: Array.isArray(x.active) ? x.active.slice(0, 800).map((f) => folder(f, 0)) : [] }];
+  });
+  const old = await getStructure();
+  let projects = read;
+  if (b.partial) {
+    const byName = new Map(read.map((p) => [p.name, p]));
+    projects = old.projects.map((p) => (byName.has(p.name) ? { ...p, ...byName.get(p.name)!, hub: p.hub } : p));
+    for (const p of read) if (!old.projects.some((o) => o.name === p.name)) projects.push(p);
+  }
+  await writeJson(STRUCT, { readAt: now, listedAt: old.listedAt, projects });
+}
+
+export async function saveE57(body: unknown) {
+  const b = body as { folder?: unknown; files?: unknown };
+  if (!Array.isArray(b?.files)) throw new Error("No files");
+  const files = (b.files as { p?: unknown; n?: unknown; s?: unknown; m?: unknown }[])
+    .slice(0, 5000)
+    .map((f) => ({ p: String(f.p || "").slice(0, 300), n: String(f.n || "").slice(0, 300), s: Number(f.s) || 0, m: Number(f.m) || 0 }))
+    .filter((f) => /\.e57$/i.test(f.n));
+  await writeJson(E57, { readAt: new Date().toISOString(), folder: String(b.folder || "").slice(0, 120) || null, files } satisfies E57Store);
+}
+
+export type Answer =
+  | { action: "client"; client: string; acc: string } // Tijori client → ACC project base name
+  | { action: "folder"; no: string; accProject: string; folder: string } // this ACC folder is the project's
+  | { action: "notSame"; no: string } // the folder found by number is not this project
+  | { action: "create"; no: string; accProject: string; folder: string } // create this folder
+  | { action: "sub"; no: string; segment: string; sub: string }
+  | { action: "kind"; no: string; segment: string; kind: Kind }
+  | { action: "e57"; file: string; no: string }
+  | { action: "forget"; what: keyof Learned; key: string } // remove a learned answer
+  | { action: "run"; on: boolean };
+
+export async function answer(a: Answer, by: string) {
+  const s = await getStore();
+  const at = new Date().toISOString();
+  const L = s.learned;
+  const t = (v: unknown, n = 300) => String(v ?? "").trim().slice(0, n);
+  switch (a.action) {
+    case "client":
+      if (!t(a.client) || !t(a.acc)) throw new Error("Missing name");
+      L.clients[clientKey(a.client)] = { acc: accBase(t(a.acc)), by, at };
+      break;
+    case "folder":
+      L.folders[t(a.no, 20)] = { accProject: t(a.accProject), folder: t(a.folder), by, at };
+      delete L.create[t(a.no, 20)];
+      break;
+    case "notSame":
+      L.folders[t(a.no, 20)] = { accProject: "", folder: "", by, at }; // "" = not the one found: will ask to create
+      break;
+    case "create":
+      L.create[t(a.no, 20)] = { accProject: t(a.accProject), folder: t(a.folder), by, at };
+      break;
+    case "sub":
+      L.subs[`${t(a.no, 20)}|${t(a.segment)}`] = { sub: t(a.sub, 20), by, at };
+      break;
+    case "kind":
+      if (![...KINDS, "E57"].includes(a.kind)) throw new Error("Unknown folder");
+      L.kinds[`${t(a.no, 20)}|${t(a.segment)}`] = { kind: a.kind, by, at };
+      break;
+    case "e57":
+      L.e57[t(a.file)] = { no: t(a.no, 20), by, at };
+      break;
+    case "forget":
+      if (L[a.what]) delete (L[a.what] as Record<string, unknown>)[a.key];
+      break;
+    case "run":
+      s.run = { on: !!a.on, by, at };
+      break;
+    default:
+      throw new Error("Unknown answer");
+  }
+  await saveStore(s);
+}
+
+// SyncHub's report on one file (step 2: the uploader).
+export async function reportUpload(r: { key?: unknown; state?: unknown; no?: unknown; target?: unknown; note?: unknown }) {
+  const s = await getStore();
+  const key = String(r.key || "").slice(0, 900);
+  const state = String(r.state || "");
+  if (!key || !["queued", "uploading", "uploaded", "verified", "failed"].includes(state)) throw new Error("Bad report");
+  s.uploads[key] = { state: state as Upload["state"], no: String(r.no || "").slice(0, 20), target: String(r.target || "").slice(0, 600), at: new Date().toISOString(), note: r.note ? String(r.note).slice(0, 300) : undefined };
+  await saveStore(s);
+}
+
+// A test upload (from the page): one file into project › path, creating the
+// folders named in `create` if they are missing. SyncHub reports how it went.
+export async function startTest(t: { project?: unknown; path?: unknown; create?: unknown; file?: unknown }, by: string) {
+  const f = t.file as Record<string, unknown> | undefined;
+  const path = Array.isArray(t.path) ? t.path.map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 10) : [];
+  if (!t.project || !path.length || !f?.key || !f.n) throw new Error("Bad test");
+  const s = await getStore();
+  s.test = {
+    project: String(t.project).slice(0, 200),
+    path,
+    create: Array.isArray(t.create) ? t.create.map((x) => String(x).slice(0, 200)).filter((x) => path.includes(x)) : [],
+    file: { key: String(f.key).slice(0, 900), n: String(f.n).slice(0, 300), s: Number(f.s) || 0, src: f.src === "E57" ? "E57" : "T:", where: String(f.where || "").slice(0, 600), p: String(f.p || "").slice(0, 600) },
+    state: "queued",
+    by,
+    at: new Date().toISOString(),
+  };
+  await saveStore(s);
+}
+export async function reportTest(r: { state?: unknown; note?: unknown }) {
+  const s = await getStore();
+  if (!s.test) return;
+  const state = String(r.state || "");
+  if (!["uploading", "verified", "failed"].includes(state)) throw new Error("Bad report");
+  s.test = { ...s.test, state: state as TestUpload["state"], note: r.note ? String(r.note).slice(0, 300) : undefined, at: new Date().toISOString() };
+  await saveStore(s);
+}
+
+// ---- the plan ------------------------------------------------------------------
+
+// forTargets: work it out from the project list alone (before any folders are read).
+export async function buildPlan(forTargets = false): Promise<BackupPlan> {
+  const [tj, drive, acc, e57, store] = await Promise.all([getTijoriStore(), driveFilesByProject(), getStructure(), readJson<E57Store>(E57, { readAt: null, folder: null, files: [] }), getStore()]);
+  const L = store.learned;
+  const asks: Ask[] = [];
+  const accRead = !!acc.readAt || (forTargets && acc.projects.length > 0);
+
+  // Projects (Tijori): name, client, status; sub-projects by main number.
+  const info = new Map<string, { no: string; name: string; client: string; status: string }>();
+  for (const p of tj.projects) info.set(p.no, { no: p.no, name: p.name || "", client: p.client || "", status: p.status || "" });
+  for (const r of [...tj.archiveRows, ...tj.rows]) {
+    const x = info.get(r.no);
+    info.set(r.no, { no: r.no, name: x?.name || r.name || "", client: x?.client || r.client || "", status: r.status || x?.status || "" });
+  }
+  const mainOf = (no: string) => no.split(/[-.]/)[0];
+  const subsOf = new Map<string, { no: string; name: string }[]>();
+  for (const p of info.values()) if (p.no.includes("-")) subsOf.set(mainOf(p.no), [...(subsOf.get(mainOf(p.no)) || []), { no: p.no, name: p.name }]);
+
+  // Files per main project: RCS from the drives, E57 from the E57 folder.
+  type F = { src: "T:" | "E57"; where: string; p: string; n: string; s: number; kind: Kind | null; sub: string | null; seg: string; from: string };
+  const files = new Map<string, F[]>();
+  const add = (main: string, f: F) => files.set(main, [...(files.get(main) || []), f]);
+  for (const [k, parts] of drive) {
+    const no = k.replace(/-/g, "-");
+    const main = mainOf(no);
+    for (const part of parts) {
+      for (const f of part.files) {
+        if (!/\.rcs$/i.test(f.n)) continue;
+        const segs = (f.p || "").split("/").filter(Boolean);
+        // Scanner folder: a path folder named Aerial / VLX / …, or the file name.
+        let kind: Kind | null = null;
+        let seg = segs[segs.length - 1] || "";
+        for (const sg of [...segs].reverse()) {
+          const kd = kindOfSegment(sg);
+          if (kd) {
+            kind = kd;
+            seg = sg;
+            break;
+          }
+        }
+        if (!kind) kind = kindOfSegment(f.n.split(/[_\s]/)[0]) || L.kinds[`${main}|${seg}`]?.kind || null;
+        // Sub-project: the drive folder is the sub-project's, or a site folder names one.
+        let sub: string | null = no.includes("-") ? no : null;
+        const subs = subsOf.get(main) || [];
+        let subSeg = "";
+        if (!sub && subs.length) {
+          const site = segs.find((sg) => !kindOfSegment(sg)) || "";
+          subSeg = site;
+          const learned = L.subs[`${main}|${site}`];
+          if (learned) sub = learned.sub || null;
+          else if (site) {
+            const code = (site.match(/\b([A-Z]{2}\d{2})\b/i) || [])[1]?.toUpperCase();
+            const hits = subs.filter((s) => sameName(site, s.name) || site.includes(s.no) || (!!code && s.name.toUpperCase().includes(code)));
+            if (hits.length === 1) sub = hits[0].no;
+          }
+        }
+        add(main, { src: "T:", where: `${part.root}:${part.folder}`, p: f.p, n: f.n, s: f.s, kind, sub, seg: subSeg || seg, from: `${part.root} › ${part.folder}${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}` });
+      }
+    }
+  }
+  const active = new Set(info.keys());
+  for (const f of e57.files || []) {
+    const fk = `${f.p}/${f.n}`;
+    let no = L.e57[fk]?.no || null;
+    if (!no) {
+      for (const m of `${f.p} ${f.n}`.matchAll(/(?:^|[^0-9])(\d{3,4})(?:[-_.](\d{1,2}))?(?=[^0-9]|$)/g)) {
+        const cand = m[2] && active.has(`${m[1]}-${m[2]}`) ? `${m[1]}-${m[2]}` : active.has(m[1]) ? m[1] : null;
+        if (cand) {
+          no = cand;
+          break;
+        }
+      }
+    }
+    if (!no) {
+      asks.push({ id: `e57|${fk}`, type: "e57", file: fk, text: `Which project is the E57 "${f.n}" for?` });
+      continue;
+    }
+    add(mainOf(no), { src: "E57", where: e57.folder || "E57", p: f.p, n: f.n, s: f.s, kind: "E57", sub: no.includes("-") ? no : null, seg: "", from: `${e57.folder || "E57 folder"}${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}` });
+  }
+
+  // ACC: every project folder by its number, across all client projects.
+  const byNo = new Map<string, { accProject: AccProject; folder: AccFolder }[]>();
+  for (const ap of acc.projects) for (const f of ap.active) {
+    const n = numOf(f.name);
+    if (n) byNo.set(n, [...(byNo.get(n) || []), { accProject: ap, folder: f }]);
+  }
+  const accNames = acc.projects.map((p) => p.name);
+
+  const projects: PlanProject[] = [];
+  for (const [main, fs] of files) {
+    const p = info.get(main) || { no: main, name: "", client: "", status: "" };
+    let accProject: string | null = null;
+    let folder: AccFolder | null = null;
+    let folderName: string | null = null;
+    let state: PlanProject["state"] = "toUpload";
+    let why = "";
+    const learnedFolder = L.folders[main];
+    const learnedCreate = L.create[main];
+    // The drive folder's own name ("2605BS_666_JPMC Union Sq") is the name to create.
+    const driveFolder = [...(drive.get(main) || [])].map((x) => x.folder).find((x) => numOf(x) === main) || null;
+    const newName = driveFolder || `${new Date().toISOString().slice(2, 4)}${new Date().toISOString().slice(5, 7)}BS_${main}_${p.name}`;
+
+    if (!accRead) {
+      state = "accNotRead";
+      why = "ACC not read yet";
+    } else if (learnedFolder?.folder) {
+      const hit = (byNo.get(main) || []).find((x) => x.accProject.name === learnedFolder.accProject && x.folder.name === learnedFolder.folder);
+      accProject = learnedFolder.accProject;
+      folder = hit?.folder || null;
+      folderName = learnedFolder.folder;
+      if (!hit) {
+        state = "problem";
+        why = "The confirmed ACC folder was not found in the last ACC read";
+      }
+    } else {
+      const found = learnedFolder ? [] : byNo.get(main) || [];
+      if (found.length === 1) {
+        const x = found[0];
+        accProject = x.accProject.name;
+        folder = x.folder;
+        folderName = x.folder.name;
+        if (!sameName(nameAfterNo(x.folder.name), p.name)) {
+          asks.push({ id: `same|${main}`, type: "same", no: main, folder: x.folder.name, accProject: x.accProject.name, text: `P${main}: ACC folder is "${x.folder.name}" in ${x.accProject.name}; Tijori says "${p.name}". Same project?` });
+          state = "confirm";
+          why = "Confirm the ACC folder";
+        }
+      } else if (found.length > 1) {
+        asks.push({ id: `pick|${main}`, type: "pick", no: main, text: `P${main} has ${found.length} folders on ACC. Which one is it?`, choices: found.map((x) => ({ accProject: x.accProject.name, folder: x.folder.name })) });
+        state = "confirm";
+        why = "Pick the ACC folder";
+      } else if (learnedCreate) {
+        accProject = learnedCreate.accProject;
+        folderName = learnedCreate.folder;
+      } else {
+        // No folder yet: the client's ACC project (learned, or by name).
+        const alias = L.clients[clientKey(p.client)]?.acc;
+        const cands = accNames.filter((n) => (alias ? norm(accBase(n)) === norm(alias) : sameName(accBase(n), p.client))).sort((a, b) => accYear(b) - accYear(a));
+        if (!cands.length && !alias) {
+          if (accNames.length) asks.push({ id: `client|${clientKey(p.client)}`, type: "client", no: main, client: p.client, text: `Which ACC project is the client "${p.client}" (P${main})?`, choices: [...accNames].sort() });
+          state = accNames.length ? "confirm" : "noClient";
+          why = accNames.length ? "Which ACC project is this client?" : "Client not on ACC yet";
+        } else if (!cands.length) {
+          state = "noClient";
+          why = `Client "${alias}" not on ACC yet`;
+        } else {
+          asks.push({ id: `create|${main}`, type: "create", no: main, folder: newName, accProject: cands[0], text: `P${main} has no folder on ACC. Create "${newName}" in ${cands[0]} › Active, with Incoming, Milestones, WIP and Shared?`, choices: cands });
+          state = "confirm";
+          why = "Confirm the new ACC folder";
+          accProject = cands[0];
+          folderName = newName;
+        }
+      }
+    }
+
+    // Groups: (sub-project, scanner folder) → files, each checked against ACC.
+    const groups = new Map<string, PlanGroup>();
+    for (const f of fs) {
+      if (!f.kind) {
+        const id = `kind|${main}|${f.seg}`;
+        if (!asks.some((a) => a.id === id)) asks.push({ id, type: "kind", no: main, segment: f.seg, text: `P${main}: which Point Cloud folder for the drive folder "${f.seg || "(project folder)"}" (${f.n})?` });
+      }
+      const subPending = f.src === "T:" && !f.sub && (subsOf.get(main) || []).length > 0 && !L.subs[`${main}|${f.seg}`] && !!f.seg;
+      if (subPending) {
+        const id = `sub|${main}|${f.seg}`;
+        if (!asks.some((a) => a.id === id))
+          asks.push({ id, type: "sub", no: main, segment: f.seg, text: `P${main}: which sub-project is the drive folder "${f.seg}"?`, choices: [{ no: "", name: "The main project" }, ...(subsOf.get(main) || [])] });
+      }
+      const kind = (f.kind || "VLX") as Kind;
+      const gk = `${f.sub || ""}|${kind}`;
+      if (!groups.has(gk)) {
+        const subInfo = f.sub ? info.get(f.sub) : null;
+        const found = f.sub ? subFolderOf(folder?.subs, f.sub, subInfo?.name || "") : null;
+        const subFolder = f.sub ? found?.name || `${f.sub}_${subInfo?.name || ""}`.replace(/_$/, "") : null;
+        const accFolder = f.sub ? found : folder;
+        groups.set(gk, { kind, sub: f.sub, subFolder, exists: !!accFolder?.pc?.[kind], files: [] });
+      }
+      const g = groups.get(gk)!;
+      const accFolder = f.sub ? subFolderOf(folder?.subs, f.sub, info.get(f.sub)?.name || "") : folder;
+      const onAcc = (accFolder?.pc?.[kind] || []).some((x) => x.n === f.n && sameSize(x.s, f.s));
+      const key = fileKey(f.src, f.where, f.p, f.n, f.s);
+      const up = store.uploads[key];
+      const st: FileState = onAcc || up?.state === "verified" ? "onAcc" : !f.kind || subPending || state === "confirm" || state === "noClient" || state === "accNotRead" || state === "problem" ? "waiting" : up?.state === "uploading" || up?.state === "queued" ? "uploading" : up?.state === "failed" ? "failed" : "toUpload";
+      const pf: PlanFile = { key, n: f.n, s: f.s, src: f.src, where: f.where, p: f.p, from: f.from, state: st, note: up?.note, at: up?.at };
+      g.files.push(pf);
+    }
+    const all = [...groups.values()].flatMap((g) => g.files);
+    const counts = {
+      files: all.length,
+      onAcc: all.filter((f) => f.state === "onAcc").length,
+      toUpload: all.filter((f) => f.state === "toUpload").length,
+      uploading: all.filter((f) => f.state === "uploading").length,
+      failed: all.filter((f) => f.state === "failed").length,
+      waiting: all.filter((f) => f.state === "waiting").length,
+      bytesToUpload: all.filter((f) => f.state === "toUpload" || f.state === "failed").reduce((a, f) => a + f.s, 0),
+    };
+    if (state === "toUpload") {
+      if (counts.uploading) state = "uploading";
+      else if (counts.failed) state = "problem";
+      else if (!counts.toUpload && !counts.waiting) state = "upToDate";
+      else if (!counts.toUpload && counts.waiting) {
+        state = "confirm";
+        why = "Answer the questions above";
+      }
+      why ||= state === "upToDate" ? "Everything is on ACC" : `${counts.toUpload} to upload`;
+    }
+    projects.push({
+      no: main,
+      name: p.name,
+      client: p.client,
+      status: p.status,
+      accProject,
+      accUrl: (accProject && acc.projects.find((x) => x.name === accProject)?.url) || null,
+      folder: folderName,
+      folderExists: !!folder,
+      state,
+      why,
+      groups: [...groups.values()].sort((a, b) => (a.sub || "").localeCompare(b.sub || "", undefined, { numeric: true }) || a.kind.localeCompare(b.kind)),
+      counts,
+    });
+  }
+
+  // One question per id; client questions once per client.
+  const seen = new Set<string>();
+  const uniq = asks.filter((a) => (seen.has(a.id) ? false : (seen.add(a.id), true)));
+  const uploading = Object.entries(store.uploads).find(([, u]) => u.state === "uploading");
+  return {
+    accReadAt: acc.readAt,
+    e57ReadAt: e57.readAt,
+    e57Folder: e57.folder,
+    run: store.run,
+    projects: projects.sort((a, b) => b.no.localeCompare(a.no, undefined, { numeric: true })),
+    asks: uniq,
+    learned: L,
+    test: store.test || null,
+    totals: {
+      toUploadFiles: projects.reduce((a, p) => a + p.counts.toUpload + p.counts.failed, 0),
+      toUploadBytes: projects.reduce((a, p) => a + p.counts.bytesToUpload, 0),
+      onAccFiles: projects.reduce((a, p) => a + p.counts.onAcc, 0),
+      projectsToUpload: projects.filter((p) => p.counts.toUpload + p.counts.failed > 0).length,
+      uploading: uploading ? { n: uploading[0].split("|")[3] || "", no: uploading[1].no } : null,
+    },
+  };
+}
+
+// ACC shows sizes rounded to one decimal ("2.3 GB", "212.4 MB"), and SyncHub
+// reads that text, so the same file matches when the drive size rounds to the
+// same figure (1024- or 1000-based units, half a step either way).
+export function sameSize(acc: number | undefined, drive: number | undefined): boolean {
+  if (!acc || !drive) return true;
+  return [1024, 1000].some((b) => {
+    const unit = drive >= b ** 3 ? b ** 3 : drive >= b ** 2 ? b ** 2 : b;
+    return Math.abs(acc - drive) <= unit * 0.06;
+  });
+}
