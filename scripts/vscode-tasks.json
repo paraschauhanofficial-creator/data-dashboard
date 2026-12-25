@@ -1,0 +1,44 @@
+{
+  // Terminal > Run Task (or Ctrl+Shift+B for the default one).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Push dashboard",
+      "detail": "Type-check, then commit src/ and push to GitHub main",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\scripts\\push.ps1", "-Check"],
+      "options": { "env": { "PUSH_MSG": "${input:message}" } },
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Push dashboard (quick, no check)",
+      "detail": "Commit src/ and push to GitHub main, without the type check",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\scripts\\push.ps1"],
+      "options": { "env": { "PUSH_MSG": "${input:message}" } },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Show changes",
+      "detail": "What has changed since the last push",
+      "type": "shell",
+      "command": "git",
+      "args": ["status", "--short"],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "message",
+      "type": "promptString",
+      "description": "What changed? (commit message; leave empty for a dated one)",
+      "default": ""
+    }
+  ]
+}
