@@ -607,7 +607,11 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       const g = groups.get(gk)!;
       const onAcc = (accFolder?.pc?.[kind] || []).some((x) => x.n === f.n && sameSize(x.s, f.s));
       const key = fileKey(f.src, f.where, f.p, f.n, f.s);
-      const up = store.uploads[key];
+      const raw = store.uploads[key];
+      // "Uploading" with no news from SyncHub for 20 minutes: it stopped (its
+      // window closed, Chrome restarted…): back in the queue, tried again.
+      const stale = raw && (raw.state === "uploading" || raw.state === "queued") && Date.now() - (Date.parse(raw.at) || 0) > 20 * 60000;
+      const up = stale ? { ...raw, state: "failed" as const, note: `Stopped without finishing (${raw.note || "no news from SyncHub"}): tried again on the next run` } : raw;
       const st: FileState = onAcc || up?.state === "verified" ? "onAcc" : !f.kind || subPending || state === "confirm" || state === "noClient" || state === "accNotRead" || state === "problem" ? "waiting" : up?.state === "uploading" || up?.state === "queued" ? "uploading" : up?.state === "failed" ? "failed" : "toUpload";
       const pf: PlanFile = { key, n: f.n, s: f.s, src: f.src, where: f.where, p: f.p, from: f.from, state: st, note: up?.note, at: up?.at };
       g.files.push(pf);
