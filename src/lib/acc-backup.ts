@@ -90,8 +90,8 @@ function subFolderOf(subs: AccFolder[] | undefined, sub: string, subName: string
   return hits.length === 1 ? hits[0] : null;
 }
 const nameAfterNo = (folder: string) => folder.replace(/^\d{4}\s*BS_\s*\d{3,4}(?:[.\-]\d{1,3})?[_\s-]+/i, "").replace(/^\d{3,4}-\d{1,3}[_\s-]+/, "");
-const accBase = (p: string) => p.replace(/\s*\b(19|20)\d{2}\b\s*$/, "").trim(); // "Gensler 2025" → "Gensler"
-const accYear = (p: string) => Number((p.match(/\b((?:19|20)\d{2})\b\s*$/) || [])[1] || 0);
+const accBase = (p: string) => p.replace(/ · .*$/, "").replace(/\s*\b(19|20)\d{2}\b\s*$/, "").trim(); // "Gensler 2025" → "Gensler"
+const accYear = (p: string) => Number((p.replace(/ · .*$/, "").match(/\b((?:19|20)\d{2})\b\s*$/) || [])[1] || 0);
 const sameName = (a: string, b: string) => {
   const x = norm(a);
   const y = norm(b);
@@ -108,7 +108,30 @@ const fileKey = (src: string, where: string, p: string, n: string, s: number) =>
 
 export async function getStructure(): Promise<AccStructure> {
   const s = await readJson<AccStructure>(STRUCT, { readAt: null, projects: [] });
-  return s && Array.isArray(s.projects) ? s : { readAt: null, projects: [] };
+  return s && Array.isArray(s.projects) ? { ...s, projects: uniqueNames(s.projects) } : { readAt: null, projects: [] };
+}
+// Some ACC projects have the same name (in two accounts, or twice in one).
+// They are told apart everywhere: BIMstream's first one keeps its name, the
+// others get their account or a number after it ("Harvard Business School · 2").
+function uniqueNames(list: AccProject[]): AccProject[] {
+  const seenUrl = new Set<string>();
+  const one = list.filter((p) => !p.url || (!seenUrl.has(p.url) && !!seenUrl.add(p.url)));
+  const by = new Map<string, AccProject[]>();
+  for (const p of one) by.set(p.name, [...(by.get(p.name) || []), p]);
+  const named = new Map<AccProject, string>();
+  const used = new Set(by.keys());
+  for (const [name, same] of by) {
+    if (same.length < 2) continue;
+    const ours = (p: AccProject) => (/bimstream/i.test(p.hub || "") ? 0 : 1);
+    same.sort((a, b) => ours(a) - ours(b) || (a.url || "").localeCompare(b.url || ""));
+    for (const p of same.slice(1)) {
+      let n = p.hub && p.hub !== same[0].hub ? `${name} · ${p.hub}` : `${name} · 2`;
+      for (let i = 2; used.has(n); i++) n = `${name} · ${i}`;
+      used.add(n);
+      named.set(p, n);
+    }
+  }
+  return one.map((p) => (named.has(p) ? { ...p, name: named.get(p)! } : p));
 }
 // From SyncHub, in two steps: the list of all ACC projects ("projects"; it
 // can be hundreds, so only their names), then the folders of the ACC projects
@@ -118,15 +141,17 @@ export async function saveProjectList(body: unknown): Promise<string[]> {
   const b = body as { projects?: unknown };
   if (!Array.isArray(b?.projects)) throw new Error("No projects");
   const old = await getStructure();
-  const was = new Map(old.projects.map((p) => [p.name, p]));
-  const projects: AccProject[] = (b.projects as unknown[]).slice(0, 2000).map((p) => {
+  const was = new Map(old.projects.map((p) => [p.url || p.name, p]));
+  const projects: AccProject[] = uniqueNames((b.projects as unknown[]).slice(0, 2000).map((p) => {
     const x = p as { name?: unknown; url?: unknown; hub?: unknown };
     const name = str(x.name, 200);
-    const prev = was.get(name);
+    const prev = was.get(str(x.url, 600)) || was.get(name);
     return { name, url: str(x.url, 600) || prev?.url, hub: str(x.hub, 120) || undefined, readAt: prev?.readAt, active: prev?.active || [] };
-  }).filter((p) => p.name);
+  }).filter((p) => p.name));
   await writeJson(STRUCT, { readAt: old.readAt, listedAt: new Date().toISOString(), projects });
-  return accTargets();
+  // By address (names can be the same); the names too, for an older SyncHub.
+  const names = await accTargets();
+  return [...names.flatMap((n) => projects.find((p) => p.name === n)?.url || []), ...names];
 }
 
 // The ACC projects to open and read: where each project with point clouds is
@@ -176,9 +201,12 @@ export async function saveStructure(body: unknown) {
   const old = await getStructure();
   let projects = read;
   if (b.partial) {
-    const byName = new Map(read.map((p) => [p.name, p]));
-    projects = old.projects.map((p) => (byName.has(p.name) ? { ...p, ...byName.get(p.name)!, hub: p.hub } : p));
-    for (const p of read) if (!old.projects.some((o) => o.name === p.name)) projects.push(p);
+    const same = (a: AccProject, c: AccProject) => (a.url && c.url ? a.url === c.url : a.name === c.name);
+    projects = old.projects.map((p) => {
+      const r = read.find((x) => same(x, p));
+      return r ? { ...p, readAt: r.readAt, active: r.active } : p;
+    });
+    for (const p of read) if (!old.projects.some((o) => same(o, p))) projects.push(p);
   }
   await writeJson(STRUCT, { readAt: now, listedAt: old.listedAt, projects });
   // Projects asked for by hand ("Read this ACC project") are done once read.
