@@ -11,7 +11,7 @@ export const BASICS = ["Incoming", "Milestones", "WIP", "Shared"] as const;
 
 // What SyncHub reads from ACC (names and sizes only).
 export type AccFile = { n: string; s: number };
-export type AccPc = Partial<Record<Kind, AccFile[]>>; // Incoming › Point Cloud › <kind>
+export type AccPc = Partial<Record<Kind | "Other", AccFile[]>>; // Incoming › Point Cloud › <kind>
 // parent: a folder in Active that groups project folders ("Chase Banks").
 export type AccFolder = { name: string; url?: string; parent?: string; pc?: AccPc; subs?: AccFolder[] };
 export type AccProject = { name: string; url?: string; hub?: string; readAt?: string; active: AccFolder[] }; // readAt: when its folders were read
@@ -19,7 +19,7 @@ export type AccStructure = { readAt: string | null; listedAt?: string; projects:
 
 export type FileState = "toUpload" | "uploading" | "onAcc" | "failed" | "waiting";
 // where: the drive folder ("T::2605BS_666_…", root label then folder) or the E57 folder; p: the path inside it.
-export type PlanFile = { key: string; n: string; s: number; src: "T:" | "E57"; where: string; p: string; from: string; state: FileState; note?: string; at?: string };
+export type PlanFile = { key: string; n: string; s: number; src: "T:" | "E57"; where: string; p: string; from: string; state: FileState; note?: string; at?: string; later?: boolean }; // later: failed before, the automatic backup waits a while before trying again
 // place: the sub-project key ("769-1", an ACC folder name, or "" for the project) used for a chosen sub-folder.
 export type PlanGroup = { kind: Kind; sub: string | null; place: string; subFolder: string | null; subChosen: boolean; exists: boolean; files: PlanFile[] };
 export type PlanState = "upToDate" | "toUpload" | "uploading" | "confirm" | "noClient" | "accNotRead" | "problem";
@@ -61,12 +61,15 @@ export type Learned = {
 
 // A test upload you start from the page: one file into one folder (created if missing).
 export type TestUpload = { project: string; path: string[]; create: string[]; file: { key: string; n: string; s: number; src: "T:" | "E57"; where: string; p: string }; state: "queued" | "uploading" | "verified" | "failed"; note?: string; by: string; at: string };
-export type Upload = { state: "queued" | "uploading" | "uploaded" | "verified" | "failed"; no: string; target: string; at: string; note?: string };
+export type Upload = { state: "queued" | "uploading" | "uploaded" | "verified" | "failed"; no: string; target: string; at: string; note?: string; tries?: number };
+// on: automatic (everything certain, all the time). queue: projects you asked
+// for by hand; they go first, and leave the queue when they have been done.
+export type BackupRun = { on: boolean; by?: string; at?: string; queue: string[] };
 export type BackupPlan = {
   accReadAt: string | null;
   e57ReadAt: string | null;
   e57Folder: string | null;
-  run: { on: boolean; by?: string; at?: string; only?: string }; // only: one project
+  run: BackupRun;
   projects: PlanProject[];
   asks: Ask[];
   learned: Learned;
@@ -76,5 +79,5 @@ export type BackupPlan = {
   readFirst: { name: string; url: string | null }[]; // ACC projects to read now (asked by hand)
   drives: { id: string; label: string; root: string | null; at: string; projects: number }[]; // drive folders read (any computer)
   accTree: { name: string; groups: string[]; folders: { name: string; parent?: string; subs: string[] }[] }[];
-  totals: { toUploadFiles: number; toUploadBytes: number; onAccFiles: number; projectsToUpload: number; uploading: { n: string; no: string; pct?: number } | null };
+  totals: { toUploadFiles: number; toUploadBytes: number; onAccFiles: number; projectsToUpload: number; uploading: { n: string; no: string; note?: string; at?: string } | null };
 };

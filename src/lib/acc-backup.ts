@@ -4,6 +4,7 @@ import { driveFilesByProject, driveRootsSummary } from "@/lib/data-overview";
 import {
   KINDS,
   type AccFolder,
+  type BackupRun,
   type AccProject,
   type AccStructure,
   type Ask,
@@ -26,21 +27,51 @@ const FILE = "acc-backup.json";
 const STRUCT = "acc-structure.json";
 const E57 = "acc-e57.json";
 
-type Store = { learned: Learned; uploads: Record<string, Upload>; run: { on: boolean; by?: string; at?: string; only?: string }; test?: TestUpload | null; readFirst?: string[] };
+// Two files, so SyncHub's reports during an upload and your answers on the
+// page can never overwrite each other: acc-backup.json is written by your
+// answers, acc-uploads.json by the uploads.
+const UPS = "acc-uploads.json";
+type Main = { learned: Learned; run: BackupRun; readFirst: string[]; uploads?: Record<string, Upload>; test?: TestUpload | null };
+type Ups = { uploads: Record<string, Upload>; test: TestUpload | null };
 type E57Store = { readAt: string | null; folder: string | null; files: { p: string; n: string; s: number; m: number }[] };
 
 const emptyLearned = (): Learned => ({ clients: {}, folders: {}, create: {}, subs: {}, kinds: {}, e57: {}, subFolders: {} });
-async function getStore(): Promise<Store> {
-  const s = await readJson<Partial<Store>>(FILE, {});
-  return { learned: { ...emptyLearned(), ...(s.learned || {}) }, uploads: s.uploads || {}, run: s.run || { on: false }, test: s.test || null, readFirst: s.readFirst || [] };
+async function getMain(): Promise<Main> {
+  const s = await readJson<Partial<Omit<Main, "run">> & { run?: Partial<BackupRun> & { only?: string } }>(FILE, {});
+  const r = s.run || {};
+  // Before the queue there was one "only this project".
+  const run: BackupRun = r.only ? { on: false, by: r.by, at: r.at, queue: r.on ? [r.only] : [] } : { on: !!r.on, by: r.by, at: r.at, queue: r.queue || [] };
+  return { ...s, learned: { ...emptyLearned(), ...(s.learned || {}) }, run, readFirst: s.readFirst || [] };
 }
-const saveStore = (s: Store) => writeJson(FILE, s);
+const saveMain = (s: Main) => writeJson(FILE, s);
+async function getUps(): Promise<Ups> {
+  const u = await readJson<Partial<Ups> | null>(UPS, null);
+  if (u?.uploads) return { uploads: u.uploads, test: u.test || null };
+  const m = await readJson<Partial<Main>>(FILE, {}); // kept in the first file before
+  return { uploads: m.uploads || {}, test: m.test || null };
+}
+const saveUps = (u: Ups) => writeJson(UPS, u);
+
+// Is there anything to do? (SyncHub asks every few minutes: cheap, no plan.)
+export async function getRun() {
+  const [m, u] = await Promise.all([getMain(), getUps()]);
+  return { run: m.run, test: u.test?.state === "queued" };
+}
+// SyncHub has been through a project you asked for by hand.
+export async function queueDone(no: string) {
+  const m = await getMain();
+  if (!m.run.queue.includes(no)) return;
+  m.run = { ...m.run, queue: m.run.queue.filter((x) => x !== no) };
+  await saveMain(m);
+}
 
 const norm = (v: string) => (v || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
 const clientKey = (c: string) => norm(c.replace(/,?\s*(llc|inc|ltd|llp|pc|pllc|corp(oration)?|co)\.?$/i, ""));
 const numOf = (folder: string) => (folder.match(/^\d{4}\s*BS_\s*(\d{3,4})(?:[.\-](\d{1,3}))?[_\s-]/i) || [])[1] || null;
 // JPMC / Chase bank projects live in OTJ 2025 (Active › Chase Banks, Chase Bank- Close out Survey).
 const JPMC_ACC = "OTJ 2025";
+// The folders made inside every project folder (never a site folder).
+const STANDARD = /^(incoming|milestones|wip|shared|sharing|point\s*cloud|aerial|vlx|mlx|rtc|revo|e57)$/i;
 // JPMC / Chase projects (OTJ's or Gensler's): OTJ 2025 is looked at first.
 const isJpmc = (name: string, client: string) => /\bjpmc\b|chase/i.test(`${name} ${client}`);
 const isOtj = (client: string) => /\botj\b/i.test(client);
@@ -129,7 +160,7 @@ export async function saveStructure(body: unknown) {
   const files = (v: unknown) => (Array.isArray(v) ? v.slice(0, 2000).map((f) => ({ n: str((f as { n?: unknown }).n, 300), s: Number((f as { s?: unknown }).s) || 0 })) : []);
   const pc = (v: unknown) => {
     const o: Record<string, { n: string; s: number }[]> = {};
-    if (v && typeof v === "object") for (const [k, f] of Object.entries(v as Record<string, unknown>)) if ([...KINDS, "E57"].includes(k)) o[k] = files(f);
+    if (v && typeof v === "object") for (const [k, f] of Object.entries(v as Record<string, unknown>)) if ([...KINDS, "E57", "Other"].includes(k)) o[k] = files(f);
     return o;
   };
   const folder = (f: unknown, depth: number): AccFolder => {
@@ -151,10 +182,10 @@ export async function saveStructure(body: unknown) {
   }
   await writeJson(STRUCT, { readAt: now, listedAt: old.listedAt, projects });
   // Projects asked for by hand ("Read this ACC project") are done once read.
-  const st = await getStore();
-  if (st.readFirst?.length) {
-    st.readFirst = st.readFirst.filter((n) => !read.some((p) => p.name === n));
-    await saveStore(st);
+  const st = await getMain();
+  if (st.readFirst.length) {
+    const left = st.readFirst.filter((n) => !(b.projects as { name?: string }[]).some((p) => p?.name === n));
+    if (left.length !== st.readFirst.length) await saveMain({ ...st, readFirst: left });
   }
 }
 
@@ -177,13 +208,13 @@ export type Answer =
   | { action: "kind"; no: string; segment: string; kind: Kind }
   | { action: "e57"; file: string; no: string }
   | { action: "place"; no: string; accProject: string; parent?: string; folder: string; create: boolean } // chosen by hand
-  | { action: "subFolder"; no: string; place: string; name: string } // a group's sub-folder, chosen by hand ("" = back to automatic)
+  | { action: "subFolder"; no: string; place: string; kind?: string; name: string } // a group's sub-folder, chosen by hand ("" = back to automatic)
   | { action: "readAcc"; name: string } // read this ACC project's folders now
   | { action: "forget"; what: keyof Learned; key: string } // remove a learned answer
   | { action: "run"; on: boolean; only?: string | null };
 
 export async function answer(a: Answer, by: string) {
-  const s = await getStore();
+  const s = await getMain();
   const at = new Date().toISOString();
   const L = s.learned;
   const t = (v: unknown, n = 300) => String(v ?? "").trim().slice(0, n);
@@ -225,8 +256,14 @@ export async function answer(a: Answer, by: string) {
       break;
     }
     case "subFolder": {
-      const k = `${t(a.no, 20)}|${t(a.place)}`;
-      if (t(a.name)) L.subFolders[k] = { name: t(a.name), by, at };
+      // One group's files (place + scanner folder); a site / sub-project folder
+      // inside the project folder, never one of the standard folders.
+      const k = `${t(a.no, 20)}|${t(a.place)}|${t(a.kind, 10)}`;
+      const name = t(a.name);
+      if (name && STANDARD.test(name))
+        throw new Error(`"${name}" is made by itself inside the folder: choose a site or sub-project folder, or "The project folder itself"`);
+      delete L.subFolders[`${t(a.no, 20)}|${t(a.place)}`]; // the older choice for the whole place
+      if (name) L.subFolders[k] = { name, by, at };
       else delete L.subFolders[k];
       break;
     }
@@ -240,24 +277,28 @@ export async function answer(a: Answer, by: string) {
     case "forget":
       if (L[a.what]) delete (L[a.what] as Record<string, unknown>)[a.key];
       break;
-    case "run":
-      // only: one project's files (a first run you watch), else everything.
-      s.run = { on: !!a.on, by, at, only: a.on && a.only ? String(a.only).replace(/[^\d-]/g, "").slice(0, 8) || undefined : undefined };
+    case "run": {
+      const only = t(a.only, 8).replace(/[^\d-]/g, "");
+      // One project by hand: into (or out of) the queue. Without a project:
+      // the automatic backup on, or everything off.
+      if (only) s.run = { ...s.run, by, at, queue: a.on ? [...s.run.queue.filter((x) => x !== only), only] : s.run.queue.filter((x) => x !== only) };
+      else s.run = a.on ? { ...s.run, on: true, by, at } : { on: false, by, at, queue: [] };
       break;
+    }
     default:
       throw new Error("Unknown answer");
   }
-  await saveStore(s);
+  await saveMain(s);
 }
 
 // SyncHub's report on one file (step 2: the uploader).
 export async function reportUpload(r: { key?: unknown; state?: unknown; no?: unknown; target?: unknown; note?: unknown }) {
-  const s = await getStore();
+  const s = await getUps();
   const key = String(r.key || "").slice(0, 900);
   const state = String(r.state || "");
   if (!key || !["queued", "uploading", "uploaded", "verified", "failed"].includes(state)) throw new Error("Bad report");
-  s.uploads[key] = { state: state as Upload["state"], no: String(r.no || "").slice(0, 20), target: String(r.target || "").slice(0, 600), at: new Date().toISOString(), note: r.note ? String(r.note).slice(0, 300) : undefined };
-  await saveStore(s);
+  s.uploads[key] = { state: state as Upload["state"], no: String(r.no || "").slice(0, 20), target: String(r.target || "").slice(0, 600), at: new Date().toISOString(), note: r.note ? String(r.note).slice(0, 300) : undefined, tries: state === "verified" ? undefined : (s.uploads[key]?.tries || 0) + (state === "failed" ? 1 : 0) || undefined };
+  await saveUps(s);
 }
 
 // A test upload (from the page): one file into project › path, creating the
@@ -266,7 +307,7 @@ export async function startTest(t: { project?: unknown; path?: unknown; create?:
   const f = t.file as Record<string, unknown> | undefined;
   const path = Array.isArray(t.path) ? t.path.map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 10) : [];
   if (!t.project || !path.length || !f?.key || !f.n) throw new Error("Bad test");
-  const s = await getStore();
+  const s = await getUps();
   s.test = {
     project: String(t.project).slice(0, 200),
     path,
@@ -276,22 +317,22 @@ export async function startTest(t: { project?: unknown; path?: unknown; create?:
     by,
     at: new Date().toISOString(),
   };
-  await saveStore(s);
+  await saveUps(s);
 }
 export async function reportTest(r: { state?: unknown; note?: unknown }) {
-  const s = await getStore();
+  const s = await getUps();
   if (!s.test) return;
   const state = String(r.state || "");
   if (!["uploading", "verified", "failed"].includes(state)) throw new Error("Bad report");
   s.test = { ...s.test, state: state as TestUpload["state"], note: r.note ? String(r.note).slice(0, 300) : undefined, at: new Date().toISOString() };
-  await saveStore(s);
+  await saveUps(s);
 }
 
 // ---- the plan ------------------------------------------------------------------
 
 // forTargets: work it out from the project list alone (before any folders are read).
 export async function buildPlan(forTargets = false): Promise<BackupPlan> {
-  const [tj, drive, acc, e57, store] = await Promise.all([getTijoriStore(), driveFilesByProject(), getStructure(), readJson<E57Store>(E57, { readAt: null, folder: null, files: [] }), getStore()]);
+  const [tj, drive, acc, e57, store, ups] = await Promise.all([getTijoriStore(), driveFilesByProject(), getStructure(), readJson<E57Store>(E57, { readAt: null, folder: null, files: [] }), getMain(), getUps()]);
   const L = store.learned;
   const asks: Ask[] = [];
   const accRead = !!acc.readAt || (forTargets && acc.projects.length > 0);
@@ -583,6 +624,12 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
 
     // Groups: (sub-project, scanner folder) → files, each checked against ACC.
     const groups = new Map<string, PlanGroup>();
+    // Every point cloud this project has on ACC, wherever it is in its folder:
+    // a file already there is never uploaded a second time to another place.
+    const have = new Map<string, { s: number; at: string }[]>();
+    for (const fo of folder ? [folder, ...(folder.subs || [])] : [])
+      for (const [k, list] of Object.entries(fo.pc || {}))
+        for (const x of list || []) have.set(x.n, [...(have.get(x.n) || []), { s: x.s, at: `${fo === folder ? "" : `${fo.name} › `}Point Cloud${k === "Other" ? "" : ` › ${k}`}` }]);
     for (const f of fs) {
       if (!f.kind) {
         const id = `kind|${main}|${f.seg}`;
@@ -598,7 +645,9 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       const place = f.sub || f.accSub || "";
       const gk = `${place}|${kind}`;
       // The sub-folder: chosen by hand ("." = the project folder itself), else worked out.
-      const chosen = L.subFolders[`${main}|${place}`]?.name;
+      // (A saved name that is one of the standard folders — "E57", "Incoming" — is not a site folder: ignored.)
+      const chosenRaw = (L.subFolders[`${main}|${place}|${kind}`] || L.subFolders[`${main}|${place}`])?.name;
+      const chosen = chosenRaw && !STANDARD.test(chosenRaw) ? chosenRaw : undefined;
       const subInfo = f.sub ? info.get(f.sub) : null;
       const found = chosen ? (chosen === "." ? null : folder?.subs?.find((x) => x.name === chosen) || null) : f.sub ? subFolderOf(folder?.subs, f.sub, subInfo?.name || "") : f.accSub ? folder?.subs?.find((x) => x.name === f.accSub) || null : null;
       const subFolder = chosen ? (chosen === "." ? null : chosen) : f.sub ? found?.name || `${f.sub}_${subInfo?.name || ""}`.replace(/_$/, "") : f.accSub || null;
@@ -606,14 +655,17 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       if (!groups.has(gk)) groups.set(gk, { kind, sub: f.sub, place, subFolder, subChosen: !!chosen, exists: !!accFolder?.pc?.[kind], files: [] });
       const g = groups.get(gk)!;
       const onAcc = (accFolder?.pc?.[kind] || []).some((x) => x.n === f.n && sameSize(x.s, f.s));
+      const elsewhere = onAcc ? null : (have.get(f.n) || []).find((x) => x.s && sameSize(x.s, f.s)) || null;
       const key = fileKey(f.src, f.where, f.p, f.n, f.s);
-      const raw = store.uploads[key];
+      const raw = ups.uploads[key];
       // "Uploading" with no news from SyncHub for 20 minutes: it stopped (its
       // window closed, Chrome restarted…): back in the queue, tried again.
       const stale = raw && (raw.state === "uploading" || raw.state === "queued") && Date.now() - (Date.parse(raw.at) || 0) > 20 * 60000;
       const up = stale ? { ...raw, state: "failed" as const, note: `Stopped without finishing (${raw.note || "no news from SyncHub"}): tried again on the next run` } : raw;
-      const st: FileState = onAcc || up?.state === "verified" ? "onAcc" : !f.kind || subPending || state === "confirm" || state === "noClient" || state === "accNotRead" || state === "problem" ? "waiting" : up?.state === "uploading" || up?.state === "queued" ? "uploading" : up?.state === "failed" ? "failed" : "toUpload";
-      const pf: PlanFile = { key, n: f.n, s: f.s, src: f.src, where: f.where, p: f.p, from: f.from, state: st, note: up?.note, at: up?.at };
+      const st: FileState = onAcc || elsewhere || up?.state === "verified" ? "onAcc" : !f.kind || subPending || state === "confirm" || state === "noClient" || state === "accNotRead" || state === "problem" ? "waiting" : up?.state === "uploading" || up?.state === "queued" ? "uploading" : up?.state === "failed" ? "failed" : "toUpload";
+      const pf: PlanFile = { key, n: f.n, s: f.s, src: f.src, where: f.where, p: f.p, from: f.from, state: st, note: elsewhere ? `Already on ACC in ${elsewhere.at}` : up?.note, at: up?.at };
+      // Failed: the automatic backup waits 15 min, 30 min, 1 h … (6 h at most).
+      if (st === "failed" && !stale && Date.now() - (Date.parse(up?.at || "") || 0) < Math.min(6 * 60, 15 * 2 ** Math.min(8, (up?.tries || 1) - 1)) * 60000) pf.later = true;
       g.files.push(pf);
     }
     const all = [...groups.values()].flatMap((g) => g.files);
@@ -656,7 +708,10 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
   // One question per id; client questions once per client.
   const seen = new Set<string>();
   const uniq = asks.filter((a) => (seen.has(a.id) ? false : (seen.add(a.id), true)));
-  const uploading = Object.entries(store.uploads).find(([, u]) => u.state === "uploading");
+  // What is going up now (the latest report wins).
+  const uploading = projects
+    .flatMap((p) => p.groups.flatMap((g) => g.files.filter((f) => f.state === "uploading").map((f) => ({ n: f.n, no: p.no, note: f.note, at: f.at }))))
+    .sort((a, b) => (b.at || "").localeCompare(a.at || ""))[0] || null;
   return {
     accReadAt: acc.readAt,
     e57ReadAt: e57.readAt,
@@ -665,7 +720,8 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
     projects: projects.sort((a, b) => b.no.localeCompare(a.no, undefined, { numeric: true })),
     asks: uniq,
     learned: L,
-    test: store.test || null,
+    // A test SyncHub never finished (restarted meanwhile) can be run again.
+    test: ups.test && ["queued", "uploading"].includes(ups.test.state) && Date.now() - (Date.parse(ups.test.at) || 0) > 30 * 60000 ? { ...ups.test, state: "failed", note: "Stopped without finishing: run it again" } : ups.test,
     readFirst: (store.readFirst || []).map((n) => ({ name: n, url: acc.projects.find((x) => x.name === n)?.url || null })),
     drives: await driveRootsSummary(),
     accTree: acc.projects
@@ -680,7 +736,7 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       toUploadBytes: projects.reduce((a, p) => a + p.counts.bytesToUpload, 0),
       onAccFiles: projects.reduce((a, p) => a + p.counts.onAcc, 0),
       projectsToUpload: projects.filter((p) => p.counts.toUpload + p.counts.failed > 0).length,
-      uploading: uploading ? { n: uploading[0].split("|")[3] || "", no: uploading[1].no } : null,
+      uploading,
     },
   };
 }

@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, FolderPlus, Pause, Play, RefreshCw } from "l
 import { Chip, ChipRow, SearchBox, inputClass } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 import { subscribeUpdates } from "@/lib/use-snapshot";
+import { kickSyncHub } from "@/lib/synchub-tabs";
 import { useDriveFolders } from "@/components/data/DriveFolders";
 import { e57Access, e57Folder, e57Supported, pickE57Folder, readE57Folder } from "@/lib/e57-folder";
 import { KINDS, type Ask, type BackupPlan, type FileState, type PlanProject } from "@/lib/acc-backup-types";
@@ -15,8 +16,6 @@ import { KINDS, type Ask, type BackupPlan, type FileState, type PlanProject } fr
 // ACC and uploads through ACC's own page); nothing on ACC is replaced or
 // deleted, and the drives are only read.
 
-// SyncHub 0.18 uploads (Start backup, test upload).
-const UPLOADER = true;
 type Show = "all" | "toUpload" | "uploading" | "upToDate" | "confirm" | "noClient" | "problem";
 const GB = 1024 ** 3;
 const size = (b: number) => (b >= GB ? `${(b / GB).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1024 ** 2))} MB`);
@@ -51,15 +50,29 @@ export default function AccBackup() {
   const [busy, setBusy] = useState("");
   const { folders } = useDriveFolders();
   const [asked, setAsked] = useState(false);
+  const [say, setSay] = useState(""); // what SyncHub answered to the last button
+  // After a button: SyncHub in this browser starts at once; the request also
+  // went to the other computers (the office PC) through the dashboard.
+  const canRead = folders.some((f) => f.access === "granted");
+  const kick = useCallback(
+    async (what: "acc" | "accUpload") => {
+      const r = await kickSyncHub(what);
+      if (r && !r.ok) return setSay(r.reason || "SyncHub did not start.");
+      if (what === "acc") return setSay(r ? "SyncHub is reading ACC in its own window." : "Asked SyncHub on the office PC to read ACC.");
+      setSay(r && canRead ? "SyncHub has started: leave its ACC window open." : "Asked SyncHub on the office PC (the one that can read T:) to start.");
+    },
+    [canRead]
+  );
   // "Read ACC now": SyncHub reads the ACC projects and the backup's folders.
   const readAcc = useCallback(async () => {
     setAsked(true);
     const res = await authFetch("/api/synchub/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what: "acc" }) }).catch(() => null);
     if (!res?.ok) {
       setAsked(false);
-      setErr("Could not ask SyncHub to read ACC.");
+      return setErr("Could not ask SyncHub to read ACC.");
     }
-  }, []);
+    await kick("acc");
+  }, [kick]);
 
   const load = useCallback(async () => {
     const res = await authFetch("/api/acc-backup").catch(() => null);
@@ -79,6 +92,14 @@ export default function AccBackup() {
       off?.();
     };
   }, [load]);
+
+  // While something uploads: the page looks again every minute (its step and progress).
+  const uploadingNow = !!plan?.totals.uploading;
+  useEffect(() => {
+    if (!uploadingNow) return;
+    const t = setInterval(() => document.visibilityState === "visible" && void load(), 60000);
+    return () => clearInterval(t);
+  }, [uploadingNow, load]);
 
   // The E57 folder: read it when the page opens (if Chrome already allows it).
   const readE57 = useCallback(
@@ -115,9 +136,12 @@ export default function AccBackup() {
         setErr(b?.error || "Could not save. Try again.");
         return;
       }
+      if (body.action === "readAcc") await kick("acc");
+      else if (body.action === "test" || (body.action === "run" && body.on)) await kick("accUpload");
+      else setSay("");
       await load();
     },
-    [load]
+    [load, kick]
   );
 
   const list = useMemo(() => {
@@ -194,27 +218,33 @@ export default function AccBackup() {
         </div>
         <Stat label="To upload" value={`${T.toUploadFiles} files`} hint={T.toUploadFiles ? `${size(T.toUploadBytes)} · ${T.projectsToUpload} ${T.projectsToUpload === 1 ? "project" : "projects"}` : "Nothing ready to upload"} />
         <Stat label="Uploaded and checked" value={`${T.onAccFiles} files`} hint={plan.accReadAt ? `ACC read ${when(plan.accReadAt)}` : "ACC not read yet"} />
-        <Stat label="Uploading now" value={T.uploading ? T.uploading.n : "Nothing"} hint={T.uploading ? `P${T.uploading.no}` : plan.run.on ? "Waiting for SyncHub" : "Backup is stopped"} small />
+        <Stat
+          label="Uploading now"
+          value={T.uploading ? T.uploading.n : "Nothing"}
+          hint={T.uploading ? `P${T.uploading.no}${T.uploading.note ? ` · ${T.uploading.note}` : ""}` : plan.run.queue.length ? `Next: ${plan.run.queue.map((n) => `P${n}`).join(", ")}` : plan.run.on ? (T.toUploadFiles ? "Goes on within 15 minutes" : "Everything certain is on ACC") : "The backup is off"}
+          small
+        />
         <div className="flex flex-col justify-center gap-2">
-          {plan.run.on ? (
-            <button type="button" disabled={!!busy} onClick={() => post({ action: "run", on: false })} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-4 text-sm font-medium">
+          {plan.run.on || plan.run.queue.length ? (
+            <button type="button" disabled={!!busy} onClick={() => post({ action: "run", on: false })} title="Stops after the file that is uploading now" className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-4 text-sm font-medium">
               <Pause size={14} /> Pause backup
             </button>
-          ) : (
+          ) : null}
+          {!plan.run.on && (
             <button
               type="button"
-              disabled={!UPLOADER || !!busy || !plan.accReadAt || !T.toUploadFiles}
+              disabled={!!busy || !plan.accReadAt}
               onClick={() => post({ action: "run", on: true })}
-              title={!UPLOADER ? "Uploading comes with the next SyncHub update" : !plan.accReadAt ? "SyncHub has not read ACC yet" : !T.toUploadFiles ? "Nothing to upload" : undefined}
+              title={plan.accReadAt ? "Uploads everything certain, now and whenever new files come" : "SyncHub has not read ACC yet"}
               className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-[#06121f] disabled:opacity-40"
             >
-              <Play size={14} /> Start backup
+              <Play size={14} /> Automatic backup
             </button>
           )}
-          {plan.run.on && plan.run.by && <p className="text-center text-[11px] text-[var(--faint)]">{plan.run.only ? `P${plan.run.only} only · ` : ""}Started by {plan.run.by}</p>}
-
+          <p className="text-center text-[11px] text-[var(--faint)]">{plan.run.on ? `Automatic is on${plan.run.by ? ` (${plan.run.by})` : ""}` : "Automatic is off"}</p>
         </div>
       </div>
+      {say && <p className="mb-3 text-[12px] text-[var(--accent)]">{say}</p>}
 
       {!plan.accReadAt && (
         <p className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[12.5px] text-[var(--muted)]">
@@ -438,13 +468,18 @@ function ProjectRow({ p, plan, open, onToggle, run, busy, post }: { p: PlanProje
       </button>
       {open && (
         <div className="border-b border-[var(--border)] bg-[var(--bg)] px-3.5 py-4 md:pl-12">
-          {UPLOADER && (p.counts.toUpload > 0 || p.counts.failed > 0) && (
+          {(p.counts.toUpload > 0 || p.counts.failed > 0 || run.queue.includes(p.no)) && (
             <div className="mb-3 flex flex-wrap items-center gap-3">
-              {run.on && run.only === p.no ? (
-                <span className="text-[12px] text-[var(--accent)]">Backing up this project only</span>
+              {run.queue.includes(p.no) ? (
+                <>
+                  <span className="text-[12px] text-[var(--accent)]">{p.counts.uploading ? "Backing up this project" : run.queue[0] === p.no ? "Starting" : "Waiting for its turn"}</span>
+                  <button type="button" disabled={busy} onClick={() => post({ action: "run", on: false, only: p.no })} className="text-[12px] text-[var(--muted)] hover:text-[var(--text)]">
+                    Take it out
+                  </button>
+                </>
               ) : (
                 <button type="button" disabled={busy} onClick={() => post({ action: "run", on: true, only: p.no })} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[12px] font-semibold text-[#06121f] disabled:opacity-40">
-                  Back up only this project ({p.counts.toUpload + p.counts.failed} files)
+                  Back up this project now ({p.counts.toUpload + p.counts.failed} {p.counts.toUpload + p.counts.failed === 1 ? "file" : "files"}, {size(p.counts.bytesToUpload)})
                 </button>
               )}
             </div>
@@ -495,14 +530,19 @@ function ProjectRow({ p, plan, open, onToggle, run, busy, post }: { p: PlanProje
                   <span className="flex items-center gap-1.5" style={{ color: FILE[f.state].color }}>
                     <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: FILE[f.state].color }} />
                     {FILE[f.state].label}
-                    {f.note && <span className="truncate text-[11px] text-[var(--faint)]">· {f.note}</span>}
+                    {f.note && (
+                      <span className="min-w-0 truncate text-[11px] text-[var(--faint)]" title={f.note}>
+                        · {f.note}
+                        {f.later ? " (automatic tries again later)" : ""}
+                      </span>
+                    )}
                   </span>
                 </div>
               ))}
             </div>
           ))}
           <p className="text-[11.5px] text-[var(--faint)]">
-            &quot;Checked on ACC&quot; only when SyncHub finds the file in this exact ACC folder with the same name and size. Nothing on ACC is replaced or deleted.
+            &quot;Checked on ACC&quot; only when SyncHub finds the file in this project&apos;s Point Cloud folders with the same name and size. Nothing on ACC is replaced or deleted.
           </p>
         </div>
       )}
@@ -517,7 +557,7 @@ function Learned({ plan, busy, post }: { plan: BackupPlan; busy: boolean; post: 
     ...Object.entries(L.clients).map(([k, v]) => ({ what: "clients" as const, key: k, from: `Client "${k}"`, to: `ACC project "${v.acc}"`, by: v.by, at: v.at })),
     ...Object.entries(L.folders).map(([k, v]) => ({ what: "folders" as const, key: k, from: `P${k}`, to: v.folder ? `${v.accProject} › ${v.parent ? `${v.parent} › ` : ""}${v.folder}` : "Not the folder found by number", by: v.by, at: v.at })),
     ...Object.entries(L.create).map(([k, v]) => ({ what: "create" as const, key: k, from: `P${k}`, to: `Create ${v.accProject} › ${v.parent ? `${v.parent} › ` : ""}${v.folder}`, by: v.by, at: v.at })),
-    ...Object.entries(L.subFolders || {}).map(([k, v]) => ({ what: "subFolders" as const, key: k, from: `P${k.split("|")[0]} ${k.split("|")[1] || "files"}`, to: v.name === "." ? "The project folder itself" : `Sub-folder "${v.name}"`, by: v.by, at: v.at })),
+    ...Object.entries(L.subFolders || {}).map(([k, v]) => ({ what: "subFolders" as const, key: k, from: `P${k.split("|")[0]} ${k.split("|").slice(1).filter(Boolean).join(" ") || "files"}`, to: v.name === "." ? "The project folder itself" : `Sub-folder "${v.name}"`, by: v.by, at: v.at })),
     ...Object.entries(L.subs).map(([k, v]) => ({ what: "subs" as const, key: k, from: `P${k.split("|")[0]} drive folder "${k.split("|")[1]}"`, to: v.sub ? `P${v.sub}` : "Main project", by: v.by, at: v.at })),
     ...Object.entries(L.kinds).map(([k, v]) => ({ what: "kinds" as const, key: k, from: `P${k.split("|")[0]} drive folder "${k.split("|")[1]}"`, to: v.kind, by: v.by, at: v.at })),
     ...Object.entries(L.e57).map(([k, v]) => ({ what: "e57" as const, key: k, from: `E57 "${k.split("/").pop()}"`, to: `P${v.no}`, by: v.by, at: v.at })),
@@ -701,8 +741,8 @@ function SubPicker({ p, g, plan, busy, post }: { p: PlanProject; g: PlanProject[
   if (!p.folder) return null;
   if (!open)
     return (
-      <button type="button" onClick={() => setOpen(true)} className="text-[var(--accent)] hover:underline">
-        Sub-folder…
+      <button type="button" onClick={() => setOpen(true)} className="text-[var(--accent)] hover:underline" title={`A site or sub-project folder inside the project folder for these ${g.kind} files (Incoming › Point Cloud › ${g.kind} is made inside it by itself)`}>
+        Site folder…
       </button>
     );
   const sel = `${inputClass} h-7 text-[11.5px]`;
@@ -716,14 +756,15 @@ function SubPicker({ p, g, plan, busy, post }: { p: PlanProject; g: PlanProject[
           </option>
         ))}
         {g.subFolder && !subs.includes(g.subFolder) && <option value={g.subFolder}>{g.subFolder} (new)</option>}
-        <option value="__new">New sub-folder…</option>
+        <option value="__new">New site folder…</option>
       </select>
-      {v === "__new" && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Sub-folder name" className={sel} style={{ width: "12rem" }} />}
+      {v === "__new" && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Site folder, e.g. 769-xx_FL08-Tallahassee" className={sel} style={{ width: "16rem" }} />}
+      <span className="text-[var(--faint)]">› Incoming › Point Cloud › {g.kind}</span>
       <button
         type="button"
         disabled={busy || (v === "__new" && !name.trim())}
         onClick={async () => {
-          await post({ action: "subFolder", no: p.no, place: g.place, name: v === "__new" ? name.trim() : v });
+          await post({ action: "subFolder", no: p.no, place: g.place, kind: g.kind, name: v === "__new" ? name.trim() : v });
           setOpen(false);
         }}
         className="rounded border border-[var(--green)]/60 px-2 py-0.5 text-[var(--green)] disabled:opacity-40"
@@ -731,7 +772,7 @@ function SubPicker({ p, g, plan, busy, post }: { p: PlanProject; g: PlanProject[
         ✓
       </button>
       {g.subChosen && (
-        <button type="button" disabled={busy} onClick={() => post({ action: "subFolder", no: p.no, place: g.place, name: "" }).then(() => setOpen(false))} className="text-[var(--muted)] hover:text-[var(--text)]">
+        <button type="button" disabled={busy} onClick={() => post({ action: "subFolder", no: p.no, place: g.place, kind: g.kind, name: "" }).then(() => setOpen(false))} className="text-[var(--muted)] hover:text-[var(--text)]">
           Automatic
         </button>
       )}

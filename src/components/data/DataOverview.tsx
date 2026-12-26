@@ -10,6 +10,7 @@ import { Chip, ChipRow, SearchBox } from "@/components/ui/Controls";
 import { authFetch } from "@/lib/auth-fetch";
 import SortSelect from "@/components/ui/SortSelect";
 import { compareNo, dayMs, sortProjects, type ProjectSort } from "@/lib/sort-projects";
+import { e57Access, e57Folder, readE57Folder } from "@/lib/e57-folder";
 import { scanAllDrives, useDriveFolders } from "@/components/data/DriveFolders";
 import ProjectFocus, { ProjectLinks, inProject, useProjectParam } from "@/components/ui/ProjectFocus";
 import { ManualFields, ProjectNotes, useManual } from "@/components/ManualPanel";
@@ -101,11 +102,14 @@ export default function DataOverview() {
     // opening the page does not read the drives again.
     if (!forced) return;
     tried.current = true;
-    const t = setTimeout(async () => {
+    setTimeout(async () => {
       setScanning("Reading the project drives");
       let n = 0;
       try {
         n = await scanAllDrives((s) => setScanning(s));
+        // The E57 folder too (ACC backup), so new downloads are found by themselves.
+        const h = await e57Folder();
+        if (h && (await e57Access(h, false)) === "granted") await readE57Folder(h).catch(() => 0);
         if (n) await load();
       } catch {
         // shown as "not read" on the drives line
@@ -114,7 +118,6 @@ export default function DataOverview() {
         done(n > 0, n);
       }
     }, 0);
-    return () => clearTimeout(t);
   }, [folders, load, driveListLoaded]);
 
   async function saveCheck(no: string, site: string, patch: Check) {

@@ -93,7 +93,7 @@ export async function getSignIns(): Promise<SignIns> {
     readJson<CreatorCheck | null>(CREATOR_FILE, null),
     getJobs().catch(() => []),
     readJson<{ readAt?: string | null }>("acc-structure.json", {}),
-    readJson<{ uploads?: Record<string, { state?: string; at?: string }> }>("acc-backup.json", {}),
+    readJson<{ uploads?: Record<string, { state?: string; at?: string }> }>("acc-uploads.json", {}),
   ]);
   const urlOf = (kind: string, fallback: string) => sources.find((s) => s.kind === kind)?.url || fallback;
 

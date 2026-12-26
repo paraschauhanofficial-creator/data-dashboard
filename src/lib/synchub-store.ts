@@ -289,10 +289,12 @@ function tokenExpiry(token: string): number {
   }
 }
 
-export async function authorize(req: Request): Promise<AuthResult> {
+// count: false for the ACC backup, whose many small reports during an upload
+// would otherwise push SyncHub into slow mode (the daily SyncHub-call limit).
+export async function authorize(req: Request, count = true): Promise<AuthResult> {
   const secret = req.headers.get("x-import-secret");
   if (secret && process.env.TIJORI_IMPORT_SECRET && sameSecret(secret, process.env.TIJORI_IMPORT_SECRET)) {
-    countCall("sync");
+    if (count) countCall("sync");
     return { ok: true, via: "extension" };
   }
 
