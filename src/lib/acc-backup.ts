@@ -61,8 +61,9 @@ export async function getRun() {
 // files, not the whole plan).
 export async function getNow() {
   const u = await getUps();
-  const on = Object.entries(u.uploads).filter(([, x]) => x.state === "uploading").sort((a, b) => b[1].at.localeCompare(a[1].at))[0];
-  return on ? { key: on[0], no: on[1].no, note: on[1].note, at: on[1].at } : null;
+  return Object.entries(u.uploads)
+    .filter(([, x]) => x.state === "uploading" && Date.now() - (Date.parse(x.at) || 0) < 20 * 60000)
+    .map(([key, x]) => ({ key, no: x.no, note: x.note, at: x.at }));
 }
 // SyncHub has been through a project you asked for by hand.
 export async function queueDone(no: string) {
@@ -331,12 +332,27 @@ export async function answer(a: Answer, by: string) {
 }
 
 // SyncHub's report on one file (step 2: the uploader).
-export async function reportUpload(r: { key?: unknown; state?: unknown; no?: unknown; target?: unknown; note?: unknown }) {
+// One report can hold several files (they go up together): one write.
+export async function reportUpload(r: { key?: unknown; state?: unknown; no?: unknown; target?: unknown; note?: unknown; items?: unknown }) {
   const s = await getUps();
-  const key = String(r.key || "").slice(0, 900);
-  const state = String(r.state || "");
-  if (!key || !["queued", "uploading", "uploaded", "verified", "failed"].includes(state)) throw new Error("Bad report");
-  s.uploads[key] = { state: state as Upload["state"], no: String(r.no || "").slice(0, 20), target: String(r.target || "").slice(0, 600), at: new Date().toISOString(), note: r.note && state !== "verified" ? String(r.note).slice(0, 300) : undefined, tries: state === "verified" ? undefined : (s.uploads[key]?.tries || 0) + (state === "failed" ? 1 : 0) || undefined };
+  const items = (Array.isArray(r.items) ? r.items.slice(0, 50) : [r]) as { key?: unknown; state?: unknown; note?: unknown }[];
+  for (const x of items) {
+    const key = String(x.key || "").slice(0, 900);
+    const state = String(x.state || "");
+    if (key && state === "stopped") {
+      delete s.uploads[key]; // stopped by you: "To upload" again
+      continue;
+    }
+    if (!key || !["queued", "uploading", "uploaded", "verified", "failed"].includes(state)) throw new Error("Bad report");
+    s.uploads[key] = {
+      state: state as Upload["state"],
+      no: String(r.no || "").slice(0, 20),
+      target: String(r.target || "").slice(0, 600),
+      at: new Date().toISOString(),
+      note: x.note && state !== "verified" ? String(x.note).slice(0, 300) : undefined,
+      tries: state === "verified" ? undefined : (s.uploads[key]?.tries || 0) + (state === "failed" ? 1 : 0) || undefined,
+    };
+  }
   await saveUps(s);
 }
 
@@ -748,9 +764,10 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
   const seen = new Set<string>();
   const uniq = asks.filter((a) => (seen.has(a.id) ? false : (seen.add(a.id), true)));
   // What is going up now (the latest report wins).
-  const uploading = projects
+  const goingUp = projects
     .flatMap((p) => p.groups.flatMap((g) => g.files.filter((f) => f.state === "uploading").map((f) => ({ n: f.n, no: p.no, note: f.note, at: f.at }))))
-    .sort((a, b) => (b.at || "").localeCompare(a.at || ""))[0] || null;
+    .sort((a, b) => (b.at || "").localeCompare(a.at || ""));
+  const uploading = goingUp.length ? { ...goingUp[0], files: goingUp.length } : null;
   return {
     accReadAt: acc.readAt,
     e57ReadAt: e57.readAt,

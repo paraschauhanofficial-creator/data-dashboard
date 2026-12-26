@@ -31,7 +31,7 @@ export async function POST(req: Request) {
       if (b.action === "structure") await saveStructure(b);
       else if (b.action === "queueDone") await queueDone(String(b.no || "").slice(0, 20));
       else if (b.action === "testReport") await reportTest(b as { state?: unknown; note?: unknown });
-      else await reportUpload(b as { key?: unknown; state?: unknown; no?: unknown; target?: unknown; note?: unknown });
+      else await reportUpload(b as { key?: unknown; state?: unknown; no?: unknown; target?: unknown; note?: unknown; items?: unknown });
     } else {
       if (auth.via !== "user") return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
       let by = "Someone";
@@ -47,6 +47,13 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, changed });
       } else if (b.action === "test") await startTest(b as { project?: unknown; path?: unknown; create?: unknown; file?: unknown }, by);
       else await answer(b as unknown as Answer, by);
+      // "Stop now": SyncHub cuts off what is uploading.
+      if (b.action === "run" && !b.on && b.now) {
+        const runs = await readJson<Record<string, string>>("synchub-run.json", {});
+        runs.accStop = new Date().toISOString();
+        await writeJson("synchub-run.json", runs);
+        await wakeSyncHub("acc-stop").catch(() => {});
+      }
       // Start backup / a test upload: SyncHub starts uploading straight away.
       if (b.action === "test" || (b.action === "run" && b.on) || b.action === "readAcc") {
         const runs = await readJson<Record<string, string>>("synchub-run.json", {});
@@ -57,7 +64,7 @@ export async function POST(req: Request) {
     }
     // Open pages reload the plan, except for "still uploading" notes (a page
     // shows those the next time it loads; the final result is announced).
-    const note = (b.action === "upload" || b.action === "testReport") && b.state === "uploading" && !!b.note;
+    const note = (b.action === "upload" || b.action === "testReport") && (Array.isArray(b.items) ? (b.items as { state?: string; note?: string }[]).every((x) => x.state === "uploading" && !!x.note) : b.state === "uploading" && !!b.note);
     if (!note) await announce(["acc-backup"]).catch(() => {});
     return NextResponse.json({ ok: true });
   } catch (e) {

@@ -52,7 +52,7 @@ export const SITE_LABEL: Record<string, string> = { ivion: "IVION", acc: "ACC", 
 
 // A button on the ACC backup page: this computer's SyncHub starts at once,
 // without waiting for its next check-in. null: no SyncHub in this browser.
-export function kickSyncHub(what: "acc" | "accUpload", ms = 2500): Promise<{ ok: boolean; reason?: string } | null> {
+export function kickSyncHub(what: "acc" | "accUpload" | "accStop", ms = 2500): Promise<{ ok: boolean; reason?: string } | null> {
   return new Promise((resolve) => {
     const id = Math.random().toString(36).slice(2);
     const done = (v: { ok: boolean; reason?: string } | null) => {

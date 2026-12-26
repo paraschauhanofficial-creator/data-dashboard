@@ -101,14 +101,15 @@ export default function AccBackup() {
     const t = setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       const r = await authFetch("/api/acc-backup?part=now").catch(() => null);
-      const now = r?.ok ? ((await r.json()) as { now: { key: string; no: string; note?: string; at: string } | null }).now : undefined;
+      const now = r?.ok ? ((await r.json()) as { now: { key: string; no: string; note?: string; at: string }[] }).now : undefined;
       if (now === undefined) return;
-      if (!now) return void load();
+      if (!now.length) return void load();
+      const by = new Map(now.map((x) => [x.key, x]));
       setPlan((p) =>
         p && {
           ...p,
-          projects: p.projects.map((x) => (x.no === now.no ? { ...x, groups: x.groups.map((g) => ({ ...g, files: g.files.map((f) => (f.key === now.key ? { ...f, note: now.note, at: now.at } : f)) })) } : x)),
-          totals: { ...p.totals, uploading: p.totals.uploading && { ...p.totals.uploading, note: now.note, at: now.at } },
+          projects: p.projects.map((x) => (x.no === now[0].no ? { ...x, groups: x.groups.map((g) => ({ ...g, files: g.files.map((f) => (by.has(f.key) ? { ...f, note: by.get(f.key)!.note, at: by.get(f.key)!.at } : f)) })) } : x)),
+          totals: { ...p.totals, uploading: p.totals.uploading && { ...p.totals.uploading, note: now.length > 1 ? undefined : now[0].note, at: now[0].at } },
         }
       );
     }, 120000);
@@ -153,7 +154,10 @@ export default function AccBackup() {
       }
       if (body.action === "readAcc") await kick("acc");
       else if (body.action === "test" || (body.action === "run" && body.on)) await kick("accUpload");
-      else setSay("");
+      else if (body.action === "run" && body.now) {
+        void kickSyncHub("accStop");
+        setSay("Stopping: the files that were uploading go back to \"To upload\".");
+      } else setSay("");
       await load();
     },
     [load, kick]
@@ -235,16 +239,21 @@ export default function AccBackup() {
         <Stat label="Uploaded and checked" value={`${T.onAccFiles} files`} hint={plan.accReadAt ? `ACC read ${when(plan.accReadAt)}` : "ACC not read yet"} />
         <Stat
           label="Uploading now"
-          value={T.uploading ? T.uploading.n : "Nothing"}
-          hint={T.uploading ? `P${T.uploading.no}${T.uploading.note ? ` · ${T.uploading.note}` : ""}` : plan.run.queue.length ? `Next: ${plan.run.queue.map((n) => `P${n}`).join(", ")}` : plan.run.on ? (T.toUploadFiles ? "Goes on within 15 minutes" : "Everything certain is on ACC") : "The backup is off"}
+          value={T.uploading ? (T.uploading.files > 1 ? `${T.uploading.files} files together` : T.uploading.n) : "Nothing"}
+          hint={T.uploading ? `P${T.uploading.no}${T.uploading.note && T.uploading.files === 1 ? ` · ${T.uploading.note}` : ""}` : plan.run.queue.length ? `Next: ${plan.run.queue.map((n) => `P${n}`).join(", ")}` : plan.run.on ? (T.toUploadFiles ? "Goes on within 15 minutes" : "Everything certain is on ACC") : "The backup is off"}
           small
         />
         <div className="flex flex-col justify-center gap-2">
           {plan.run.on || plan.run.queue.length ? (
-            <button type="button" disabled={!!busy} onClick={() => post({ action: "run", on: false })} title="Stops after the file that is uploading now" className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-4 text-sm font-medium">
+            <button type="button" disabled={!!busy} onClick={() => post({ action: "run", on: false })} title="Stops after the files that are uploading now" className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] px-4 text-sm font-medium">
               <Pause size={14} /> Pause backup
             </button>
           ) : null}
+          {T.uploading && (
+            <button type="button" disabled={!!busy} onClick={() => post({ action: "run", on: false, now: true })} title="Cuts off the upload that is running; those files start again from 0% next time" className="inline-flex h-8 items-center justify-center rounded-lg border border-[var(--red)]/50 px-4 text-[12px] font-medium text-[var(--red)]">
+              Stop now
+            </button>
+          )}
           {!plan.run.on && (
             <button
               type="button"

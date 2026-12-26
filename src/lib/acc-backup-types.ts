@@ -79,5 +79,5 @@ export type BackupPlan = {
   readFirst: { name: string; url: string | null }[]; // ACC projects to read now (asked by hand)
   drives: { id: string; label: string; root: string | null; at: string; projects: number }[]; // drive folders read (any computer)
   accTree: { name: string; groups: string[]; folders: { name: string; parent?: string; subs: string[] }[] }[];
-  totals: { toUploadFiles: number; toUploadBytes: number; onAccFiles: number; projectsToUpload: number; uploading: { n: string; no: string; note?: string; at?: string } | null };
+  totals: { toUploadFiles: number; toUploadBytes: number; onAccFiles: number; projectsToUpload: number; uploading: { n: string; no: string; note?: string; at?: string; files: number } | null };
 };
