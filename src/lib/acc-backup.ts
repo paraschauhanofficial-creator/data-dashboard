@@ -39,6 +39,11 @@ const saveStore = (s: Store) => writeJson(FILE, s);
 const norm = (v: string) => (v || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "");
 const clientKey = (c: string) => norm(c.replace(/,?\s*(llc|inc|ltd|llp|pc|pllc|corp(oration)?|co)\.?$/i, ""));
 const numOf = (folder: string) => (folder.match(/^\d{4}\s*BS_\s*(\d{3,4})(?:[.\-](\d{1,3}))?[_\s-]/i) || [])[1] || null;
+// JPMC / Chase bank projects live in OTJ 2025 (Active › Chase Banks, Chase Bank- Close out Survey).
+const JPMC_ACC = "OTJ 2025";
+// JPMC / Chase projects (OTJ's or Gensler's): OTJ 2025 is looked at first.
+const isJpmc = (name: string, client: string) => /\bjpmc\b|chase/i.test(`${name} ${client}`);
+const isOtj = (client: string) => /\botj\b/i.test(client);
 const subNoOf = (folder: string) => (folder.match(/^(\d{3,4}-\d{1,3})[_\s-]/) || [])[1] || null;
 // A sub-project's folder on ACC: by its number ("769-1_FL12- Apopka"), else,
 // for folders still numbered "769-xx_…", by its site code ("NC08") when
@@ -100,7 +105,10 @@ export async function accTargets(): Promise<string[]> {
   const plan = await buildPlan(true);
   const L = plan.learned;
   const out = new Set<string>();
-  for (const p of plan.projects) if (p.accProject) out.add(p.accProject);
+  for (const p of plan.projects) {
+    if (p.accProject) out.add(p.accProject);
+    if (isJpmc(p.name, p.client)) out.add(JPMC_ACC);
+  }
   for (const a of plan.asks) {
     if (a.type === "same") out.add(a.accProject);
     if (a.type === "pick") a.choices.forEach((c) => out.add(c.accProject));
@@ -121,8 +129,8 @@ export async function saveStructure(body: unknown) {
     return o;
   };
   const folder = (f: unknown, depth: number): AccFolder => {
-    const x = f as { name?: unknown; url?: unknown; pc?: unknown; subs?: unknown };
-    return { name: str(x.name, 300), url: str(x.url, 600) || undefined, pc: x.pc ? pc(x.pc) : undefined, subs: depth < 1 && Array.isArray(x.subs) ? x.subs.slice(0, 200).map((s) => folder(s, depth + 1)) : undefined };
+    const x = f as { name?: unknown; url?: unknown; parent?: unknown; pc?: unknown; subs?: unknown };
+    return { name: str(x.name, 300), url: str(x.url, 600) || undefined, parent: str(x.parent, 200) || undefined, pc: x.pc ? pc(x.pc) : undefined, subs: depth < 1 && Array.isArray(x.subs) ? x.subs.slice(0, 200).map((s) => folder(s, depth + 1)) : undefined };
   };
   const now = new Date().toISOString();
   const read: AccProject[] = (b.projects as unknown[]).slice(0, 300).flatMap((p) => {
@@ -458,6 +466,10 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
     let accProject: string | null = null;
     let folder: AccFolder | null = null;
     let folderName: string | null = null;
+    let parent: string | null = null;
+    // JPMC / Chase projects (any client): OTJ 2025 › Active › Chase Banks (or
+    // "Chase Bank- Close out Survey") first; then the usual search everywhere.
+    const jpmc = isJpmc(p.name, p.client);
     let state: PlanProject["state"] = "toUpload";
     let why = "";
     const learnedFolder = L.folders[main];
@@ -474,17 +486,21 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       accProject = learnedFolder.accProject;
       folder = hit?.folder || null;
       folderName = learnedFolder.folder;
+      parent = hit?.folder.parent || null;
       if (!hit) {
         state = "problem";
         why = "The confirmed ACC folder was not found in the last ACC read";
       }
     } else {
-      const found = learnedFolder ? [] : byNo.get(main) || [];
+      const all = learnedFolder ? [] : byNo.get(main) || [];
+      const inJpmc = jpmc ? all.filter((x) => x.accProject.name === JPMC_ACC) : [];
+      const found = inJpmc.length ? inJpmc : all;
       if (found.length === 1) {
         const x = found[0];
         accProject = x.accProject.name;
         folder = x.folder;
         folderName = x.folder.name;
+        parent = x.folder.parent || null;
         // One folder on ACC with this project number ("2611BS_769_…"): that is
         // the project's, even if its name is written differently from Tijori's.
         if (!sameName(nameAfterNo(x.folder.name), p.name)) why = `Found on ACC by its number as "${x.folder.name}"`;
@@ -495,6 +511,13 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       } else if (learnedCreate) {
         accProject = learnedCreate.accProject;
         folderName = learnedCreate.folder;
+      } else if (jpmc && isOtj(p.client) && accNames.includes(JPMC_ACC)) {
+        // Not on ACC anywhere: OTJ's go into OTJ 2025's Chase folders;
+        // others (Gensler's) get the usual question below.
+        accProject = JPMC_ACC;
+        parent = /close\s*-?\s*out/i.test(p.name) ? "Chase Bank- Close out Survey" : "Chase Banks";
+        folderName = newName;
+        why = `New folder in ${JPMC_ACC} › Active › ${parent}`;
       } else {
         // No folder yet: the client's ACC project (learned, or by name).
         const alias = L.clients[clientKey(p.client)]?.acc;
@@ -577,6 +600,7 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       accUrl: (accProject && acc.projects.find((x) => x.name === accProject)?.url) || null,
       folder: folderName,
       folderExists: !!folder,
+      parent,
       state,
       why,
       groups: [...groups.values()].sort((a, b) => (a.sub || "").localeCompare(b.sub || "", undefined, { numeric: true }) || a.kind.localeCompare(b.kind)),

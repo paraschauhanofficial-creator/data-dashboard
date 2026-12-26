@@ -418,7 +418,7 @@ function ProjectRow({ p, open, onToggle, run, busy, post }: { p: PlanProject; op
           <p className="mb-3 flex flex-wrap items-center gap-x-1.5 text-[12px] text-[var(--muted)]">
             {p.accProject ? (
               <>
-                <b className="font-medium text-[var(--text)]">{p.accProject}</b> › Project Files › Active ›{" "}
+                <b className="font-medium text-[var(--text)]">{p.accProject}</b> › Project Files › Active ›{p.parent ? ` ${p.parent} ›` : ""}{" "}
                 <b className="font-medium text-[var(--text)]">{p.folder || "?"}</b>
                 {!p.folderExists && p.folder && <span className="rounded bg-[var(--accent-soft)] px-1.5 text-[10.5px] text-[var(--accent)]">will be created with Incoming, Milestones, WIP, Shared</span>}
                 <span>› Incoming › Point Cloud</span>

@@ -12,7 +12,8 @@ export const BASICS = ["Incoming", "Milestones", "WIP", "Shared"] as const;
 // What SyncHub reads from ACC (names and sizes only).
 export type AccFile = { n: string; s: number };
 export type AccPc = Partial<Record<Kind, AccFile[]>>; // Incoming › Point Cloud › <kind>
-export type AccFolder = { name: string; url?: string; pc?: AccPc; subs?: AccFolder[] };
+// parent: a folder in Active that groups project folders ("Chase Banks").
+export type AccFolder = { name: string; url?: string; parent?: string; pc?: AccPc; subs?: AccFolder[] };
 export type AccProject = { name: string; url?: string; hub?: string; readAt?: string; active: AccFolder[] }; // readAt: when its folders were read
 export type AccStructure = { readAt: string | null; listedAt?: string; projects: AccProject[] };
 
@@ -30,6 +31,7 @@ export type PlanProject = {
   accUrl: string | null; // its Files page on ACC
   folder: string | null; // project folder on ACC, existing or to be created
   folderExists: boolean;
+  parent: string | null; // Active › <parent> › folder (e.g. "Chase Banks")
   state: PlanState;
   why: string;
   groups: PlanGroup[];
