@@ -86,12 +86,14 @@ const TAB_WHY: Record<string, { in: string; out: string; off: string }> = {
 };
 
 export async function getSignIns(): Promise<SignIns> {
-  const [presence, jobs, sources, creator, teamJobs] = await Promise.all([
+  const [presence, jobs, sources, creator, teamJobs, accRead, accStore] = await Promise.all([
     getPresence(),
     readJson<Record<string, Job>>("synchub-jobs.json", {}),
     getSources().catch(() => []),
     readJson<CreatorCheck | null>(CREATOR_FILE, null),
     getJobs().catch(() => []),
+    readJson<{ readAt?: string | null }>("acc-structure.json", {}),
+    readJson<{ uploads?: Record<string, { state?: string; at?: string }> }>("acc-backup.json", {}),
   ]);
   const urlOf = (kind: string, fallback: string) => sources.find((s) => s.kind === kind)?.url || fallback;
 
@@ -110,6 +112,13 @@ export async function getSignIns(): Promise<SignIns> {
   for (const [id, j] of Object.entries(jobs)) {
     for (const [site, e] of Object.entries(jobEvidence(id, j))) if (e) ev[site as SignInRow["id"]].push(e);
   }
+
+  // ACC: what actually reached the dashboard proves the sign-in worked then
+  // (a Chrome without ACC may report a failure; the one with ACC wins by time).
+  const readAt = Date.parse(accRead.readAt || "") || 0;
+  if (readAt) ev.acc.push({ at: readAt, state: "in", why: "ACC read OK" });
+  const lastUp = Math.max(0, ...Object.values(accStore.uploads || {}).filter((u) => u.state === "verified" || u.state === "uploading").map((u) => Date.parse(u.at || "") || 0));
+  if (lastUp) ev.acc.push({ at: lastUp, state: "in", why: "ACC upload OK" });
 
   // The Teams creator profile: its own check, and its last team.
   if (creator && creator.state !== "unknown") {

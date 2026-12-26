@@ -20,7 +20,8 @@ export type AccStructure = { readAt: string | null; listedAt?: string; projects:
 export type FileState = "toUpload" | "uploading" | "onAcc" | "failed" | "waiting";
 // where: the drive folder ("T::2605BS_666_…", root label then folder) or the E57 folder; p: the path inside it.
 export type PlanFile = { key: string; n: string; s: number; src: "T:" | "E57"; where: string; p: string; from: string; state: FileState; note?: string; at?: string };
-export type PlanGroup = { kind: Kind; sub: string | null; subFolder: string | null; exists: boolean; files: PlanFile[] };
+// place: the sub-project key ("769-1", an ACC folder name, or "" for the project) used for a chosen sub-folder.
+export type PlanGroup = { kind: Kind; sub: string | null; place: string; subFolder: string | null; subChosen: boolean; exists: boolean; files: PlanFile[] };
 export type PlanState = "upToDate" | "toUpload" | "uploading" | "confirm" | "noClient" | "accNotRead" | "problem";
 export type PlanProject = {
   no: string;
@@ -50,8 +51,9 @@ export type Ask =
 
 export type Learned = {
   clients: Record<string, { acc: string; by: string; at: string }>; // client (Tijori) → ACC project base name ("SIBS")
-  folders: Record<string, { accProject: string; folder: string; by: string; at: string }>; // project no → ACC project folder (confirmed)
-  create: Record<string, { accProject: string; folder: string; by: string; at: string }>; // project no → create this folder (approved)
+  folders: Record<string, { accProject: string; folder: string; parent?: string; by: string; at: string }>; // project no → ACC project folder (confirmed)
+  create: Record<string, { accProject: string; folder: string; parent?: string; by: string; at: string }>; // project no → create this folder (approved)
+  subFolders: Record<string, { name: string; by: string; at: string }>; // "<no>|<place>" → sub-folder in the project folder ("." = the project folder itself)
   subs: Record<string, { sub: string; by: string; at: string }>; // "<no>|<drive folder>" → sub-project no ("" = main)
   kinds: Record<string, { kind: Kind; by: string; at: string }>; // "<no>|<drive folder>" → Aerial / VLX / …
   e57: Record<string, { no: string; by: string; at: string }>; // E57 file → project no
@@ -69,5 +71,10 @@ export type BackupPlan = {
   asks: Ask[];
   learned: Learned;
   test: TestUpload | null;
+  // What SyncHub read on ACC, for choosing a place by hand: each ACC project's
+  // grouping folders and project folders (with their sub-folders).
+  readFirst: { name: string; url: string | null }[]; // ACC projects to read now (asked by hand)
+  drives: { id: string; label: string; root: string | null; at: string; projects: number }[]; // drive folders read (any computer)
+  accTree: { name: string; groups: string[]; folders: { name: string; parent?: string; subs: string[] }[] }[];
   totals: { toUploadFiles: number; toUploadBytes: number; onAccFiles: number; projectsToUpload: number; uploading: { n: string; no: string; pct?: number } | null };
 };

@@ -1,6 +1,6 @@
 import { readJson, writeJson } from "@/lib/synchub-store";
 import { getTijoriStore } from "@/lib/timetracking";
-import { driveFilesByProject } from "@/lib/data-overview";
+import { driveFilesByProject, driveRootsSummary } from "@/lib/data-overview";
 import {
   KINDS,
   type AccFolder,
@@ -26,13 +26,13 @@ const FILE = "acc-backup.json";
 const STRUCT = "acc-structure.json";
 const E57 = "acc-e57.json";
 
-type Store = { learned: Learned; uploads: Record<string, Upload>; run: { on: boolean; by?: string; at?: string; only?: string }; test?: TestUpload | null };
+type Store = { learned: Learned; uploads: Record<string, Upload>; run: { on: boolean; by?: string; at?: string; only?: string }; test?: TestUpload | null; readFirst?: string[] };
 type E57Store = { readAt: string | null; folder: string | null; files: { p: string; n: string; s: number; m: number }[] };
 
-const emptyLearned = (): Learned => ({ clients: {}, folders: {}, create: {}, subs: {}, kinds: {}, e57: {} });
+const emptyLearned = (): Learned => ({ clients: {}, folders: {}, create: {}, subs: {}, kinds: {}, e57: {}, subFolders: {} });
 async function getStore(): Promise<Store> {
   const s = await readJson<Partial<Store>>(FILE, {});
-  return { learned: { ...emptyLearned(), ...(s.learned || {}) }, uploads: s.uploads || {}, run: s.run || { on: false }, test: s.test || null };
+  return { learned: { ...emptyLearned(), ...(s.learned || {}) }, uploads: s.uploads || {}, run: s.run || { on: false }, test: s.test || null, readFirst: s.readFirst || [] };
 }
 const saveStore = (s: Store) => writeJson(FILE, s);
 
@@ -104,19 +104,23 @@ export async function saveProjectList(body: unknown): Promise<string[]> {
 export async function accTargets(): Promise<string[]> {
   const plan = await buildPlan(true);
   const L = plan.learned;
-  const out = new Set<string>();
+  // Most certain first (the list is capped so a read stays short): where the
+  // projects already are or were chosen, OTJ 2025 for JPMC, the folders to
+  // pick from, then the two newest of each client's ACC projects.
+  const first: string[] = [];
+  const later: string[] = [];
   for (const p of plan.projects) {
-    if (p.accProject) out.add(p.accProject);
-    if (isJpmc(p.name, p.client)) out.add(JPMC_ACC);
+    if (p.accProject) first.push(p.accProject);
+    if (isJpmc(p.name, p.client)) first.push(JPMC_ACC);
   }
+  for (const v of Object.values(L.folders)) if (v.accProject) first.push(v.accProject);
+  for (const v of Object.values(L.create)) first.push(v.accProject);
   for (const a of plan.asks) {
-    if (a.type === "same") out.add(a.accProject);
-    if (a.type === "pick") a.choices.forEach((c) => out.add(c.accProject));
-    if (a.type === "create") a.choices.forEach((c) => out.add(c));
+    if (a.type === "same") first.push(a.accProject);
+    if (a.type === "pick") a.choices.forEach((c) => first.push(c.accProject));
+    if (a.type === "create") later.push(...a.choices.slice(0, 2));
   }
-  for (const v of Object.values(L.folders)) if (v.accProject) out.add(v.accProject);
-  for (const v of Object.values(L.create)) out.add(v.accProject);
-  return [...out].slice(0, 60);
+  return [...new Set([...first, ...later])].slice(0, 100);
 }
 
 export async function saveStructure(body: unknown) {
@@ -146,6 +150,12 @@ export async function saveStructure(body: unknown) {
     for (const p of read) if (!old.projects.some((o) => o.name === p.name)) projects.push(p);
   }
   await writeJson(STRUCT, { readAt: now, listedAt: old.listedAt, projects });
+  // Projects asked for by hand ("Read this ACC project") are done once read.
+  const st = await getStore();
+  if (st.readFirst?.length) {
+    st.readFirst = st.readFirst.filter((n) => !read.some((p) => p.name === n));
+    await saveStore(st);
+  }
 }
 
 export async function saveE57(body: unknown) {
@@ -166,6 +176,9 @@ export type Answer =
   | { action: "sub"; no: string; segment: string; sub: string }
   | { action: "kind"; no: string; segment: string; kind: Kind }
   | { action: "e57"; file: string; no: string }
+  | { action: "place"; no: string; accProject: string; parent?: string; folder: string; create: boolean } // chosen by hand
+  | { action: "subFolder"; no: string; place: string; name: string } // a group's sub-folder, chosen by hand ("" = back to automatic)
+  | { action: "readAcc"; name: string } // read this ACC project's folders now
   | { action: "forget"; what: keyof Learned; key: string } // remove a learned answer
   | { action: "run"; on: boolean; only?: string | null };
 
@@ -195,6 +208,31 @@ export async function answer(a: Answer, by: string) {
     case "kind":
       if (![...KINDS, "E57"].includes(a.kind)) throw new Error("Unknown folder");
       L.kinds[`${t(a.no, 20)}|${t(a.segment)}`] = { kind: a.kind, by, at };
+      break;
+    case "place": {
+      // You chose the place: an ACC project, optionally a grouping folder in
+      // Active ("Chase Banks"), and an existing project folder or a new one.
+      const no = t(a.no, 20);
+      if (!t(a.accProject) || !t(a.folder)) throw new Error("Pick the ACC project and the folder");
+      const v = { accProject: t(a.accProject), folder: t(a.folder), parent: t(a.parent) || undefined, by, at };
+      if (a.create) {
+        L.create[no] = v;
+        delete L.folders[no];
+      } else {
+        L.folders[no] = v;
+        delete L.create[no];
+      }
+      break;
+    }
+    case "subFolder": {
+      const k = `${t(a.no, 20)}|${t(a.place)}`;
+      if (t(a.name)) L.subFolders[k] = { name: t(a.name), by, at };
+      else delete L.subFolders[k];
+      break;
+    }
+    case "readAcc":
+      if (!t(a.name)) throw new Error("Which ACC project?");
+      s.readFirst = [...new Set([...(s.readFirst || []), t(a.name, 200)])].slice(-10);
       break;
     case "e57":
       L.e57[t(a.file)] = { no: t(a.no, 20), by, at };
@@ -482,12 +520,14 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       state = "accNotRead";
       why = "ACC not read yet";
     } else if (learnedFolder?.folder) {
-      const hit = (byNo.get(main) || []).find((x) => x.accProject.name === learnedFolder.accProject && x.folder.name === learnedFolder.folder);
+      // The confirmed folder (found by number, or chosen by hand from what ACC has).
+      const ap = acc.projects.find((x) => x.name === learnedFolder.accProject);
+      const hit = ap ? { accProject: ap, folder: ap.active.find((f) => f.name === learnedFolder.folder && (!learnedFolder.parent || f.parent === learnedFolder.parent)) } : null;
       accProject = learnedFolder.accProject;
       folder = hit?.folder || null;
       folderName = learnedFolder.folder;
-      parent = hit?.folder.parent || null;
-      if (!hit) {
+      parent = hit?.folder?.parent || learnedFolder.parent || null;
+      if (!hit?.folder) {
         state = "problem";
         why = "The confirmed ACC folder was not found in the last ACC read";
       }
@@ -511,6 +551,8 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
       } else if (learnedCreate) {
         accProject = learnedCreate.accProject;
         folderName = learnedCreate.folder;
+        parent = learnedCreate.parent || null;
+        why = "New folder you chose";
       } else if (jpmc && isOtj(p.client) && accNames.includes(JPMC_ACC)) {
         // Not on ACC anywhere: OTJ's go into OTJ 2025's Chase folders;
         // others (Gensler's) get the usual question below.
@@ -553,17 +595,16 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
           asks.push({ id, type: "sub", no: main, segment: f.seg, text: `P${main}: which sub-project is the drive folder "${f.seg}"?`, choices: [{ no: "", name: "The main project" }, ...(subsOf.get(main) || [])] });
       }
       const kind = (f.kind || "VLX") as Kind;
-      const gk = `${f.sub || f.accSub || ""}|${kind}`;
-      const accSubFolder = !f.sub && f.accSub ? folder?.subs?.find((x) => x.name === f.accSub) || null : null;
-      if (!groups.has(gk)) {
-        const subInfo = f.sub ? info.get(f.sub) : null;
-        const found = f.sub ? subFolderOf(folder?.subs, f.sub, subInfo?.name || "") : null;
-        const subFolder = f.sub ? found?.name || `${f.sub}_${subInfo?.name || ""}`.replace(/_$/, "") : f.accSub || null;
-        const accFolder = f.sub ? found : f.accSub ? accSubFolder : folder;
-        groups.set(gk, { kind, sub: f.sub, subFolder, exists: !!accFolder?.pc?.[kind], files: [] });
-      }
+      const place = f.sub || f.accSub || "";
+      const gk = `${place}|${kind}`;
+      // The sub-folder: chosen by hand ("." = the project folder itself), else worked out.
+      const chosen = L.subFolders[`${main}|${place}`]?.name;
+      const subInfo = f.sub ? info.get(f.sub) : null;
+      const found = chosen ? (chosen === "." ? null : folder?.subs?.find((x) => x.name === chosen) || null) : f.sub ? subFolderOf(folder?.subs, f.sub, subInfo?.name || "") : f.accSub ? folder?.subs?.find((x) => x.name === f.accSub) || null : null;
+      const subFolder = chosen ? (chosen === "." ? null : chosen) : f.sub ? found?.name || `${f.sub}_${subInfo?.name || ""}`.replace(/_$/, "") : f.accSub || null;
+      const accFolder = subFolder ? found : folder;
+      if (!groups.has(gk)) groups.set(gk, { kind, sub: f.sub, place, subFolder, subChosen: !!chosen, exists: !!accFolder?.pc?.[kind], files: [] });
       const g = groups.get(gk)!;
-      const accFolder = f.sub ? subFolderOf(folder?.subs, f.sub, info.get(f.sub)?.name || "") : f.accSub ? accSubFolder : folder;
       const onAcc = (accFolder?.pc?.[kind] || []).some((x) => x.n === f.n && sameSize(x.s, f.s));
       const key = fileKey(f.src, f.where, f.p, f.n, f.s);
       const up = store.uploads[key];
@@ -621,6 +662,15 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
     asks: uniq,
     learned: L,
     test: store.test || null,
+    readFirst: (store.readFirst || []).map((n) => ({ name: n, url: acc.projects.find((x) => x.name === n)?.url || null })),
+    drives: await driveRootsSummary(),
+    accTree: acc.projects
+      .filter((ap) => ap.active.length)
+      .map((ap) => ({
+        name: ap.name,
+        groups: [...new Set([...ap.active.filter((f) => !numOf(f.name) && !f.parent).map((f) => f.name), ...ap.active.map((f) => f.parent).filter((x): x is string => !!x)])].sort(),
+        folders: ap.active.filter((f) => numOf(f.name)).map((f) => ({ name: f.name, parent: f.parent, subs: (f.subs || []).map((x) => x.name) })),
+      })),
     totals: {
       toUploadFiles: projects.reduce((a, p) => a + p.counts.toUpload + p.counts.failed, 0),
       toUploadBytes: projects.reduce((a, p) => a + p.counts.bytesToUpload, 0),

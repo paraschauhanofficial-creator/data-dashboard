@@ -62,6 +62,17 @@ export default function DriveFolders() {
     return () => clearTimeout(t);
   }, []);
   const last = lastDriveScan();
+  const [others, setOthers] = useState<{ id: string; label: string; root: string | null; at: string; projects: number }[]>([]);
+  useEffect(() => {
+    let live = true;
+    authFetch("/api/drive-scan")
+      .then((r) => (r?.ok ? r.json() : null))
+      .then((b) => live && b?.drives && setOthers(b.drives))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [busy]);
 
   async function add() {
     setMsg(null);
@@ -140,9 +151,32 @@ export default function DriveFolders() {
             </li>
           ))
         ) : (
-          <li className="px-3 py-3 text-sm text-[var(--faint)]">No drive folder yet. Add T: (\\dataserver\Projects) first.</li>
+          <li className="px-3 py-3 text-sm text-[var(--faint)]">{others.length ? "None in this browser." : "No drive folder yet. Add T: (\\dataserver\Projects) first."}</li>
         )}
       </ul>
+      {/* Drive folders read on another computer (e.g. the office PC): listed here
+          too, so a browser without them (at home) still sees what is read. */}
+      {others.filter((d) => !folders.some((f) => f.label === d.label)).length > 0 && (
+        <div className="mt-3">
+          <p className="mb-1 text-xs text-[var(--muted)]">Read on another computer (it reads them; this browser does not need to)</p>
+          <ul className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+            {others
+              .filter((d) => !folders.some((f) => f.label === d.label))
+              .map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <FolderOpen size={15} className="shrink-0 text-[var(--faint)]" />
+                    <span className="font-medium">{d.label}</span>
+                    {d.root && <span className="truncate text-xs text-[var(--faint)]">{d.root}</span>}
+                  </span>
+                  <span className="text-xs text-[var(--faint)]">
+                    {d.projects} projects · read {new Date(d.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}
+                  </span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder='Name, e.g. "T: Projects" or "Archive 2"' className={`${inputClass} w-64`} aria-label="Folder name" />

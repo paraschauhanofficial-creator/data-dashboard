@@ -296,6 +296,13 @@ export async function dataOverview() {
 
 // Each project's folders and point-cloud files on the project drives, by
 // project number (ACC backup reads them; names, sizes and dates only).
+// The drive folders read so far, on whichever computer (for pages in a browser
+// that cannot read them itself, e.g. at home).
+export async function driveRootsSummary(): Promise<{ id: string; label: string; root: string | null; at: string; projects: number }[]> {
+  const drive = await readJson<DriveStore>(DRIVE_FILE, {});
+  return Object.entries(drive.roots || {}).map(([id, r]) => ({ id, label: r.label, root: r.root || null, at: r.at, projects: Object.keys(r.projects || {}).length }));
+}
+
 export async function driveFilesByProject(): Promise<Map<string, { root: string; folder: string; files: DriveFile[] }[]>> {
   const drive = await readJson<DriveStore>(DRIVE_FILE, {});
   const out = new Map<string, { root: string; folder: string; files: DriveFile[] }[]>();

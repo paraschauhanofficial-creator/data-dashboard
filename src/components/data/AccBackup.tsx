@@ -141,16 +141,22 @@ export default function AccBackup() {
       <div className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_auto]">
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs">
           <p className="text-[12px] text-[var(--muted)]">Sources (read only)</p>
-          {folders.length ? (
-            folders.map((f) => (
-              <p key={f.id} className="mt-1.5 flex items-center gap-2">
-                <span className="h-[7px] w-[7px] rounded-full bg-[var(--green)]" />
-                {f.label} <span className="text-[var(--faint)]">· project drives, RCS</span>
+          {/* Drive folders: as read on whichever computer has them (the office PC); "this browser" when it can read them too. */}
+          {[...new Set([...plan.drives.map((d) => d.label), ...folders.map((f) => f.label)])].map((label) => {
+            const d = plan.drives.find((x) => x.label === label);
+            const here = folders.find((f) => f.label === label);
+            return (
+              <p key={label} className="mt-1.5 flex flex-wrap items-center gap-x-2">
+                <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: d ? "var(--green)" : "var(--amber)" }} />
+                {label}
+                <span className="text-[var(--faint)]">
+                  · project drives{d ? `, read ${when(d.at)} · ${d.projects} projects` : ", not read yet"}
+                  {here ? " · this browser can read it" : " · read on the computer that has it"}
+                </span>
               </p>
-            ))
-          ) : (
-            <p className="mt-1.5 text-[var(--faint)]">No project drive added: add it on the Data page.</p>
-          )}
+            );
+          })}
+          {!plan.drives.length && !folders.length && <p className="mt-1.5 text-[var(--faint)]">No project drive read yet: add T: on the SyncHub page, on the office PC.</p>}
           {e57 ? (
             <p className="mt-1.5 flex flex-wrap items-center gap-2">
               <span className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: e57.access === "granted" ? "var(--green)" : "var(--amber)" }} />
@@ -223,7 +229,7 @@ export default function AccBackup() {
           <p className="text-[13px] font-semibold text-[var(--amber)]">Needs your confirmation ({plan.asks.length}): nothing goes to these places until you answer</p>
           <ul className="mt-1">
             {plan.asks.slice(0, 30).map((a) => (
-              <AskRow key={a.id} a={a} busy={!!busy} post={post} />
+              <AskRow key={a.id} a={a} plan={plan} busy={!!busy} post={post} />
             ))}
           </ul>
           {plan.asks.length > 30 && <p className="pt-2 text-xs text-[var(--faint)]">{plan.asks.length - 30} more after these</p>}
@@ -261,7 +267,7 @@ export default function AccBackup() {
         </div>
         {!list.length && <p className="px-4 py-6 text-sm text-[var(--muted)]">{plan.projects.length ? "No project matches." : "No RCS or E57 files found yet: add the project drives on the Data page and your E57 folder above."}</p>}
         {list.map((p) => (
-          <ProjectRow key={p.no} p={p} open={open === p.no} onToggle={() => setOpen((o) => (o === p.no ? null : p.no))} run={plan.run} busy={!!busy} post={post} />
+          <ProjectRow key={p.no} p={p} plan={plan} open={open === p.no} onToggle={() => setOpen((o) => (o === p.no ? null : p.no))} run={plan.run} busy={!!busy} post={post} />
         ))}
       </div>
 
@@ -283,8 +289,9 @@ function Stat({ label, value, hint, small }: { label: string; value: string; hin
   );
 }
 
-function AskRow({ a, busy, post }: { a: Ask; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
+function AskRow({ a, plan, busy, post }: { a: Ask; plan: BackupPlan; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
   const [v, setV] = useState("");
+  const [choose, setChoose] = useState(false);
   const btn = "rounded-md border px-2.5 py-1 text-xs disabled:opacity-40";
   const ok = `${btn} border-[var(--green)]/60 text-[var(--green)]`;
   const plain = `${btn} border-[var(--border)] text-[var(--muted)] hover:text-[var(--text)]`;
@@ -370,15 +377,31 @@ function AskRow({ a, busy, post }: { a: Ask; busy: boolean; post: (b: Record<str
         </button>
       </>
     );
+  const proj = "no" in a && ["client", "create", "pick", "same"].includes(a.type) ? plan.projects.find((x) => x.no === a.no) || null : null;
   return (
-    <li className="flex flex-col gap-2 border-t border-[var(--amber)]/15 py-2 text-[12.5px] first:border-t-0 md:flex-row md:items-center md:justify-between">
-      <span className="min-w-0">{a.text}</span>
-      <span className="flex shrink-0 flex-wrap items-center gap-1.5">{controls}</span>
+    <li className="border-t border-[var(--amber)]/15 py-2 text-[12.5px] first:border-t-0">
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <span className="min-w-0">{a.text}</span>
+        <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {controls}
+          {proj && (
+            <button type="button" onClick={() => setChoose((x) => !x)} className={plain}>
+              Choose place…
+            </button>
+          )}
+        </span>
+      </div>
+      {proj && choose && (
+        <div className="mt-2">
+          <PlacePicker p={proj} plan={plan} busy={busy} post={post} onDone={() => setChoose(false)} />
+        </div>
+      )}
     </li>
   );
 }
 
-function ProjectRow({ p, open, onToggle, run, busy, post }: { p: PlanProject; open: boolean; onToggle: () => void; run: BackupPlan["run"]; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
+function ProjectRow({ p, plan, open, onToggle, run, busy, post }: { p: PlanProject; plan: BackupPlan; open: boolean; onToggle: () => void; run: BackupPlan["run"]; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
+  const [choose, setChoose] = useState(false);
   const st = STATE[p.state];
   const c = p.counts;
   const part = (n: number) => `${c.files ? (n / c.files) * 100 : 0}%`;
@@ -415,6 +438,17 @@ function ProjectRow({ p, open, onToggle, run, busy, post }: { p: PlanProject; op
       </button>
       {open && (
         <div className="border-b border-[var(--border)] bg-[var(--bg)] px-3.5 py-4 md:pl-12">
+          {UPLOADER && (p.counts.toUpload > 0 || p.counts.failed > 0) && (
+            <div className="mb-3 flex flex-wrap items-center gap-3">
+              {run.on && run.only === p.no ? (
+                <span className="text-[12px] text-[var(--accent)]">Backing up this project only</span>
+              ) : (
+                <button type="button" disabled={busy} onClick={() => post({ action: "run", on: true, only: p.no })} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[12px] font-semibold text-[#06121f] disabled:opacity-40">
+                  Back up only this project ({p.counts.toUpload + p.counts.failed} files)
+                </button>
+              )}
+            </div>
+          )}
           <p className="mb-3 flex flex-wrap items-center gap-x-1.5 text-[12px] text-[var(--muted)]">
             {p.accProject ? (
               <>
@@ -427,15 +461,25 @@ function ProjectRow({ p, open, onToggle, run, busy, post }: { p: PlanProject; op
               <span>{p.why}</span>
             )}
           </p>
+          <div className="mb-3">
+            {choose ? (
+              <PlacePicker p={p} plan={plan} busy={busy} post={post} onDone={() => setChoose(false)} />
+            ) : (
+              <button type="button" onClick={() => setChoose(true)} className="text-[12px] text-[var(--accent)] hover:underline">
+                Choose the place on ACC by hand…
+              </button>
+            )}
+          </div>
           {p.groups.map((g) => (
-            <div key={`${g.sub}|${g.kind}`} className="mb-2.5 overflow-hidden rounded-lg border border-[var(--border)]">
+            <div key={`${g.place}|${g.kind}`} className="mb-2.5 overflow-hidden rounded-lg border border-[var(--border)]">
               <p className="flex flex-wrap items-center justify-between gap-2 bg-[var(--surface)] px-3 py-1.5 text-[12.5px] font-medium">
                 <span>
-                  {g.subFolder && <span className="text-[var(--muted)]">{g.subFolder} › … › </span>}
+                  {g.subFolder && <span className="text-[var(--muted)]">{g.subFolder}{g.subChosen ? " (chosen)" : ""} › … › </span>}
                   {g.kind}
                   {!g.exists && <span className="ml-1.5 rounded bg-[var(--accent-soft)] px-1.5 text-[10.5px] font-normal text-[var(--accent)]">folder will be created</span>}
                 </span>
-                <span className="text-[11px] font-normal text-[var(--faint)]">
+                <span className="flex items-center gap-3 text-[11px] font-normal text-[var(--faint)]">
+                  <SubPicker p={p} g={g} plan={plan} busy={busy} post={post} />
                   {g.files.length} {g.files.length === 1 ? "file" : "files"}
                 </span>
               </p>
@@ -457,17 +501,6 @@ function ProjectRow({ p, open, onToggle, run, busy, post }: { p: PlanProject; op
               ))}
             </div>
           ))}
-          {UPLOADER && (p.counts.toUpload > 0 || p.counts.failed > 0) && (
-            <div className="mb-2.5 flex flex-wrap items-center gap-3">
-              {run.on && run.only === p.no ? (
-                <span className="text-[12px] text-[var(--accent)]">Backing up this project only</span>
-              ) : (
-                <button type="button" disabled={busy} onClick={() => post({ action: "run", on: true, only: p.no })} className="h-8 rounded-lg border border-[var(--accent)]/60 px-3 text-[12px] font-medium text-[var(--accent)] disabled:opacity-40">
-                  Back up only this project ({p.counts.toUpload + p.counts.failed} files)
-                </button>
-              )}
-            </div>
-          )}
           <p className="text-[11.5px] text-[var(--faint)]">
             &quot;Checked on ACC&quot; only when SyncHub finds the file in this exact ACC folder with the same name and size. Nothing on ACC is replaced or deleted.
           </p>
@@ -482,8 +515,9 @@ function Learned({ plan, busy, post }: { plan: BackupPlan; busy: boolean; post: 
   const L = plan.learned;
   const rows: { what: keyof BackupPlan["learned"]; key: string; from: string; to: string; by: string; at: string }[] = [
     ...Object.entries(L.clients).map(([k, v]) => ({ what: "clients" as const, key: k, from: `Client "${k}"`, to: `ACC project "${v.acc}"`, by: v.by, at: v.at })),
-    ...Object.entries(L.folders).map(([k, v]) => ({ what: "folders" as const, key: k, from: `P${k}`, to: v.folder ? `${v.accProject} › ${v.folder}` : "Not the folder found by number", by: v.by, at: v.at })),
-    ...Object.entries(L.create).map(([k, v]) => ({ what: "create" as const, key: k, from: `P${k}`, to: `Create ${v.accProject} › ${v.folder}`, by: v.by, at: v.at })),
+    ...Object.entries(L.folders).map(([k, v]) => ({ what: "folders" as const, key: k, from: `P${k}`, to: v.folder ? `${v.accProject} › ${v.parent ? `${v.parent} › ` : ""}${v.folder}` : "Not the folder found by number", by: v.by, at: v.at })),
+    ...Object.entries(L.create).map(([k, v]) => ({ what: "create" as const, key: k, from: `P${k}`, to: `Create ${v.accProject} › ${v.parent ? `${v.parent} › ` : ""}${v.folder}`, by: v.by, at: v.at })),
+    ...Object.entries(L.subFolders || {}).map(([k, v]) => ({ what: "subFolders" as const, key: k, from: `P${k.split("|")[0]} ${k.split("|")[1] || "files"}`, to: v.name === "." ? "The project folder itself" : `Sub-folder "${v.name}"`, by: v.by, at: v.at })),
     ...Object.entries(L.subs).map(([k, v]) => ({ what: "subs" as const, key: k, from: `P${k.split("|")[0]} drive folder "${k.split("|")[1]}"`, to: v.sub ? `P${v.sub}` : "Main project", by: v.by, at: v.at })),
     ...Object.entries(L.kinds).map(([k, v]) => ({ what: "kinds" as const, key: k, from: `P${k.split("|")[0]} drive folder "${k.split("|")[1]}"`, to: v.kind, by: v.by, at: v.at })),
     ...Object.entries(L.e57).map(([k, v]) => ({ what: "e57" as const, key: k, from: `E57 "${k.split("/").pop()}"`, to: `P${v.no}`, by: v.by, at: v.at })),
@@ -572,5 +606,138 @@ function TestUpload({ plan, busy, post }: { plan: BackupPlan; busy: boolean; pos
         </div>
       </div>
     </div>
+  );
+}
+
+// Choose the place by hand: ACC project › (grouping folder, e.g. "Chase
+// Banks") › an existing project folder, or a new one you name. Remembered.
+function PlacePicker({ p, plan, busy, post, onDone }: { p: PlanProject; plan: BackupPlan; busy: boolean; post: (b: Record<string, unknown>) => Promise<void>; onDone: () => void }) {
+  const names = useMemo(() => {
+    const set = new Set(plan.accTree.map((t) => t.name));
+    for (const a of plan.asks) if (a.type === "client" || a.type === "create") a.choices.forEach((c) => set.add(c));
+    if (p.accProject) set.add(p.accProject);
+    return [...set].sort();
+  }, [plan, p.accProject]);
+  const [proj, setProj] = useState(p.accProject || "");
+  const tree = plan.accTree.find((t) => t.name === proj);
+  const [group, setGroup] = useState(p.parent || "");
+  const folders = (tree?.folders || []).filter((f) => (f.parent || "") === group);
+  const [folder, setFolder] = useState(p.folderExists && p.folder ? p.folder : "__new");
+  const [name, setName] = useState(p.folder || `${p.no}_${p.name}`);
+  const isNew = folder === "__new" || !folders.some((f) => f.name === folder);
+  const sel = `${inputClass} h-8 text-xs`;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-[12px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <select value={proj} onChange={(e) => { setProj(e.target.value); setGroup(""); setFolder("__new"); }} className={sel} style={{ width: "auto", maxWidth: "16rem" }} aria-label="ACC project">
+          <option value="">ACC project…</option>
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+        <span className="text-[var(--faint)]">› Project Files › Active ›</span>
+        <select value={group} onChange={(e) => { setGroup(e.target.value); setFolder("__new"); }} className={sel} style={{ width: "auto", maxWidth: "14rem" }} aria-label="Grouping folder">
+          <option value="">(directly in Active)</option>
+          {(tree?.groups || []).map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+        <span className="text-[var(--faint)]">›</span>
+        <select value={isNew ? "__new" : folder} onChange={(e) => setFolder(e.target.value)} className={sel} style={{ width: "auto", maxWidth: "18rem" }} aria-label="Project folder">
+          <option value="__new">New folder…</option>
+          {folders.map((f) => (
+            <option key={f.name} value={f.name}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+        {isNew && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="New folder name" className={sel} style={{ width: "18rem" }} aria-label="New folder name" />}
+      </div>
+      {proj && (
+        <p className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--faint)]">
+          {plan.readFirst.some((r) => r.name === proj) ? (
+            <span className="text-[var(--accent)]">SyncHub is reading {proj}&apos;s folders: they show here in a minute or two.</span>
+          ) : (
+            <>
+              {tree ? `${tree.folders.length} project folders read in ${proj}.` : `SyncHub has not read ${proj}'s folders yet.`}
+              <button type="button" disabled={busy} onClick={() => post({ action: "readAcc", name: proj })} className="text-[var(--accent)] hover:underline">
+                Read {proj} now
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || !proj || (isNew ? !name.trim() : !folder)}
+          onClick={async () => {
+            await post({ action: "place", no: p.no, accProject: proj, parent: group || undefined, folder: isNew ? name.trim() : folder, create: isNew });
+            onDone();
+          }}
+          className="rounded-md border border-[var(--green)]/60 px-2.5 py-1 text-xs text-[var(--green)] disabled:opacity-40"
+        >
+          ✓ Use this place{isNew ? " (new folder, with Incoming, Milestones, WIP, Shared)" : ""}
+        </button>
+        <button type="button" onClick={onDone} className="text-xs text-[var(--muted)] hover:text-[var(--text)]">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// A group's sub-folder inside the project folder: an existing one, the
+// project folder itself, or a new one you name. Remembered.
+function SubPicker({ p, g, plan, busy, post }: { p: PlanProject; g: PlanProject["groups"][number]; plan: BackupPlan; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const subs = plan.accTree.find((t) => t.name === p.accProject)?.folders.find((f) => f.name === p.folder)?.subs || [];
+  const [v, setV] = useState(g.subFolder || ".");
+  const [name, setName] = useState("");
+  if (!p.folder) return null;
+  if (!open)
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-[var(--accent)] hover:underline">
+        Sub-folder…
+      </button>
+    );
+  const sel = `${inputClass} h-7 text-[11.5px]`;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <select value={v} onChange={(e) => setV(e.target.value)} className={sel} style={{ width: "auto", maxWidth: "15rem" }} aria-label="Sub-folder">
+        <option value=".">The project folder itself</option>
+        {subs.map((x) => (
+          <option key={x} value={x}>
+            {x}
+          </option>
+        ))}
+        {g.subFolder && !subs.includes(g.subFolder) && <option value={g.subFolder}>{g.subFolder} (new)</option>}
+        <option value="__new">New sub-folder…</option>
+      </select>
+      {v === "__new" && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Sub-folder name" className={sel} style={{ width: "12rem" }} />}
+      <button
+        type="button"
+        disabled={busy || (v === "__new" && !name.trim())}
+        onClick={async () => {
+          await post({ action: "subFolder", no: p.no, place: g.place, name: v === "__new" ? name.trim() : v });
+          setOpen(false);
+        }}
+        className="rounded border border-[var(--green)]/60 px-2 py-0.5 text-[var(--green)] disabled:opacity-40"
+      >
+        ✓
+      </button>
+      {g.subChosen && (
+        <button type="button" disabled={busy} onClick={() => post({ action: "subFolder", no: p.no, place: g.place, name: "" }).then(() => setOpen(false))} className="text-[var(--muted)] hover:text-[var(--text)]">
+          Automatic
+        </button>
+      )}
+      <button type="button" onClick={() => setOpen(false)} className="text-[var(--muted)] hover:text-[var(--text)]">
+        ✕
+      </button>
+    </span>
   );
 }

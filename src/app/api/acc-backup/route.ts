@@ -41,11 +41,11 @@ export async function POST(req: Request) {
       else if (b.action === "test") await startTest(b as { project?: unknown; path?: unknown; create?: unknown; file?: unknown }, by);
       else await answer(b as unknown as Answer, by);
       // Start backup / a test upload: SyncHub starts uploading straight away.
-      if (b.action === "test" || (b.action === "run" && b.on)) {
+      if (b.action === "test" || (b.action === "run" && b.on) || b.action === "readAcc") {
         const runs = await readJson<Record<string, string>>("synchub-run.json", {});
-        runs.accUpload = new Date().toISOString();
+        runs[b.action === "readAcc" ? "acc" : "accUpload"] = new Date().toISOString();
         await writeJson("synchub-run.json", runs);
-        await wakeSyncHub("acc-upload").catch(() => {});
+        await wakeSyncHub(b.action === "readAcc" ? "acc-read" : "acc-upload").catch(() => {});
       }
     }
     await announce(["acc-backup"]).catch(() => {});
