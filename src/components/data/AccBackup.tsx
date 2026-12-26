@@ -205,7 +205,7 @@ export default function AccBackup() {
               <Play size={14} /> Start backup
             </button>
           )}
-          {plan.run.on && plan.run.by && <p className="text-center text-[11px] text-[var(--faint)]">Started by {plan.run.by}</p>}
+          {plan.run.on && plan.run.by && <p className="text-center text-[11px] text-[var(--faint)]">{plan.run.only ? `P${plan.run.only} only · ` : ""}Started by {plan.run.by}</p>}
 
         </div>
       </div>
@@ -261,7 +261,7 @@ export default function AccBackup() {
         </div>
         {!list.length && <p className="px-4 py-6 text-sm text-[var(--muted)]">{plan.projects.length ? "No project matches." : "No RCS or E57 files found yet: add the project drives on the Data page and your E57 folder above."}</p>}
         {list.map((p) => (
-          <ProjectRow key={p.no} p={p} open={open === p.no} onToggle={() => setOpen((o) => (o === p.no ? null : p.no))} />
+          <ProjectRow key={p.no} p={p} open={open === p.no} onToggle={() => setOpen((o) => (o === p.no ? null : p.no))} run={plan.run} busy={!!busy} post={post} />
         ))}
       </div>
 
@@ -378,7 +378,7 @@ function AskRow({ a, busy, post }: { a: Ask; busy: boolean; post: (b: Record<str
   );
 }
 
-function ProjectRow({ p, open, onToggle }: { p: PlanProject; open: boolean; onToggle: () => void }) {
+function ProjectRow({ p, open, onToggle, run, busy, post }: { p: PlanProject; open: boolean; onToggle: () => void; run: BackupPlan["run"]; busy: boolean; post: (b: Record<string, unknown>) => Promise<void> }) {
   const st = STATE[p.state];
   const c = p.counts;
   const part = (n: number) => `${c.files ? (n / c.files) * 100 : 0}%`;
@@ -457,6 +457,17 @@ function ProjectRow({ p, open, onToggle }: { p: PlanProject; open: boolean; onTo
               ))}
             </div>
           ))}
+          {UPLOADER && (p.counts.toUpload > 0 || p.counts.failed > 0) && (
+            <div className="mb-2.5 flex flex-wrap items-center gap-3">
+              {run.on && run.only === p.no ? (
+                <span className="text-[12px] text-[var(--accent)]">Backing up this project only</span>
+              ) : (
+                <button type="button" disabled={busy} onClick={() => post({ action: "run", on: true, only: p.no })} className="h-8 rounded-lg border border-[var(--accent)]/60 px-3 text-[12px] font-medium text-[var(--accent)] disabled:opacity-40">
+                  Back up only this project ({p.counts.toUpload + p.counts.failed} files)
+                </button>
+              )}
+            </div>
+          )}
           <p className="text-[11.5px] text-[var(--faint)]">
             &quot;Checked on ACC&quot; only when SyncHub finds the file in this exact ACC folder with the same name and size. Nothing on ACC is replaced or deleted.
           </p>

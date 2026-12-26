@@ -26,7 +26,7 @@ const FILE = "acc-backup.json";
 const STRUCT = "acc-structure.json";
 const E57 = "acc-e57.json";
 
-type Store = { learned: Learned; uploads: Record<string, Upload>; run: { on: boolean; by?: string; at?: string }; test?: TestUpload | null };
+type Store = { learned: Learned; uploads: Record<string, Upload>; run: { on: boolean; by?: string; at?: string; only?: string }; test?: TestUpload | null };
 type E57Store = { readAt: string | null; folder: string | null; files: { p: string; n: string; s: number; m: number }[] };
 
 const emptyLearned = (): Learned => ({ clients: {}, folders: {}, create: {}, subs: {}, kinds: {}, e57: {} });
@@ -159,7 +159,7 @@ export type Answer =
   | { action: "kind"; no: string; segment: string; kind: Kind }
   | { action: "e57"; file: string; no: string }
   | { action: "forget"; what: keyof Learned; key: string } // remove a learned answer
-  | { action: "run"; on: boolean };
+  | { action: "run"; on: boolean; only?: string | null };
 
 export async function answer(a: Answer, by: string) {
   const s = await getStore();
@@ -195,7 +195,8 @@ export async function answer(a: Answer, by: string) {
       if (L[a.what]) delete (L[a.what] as Record<string, unknown>)[a.key];
       break;
     case "run":
-      s.run = { on: !!a.on, by, at };
+      // only: one project's files (a first run you watch), else everything.
+      s.run = { on: !!a.on, by, at, only: a.on && a.only ? String(a.only).replace(/[^\d-]/g, "").slice(0, 8) || undefined : undefined };
       break;
     default:
       throw new Error("Unknown answer");
@@ -278,10 +279,59 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
     if (!hits.length && /[A-Z]$/.test(code)) hits = pick(code.slice(0, -1));
     return hits.length === 1 ? hits[0] : null;
   };
+  // Sub-project folders on ACC without a number yet, by site code.
+  const codeFolders = new Map<string, { main: string; name: string }[]>();
+  for (const ap of acc.projects) for (const f of ap.active) {
+    const main = numOf(f.name);
+    if (!main) continue;
+    for (const sf of f.subs || []) {
+      const c = siteCodeOf(sf.name.toUpperCase());
+      if (c && !subNoOf(sf.name)) codeFolders.set(c, [...(codeFolders.get(c) || []), { main, name: sf.name }]);
+    }
+  }
+  // Mains that use site codes at all (the portfolios, e.g. 769).
+  const codeMains = new Set([...[...codeSubs.values()].flatMap((v) => [...v].map(mainOf)), ...[...codeFolders.values()].flat().map((x) => x.main)]);
+  // Words of the active projects' names and clients ("salk" → P801).
+  const STOP = new Set("vlx mlx rtc revo aerial e57 rcs ext int inter interior exterior roof partial stairs stair lab labs office offices officd floor flr level scan scans bldg building north south east west side eastside westside part full the and data point cloud clouds misc test room main annex garage basement mech site area plus suite street ave road drive project".split(" "));
+  const wordsOf = (t: string) => t.toLowerCase().replace(/([a-z])(\d)|(\d)([a-z])/g, "$1$3 $2$4").split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !/^\d+$/.test(w) && !STOP.has(w));
+  const projectWords = new Map<string, Set<string>>();
+  for (const p of info.values()) {
+    if (p.no.includes("-") || /deliver|complete|archiv|cancel/i.test(p.status)) continue;
+    for (const w of new Set(wordsOf(`${p.name} ${p.client}`))) projectWords.set(w, new Set([...(projectWords.get(w) || []), p.no]));
+  }
+  // Where a file without a project number belongs, when it is certain:
+  //  "p76940" → 769-40; a site code of one sub-project (or of one unnumbered
+  //  ACC sub-project folder); a site code when only one portfolio uses codes;
+  //  a word only one active project has in its name or client ("salk").
+  const placeOf = (text: string, within?: string): { no: string; accSub?: string } | null => {
+    const pm = text.match(/(?:^|[^a-z0-9])p(\d{3})(\d{1,2})?(?![0-9])/i);
+    if (pm && !within) {
+      if (pm[2] && info.has(`${pm[1]}-${pm[2]}`)) return { no: `${pm[1]}-${pm[2]}` };
+      if (info.has(pm[1])) return { no: pm[1] };
+    }
+    const code = siteCodeOf(text.toUpperCase().replace(/_/g, " "));
+    if (code) {
+      const sub = subByCode(code, within);
+      if (sub) return { no: sub };
+      const fs = (codeFolders.get(code) || codeFolders.get(code.replace(/[A-Z]$/, "")) || []).filter((x) => !within || x.main === within);
+      if (fs.length === 1) return { no: fs[0].main, accSub: fs[0].name };
+      if (!within && codeMains.size === 1) return { no: [...codeMains][0] };
+    }
+    if (!within) {
+      const hits = wordsOf(text).map((w) => projectWords.get(w)).filter((x): x is Set<string> => !!x && x.size === 1);
+      const nos = new Set(hits.map((h) => [...h][0]));
+      if (nos.size === 1) return { no: [...nos][0] };
+    }
+    return null;
+  };
 
   // Files per main project: RCS from the drives, E57 from the E57 folder.
-  type F = { src: "T:" | "E57"; where: string; p: string; n: string; s: number; kind: Kind | null; sub: string | null; seg: string; from: string };
+  // accSub: a sub-project folder that is on ACC but not numbered yet ("769-xx_NC08- Wilmington NC").
+  type F = { src: "T:" | "E57"; where: string; p: string; n: string; s: number; kind: Kind | null; sub: string | null; accSub?: string | null; seg: string; from: string };
   const files = new Map<string, F[]>();
+  type At = { main: string; sub: string | null; accSub: string | null; seg: string };
+  const rcsByStem = new Map<string, At>();
+  const rcsByCode = new Map<string, At[]>();
   const add = (main: string, f: F) => files.set(main, [...(files.get(main) || []), f]);
   for (const [k, parts] of drive) {
     const no = k.replace(/-/g, "-");
@@ -308,7 +358,11 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
         const subs = subsOf.get(main) || [];
         let subSeg = "";
         if (!sub && subs.length) {
-          const site = segs.find((sg) => !kindOfSegment(sg)) || "";
+          // The site folder: the one nearest the file with a site code
+          // ("Edge Inference Portfolio › FL08-Tallahassee › Aerial" → FL08-Tallahassee),
+          // else the nearest folder that is not a scanner folder.
+          const plain = segs.filter((sg) => !kindOfSegment(sg));
+          const site = [...plain].reverse().find((sg) => siteCodeOf(sg.toUpperCase())) || plain[plain.length - 1] || "";
           subSeg = site;
           if (site) {
             const code = siteCodeOf(site.toUpperCase());
@@ -321,7 +375,19 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
           const learned = L.subs[`${main}|${site}`];
           if (!sub && learned) sub = learned.sub || null;
         }
-        add(main, { src: "T:", where: `${part.root}:${part.folder}`, p: f.p, n: f.n, s: f.s, kind, sub, seg: subSeg || seg, from: `${part.root} › ${part.folder}${f.p === "_" || f.p.startsWith("_/") ? f.p.slice(1).replace(/\//g, " › ") : ` › 05-Incoming › PC Data${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}`}` });
+        // An unnumbered sub-project folder on ACC with the file's site code.
+        let accSub: string | null = null;
+        if (!sub && (subsOf.get(main) || []).length) accSub = placeOf(`${f.p} ${f.n}`, main)?.accSub || null;
+        // A site folder with a site code in a portfolio (769), not on ACC yet and
+        // not numbered in Tijori: its own ACC folder, named the way the
+        // unnumbered ones are ("769-xx_FL08-Tallahassee"), created with the basics.
+        if (!sub && !accSub && subSeg && codeMains.has(main) && siteCodeOf(subSeg.toUpperCase()) && !L.subs[`${main}|${subSeg}`]) accSub = `${main}-xx_${subSeg}`;
+        // For the E57 files: where this scan's RCS is (same name, or same site code).
+        const at = { main, sub, accSub, seg: subSeg || seg };
+        rcsByStem.set(f.n.replace(/\.rcs$/i, "").toLowerCase(), at);
+        const rc = siteCodeOf(`${f.p} ${f.n}`.toUpperCase().replace(/_/g, " "));
+        if (rc) rcsByCode.set(rc, [...(rcsByCode.get(rc) || []), at]);
+        add(main, { src: "T:", where: `${part.root}:${part.folder}`, p: f.p, n: f.n, s: f.s, kind, sub, accSub, seg: subSeg || seg, from: `${part.root} › ${part.folder}${f.p === "_" || f.p.startsWith("_/") ? f.p.slice(1).replace(/\//g, " › ") : ` › 05-Incoming › PC Data${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}`}` });
       }
     }
   }
@@ -340,14 +406,42 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
     }
     // No project number: the site code in its name ("VLX_FL08_BldgD_….e57"),
     // when exactly one sub-project has it (FL35a → FL35 if no FL35a).
+    let accSub: string | null = null;
+    let seg = "";
+    // The same scan's RCS on the drives ("…_ap.e57" ↔ "…_ap.rcs"), or the RCS
+    // files with the same site code: the E57 goes where they go.
     if (!no) {
-      no = subByCode(siteCodeOf(`${f.p} ${f.n}`.toUpperCase().replace(/_/g, " ")));
+      const code = siteCodeOf(`${f.p} ${f.n}`.toUpperCase().replace(/_/g, " "));
+      let at: At | null = rcsByStem.get(f.n.replace(/\.e57$/i, "").toLowerCase()) || null;
+      if (!at && code) {
+        const list = rcsByCode.get(code) || rcsByCode.get(code.replace(/[A-Z]$/, "")) || [];
+        const places = new Map(list.map((x) => [`${x.main}|${x.sub || x.accSub || x.seg}`, x]));
+        if (places.size === 1) at = [...places.values()][0];
+      }
+      if (at) {
+        no = at.sub || at.main;
+        accSub = at.accSub;
+        seg = at.sub || at.accSub ? "" : at.seg;
+        // An answer you gave for that RCS folder counts for its E57 too.
+        const learned = seg ? L.subs[`${at.main}|${seg}`] : null;
+        if (learned?.sub) {
+          no = learned.sub;
+          seg = "";
+        }
+      }
+    }
+    if (!no) {
+      const pl = placeOf(`${f.p} ${f.n}`);
+      if (pl) {
+        no = pl.no;
+        accSub = pl.accSub || null;
+      }
     }
     if (!no) {
       asks.push({ id: `e57|${fk}`, type: "e57", file: fk, text: `Which project is the E57 "${f.n}" for?` });
       continue;
     }
-    add(mainOf(no), { src: "E57", where: e57.folder || "E57", p: f.p, n: f.n, s: f.s, kind: "E57", sub: no.includes("-") ? no : null, seg: "", from: `${e57.folder || "E57 folder"}${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}` });
+    add(mainOf(no), { src: "E57", where: e57.folder || "E57", p: f.p, n: f.n, s: f.s, kind: "E57", sub: no.includes("-") ? no : null, accSub, seg, from: `${e57.folder || "E57 folder"}${f.p ? ` › ${f.p.replace(/\//g, " › ")}` : ""}` });
   }
 
   // ACC: every project folder by its number, across all client projects.
@@ -429,23 +523,24 @@ export async function buildPlan(forTargets = false): Promise<BackupPlan> {
         const id = `kind|${main}|${f.seg}`;
         if (!asks.some((a) => a.id === id)) asks.push({ id, type: "kind", no: main, segment: f.seg, text: `P${main}: which Point Cloud folder for the drive folder "${f.seg || "(project folder)"}" (${f.n})?` });
       }
-      const subPending = f.src === "T:" && !f.sub && (subsOf.get(main) || []).length > 0 && !L.subs[`${main}|${f.seg}`] && !!f.seg;
+      const subPending = (f.src === "T:" || !!f.seg) && !f.sub && !f.accSub && (subsOf.get(main) || []).length > 0 && !L.subs[`${main}|${f.seg}`] && !!f.seg;
       if (subPending) {
         const id = `sub|${main}|${f.seg}`;
         if (!asks.some((a) => a.id === id))
           asks.push({ id, type: "sub", no: main, segment: f.seg, text: `P${main}: which sub-project is the drive folder "${f.seg}"?`, choices: [{ no: "", name: "The main project" }, ...(subsOf.get(main) || [])] });
       }
       const kind = (f.kind || "VLX") as Kind;
-      const gk = `${f.sub || ""}|${kind}`;
+      const gk = `${f.sub || f.accSub || ""}|${kind}`;
+      const accSubFolder = !f.sub && f.accSub ? folder?.subs?.find((x) => x.name === f.accSub) || null : null;
       if (!groups.has(gk)) {
         const subInfo = f.sub ? info.get(f.sub) : null;
         const found = f.sub ? subFolderOf(folder?.subs, f.sub, subInfo?.name || "") : null;
-        const subFolder = f.sub ? found?.name || `${f.sub}_${subInfo?.name || ""}`.replace(/_$/, "") : null;
-        const accFolder = f.sub ? found : folder;
+        const subFolder = f.sub ? found?.name || `${f.sub}_${subInfo?.name || ""}`.replace(/_$/, "") : f.accSub || null;
+        const accFolder = f.sub ? found : f.accSub ? accSubFolder : folder;
         groups.set(gk, { kind, sub: f.sub, subFolder, exists: !!accFolder?.pc?.[kind], files: [] });
       }
       const g = groups.get(gk)!;
-      const accFolder = f.sub ? subFolderOf(folder?.subs, f.sub, info.get(f.sub)?.name || "") : folder;
+      const accFolder = f.sub ? subFolderOf(folder?.subs, f.sub, info.get(f.sub)?.name || "") : f.accSub ? accSubFolder : folder;
       const onAcc = (accFolder?.pc?.[kind] || []).some((x) => x.n === f.n && sameSize(x.s, f.s));
       const key = fileKey(f.src, f.where, f.p, f.n, f.s);
       const up = store.uploads[key];

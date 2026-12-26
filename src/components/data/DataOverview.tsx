@@ -59,7 +59,7 @@ export default function DataOverview() {
   const [open2, setOpen2] = useState<string | null>(() => (project.includes("-") ? project : null)); // a sub-project opened inside its main project
   const [scanning, setScanning] = useState<string | null>(null);
   const { store: manual, post } = useManual();
-  const { folders } = useDriveFolders();
+  const { folders, loaded: driveListLoaded } = useDriveFolders();
   const tried = useRef(false);
 
   const load = useCallback(async () => {
@@ -84,15 +84,16 @@ export default function DataOverview() {
   // or its 10:00 / 17:00 run): read now, then tell SyncHub it is done.
   useEffect(() => {
     const forced = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("readDrives") === "1";
-    const done = (ok: boolean, n: number) => {
-      if (forced) window.postMessage({ source: "bimstream-dashboard", type: "drive-scan-done", ok, n }, window.location.origin);
+    const done = (ok: boolean, n: number, noAccess = false) => {
+      if (forced) window.postMessage({ source: "bimstream-dashboard", type: "drive-scan-done", ok, n, noAccess }, window.location.origin);
     };
     if (tried.current) return;
     if (!folders.some((f) => f.access === "granted")) {
-      // The folder list loads first; with none readable SyncHub is told so.
-      if (forced && folders.length) {
+      // The folder list loads first; with none added or readable in this
+      // browser SyncHub is told so (and leaves it to the browser that can).
+      if (forced && driveListLoaded) {
         tried.current = true;
-        done(false, 0);
+        done(false, 0, true);
       }
       return;
     }
@@ -114,7 +115,7 @@ export default function DataOverview() {
       }
     }, 0);
     return () => clearTimeout(t);
-  }, [folders, load]);
+  }, [folders, load, driveListLoaded]);
 
   async function saveCheck(no: string, site: string, patch: Check) {
     setData((d) =>

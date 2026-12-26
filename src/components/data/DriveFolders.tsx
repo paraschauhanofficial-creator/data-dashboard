@@ -37,15 +37,17 @@ export async function scanAllDrives(onStep?: (text: string) => void): Promise<nu
 
 export function useDriveFolders() {
   const [folders, setFolders] = useState<(DriveFolder & { access: Access })[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const reload = useCallback(async () => {
     const list = await savedFolders();
     setFolders(await Promise.all(list.map(async (f) => ({ ...f, access: await folderAccess(f.handle, false) }))));
+    setLoaded(true);
   }, []);
   useEffect(() => {
     const t = setTimeout(() => void reload(), 0);
     return () => clearTimeout(t);
   }, [reload]);
-  return { folders, reload };
+  return { folders, reload, loaded };
 }
 
 // SyncHub page: the project drives this browser reads (T:, archive servers).

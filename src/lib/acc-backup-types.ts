@@ -62,7 +62,7 @@ export type BackupPlan = {
   accReadAt: string | null;
   e57ReadAt: string | null;
   e57Folder: string | null;
-  run: { on: boolean; by?: string; at?: string };
+  run: { on: boolean; by?: string; at?: string; only?: string }; // only: one project
   projects: PlanProject[];
   asks: Ask[];
   learned: Learned;
