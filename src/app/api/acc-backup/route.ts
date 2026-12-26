@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authorize, adminSupabase, readJson, writeJson } from "@/lib/synchub-store";
 import { wakeSyncHub } from "@/lib/synchub-wake";
-import { answer, buildPlan, getRun, queueDone, reportTest, reportUpload, saveE57, saveProjectList, saveStructure, startTest, type Answer } from "@/lib/acc-backup";
+import { answer, buildPlan, getNow, getRun, queueDone, reportTest, reportUpload, saveE57, saveProjectList, saveStructure, startTest, type Answer } from "@/lib/acc-backup";
 import { announce } from "@/lib/snapshots";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +13,7 @@ export async function GET(req: Request) {
   const auth = await authorize(req, false); // not counted as SyncHub calls (see authorize)
   if (!auth.ok) return NextResponse.json({ error: "Unauthorized" }, { status: auth.status ?? 401 });
   if (new URL(req.url).searchParams.get("part") === "run") return NextResponse.json(await getRun());
+  if (new URL(req.url).searchParams.get("part") === "now") return NextResponse.json({ now: await getNow() });
   return NextResponse.json(await buildPlan());
 }
 
@@ -39,8 +40,12 @@ export async function POST(req: Request) {
         by = (data?.full_name || data?.email || by).slice(0, 60);
       }
       // "e57" with a file list: the E57 folder was read; with one file: your answer.
-      if (b.action === "e57" && Array.isArray(b.files)) await saveE57(b);
-      else if (b.action === "test") await startTest(b as { project?: unknown; path?: unknown; create?: unknown; file?: unknown }, by);
+      if (b.action === "e57" && Array.isArray(b.files)) {
+        // Nothing new in the folder: open pages need not load the plan again.
+        const changed = await saveE57(b);
+        if (changed) await announce(["acc-backup"]).catch(() => {});
+        return NextResponse.json({ ok: true, changed });
+      } else if (b.action === "test") await startTest(b as { project?: unknown; path?: unknown; create?: unknown; file?: unknown }, by);
       else await answer(b as unknown as Answer, by);
       // Start backup / a test upload: SyncHub starts uploading straight away.
       if (b.action === "test" || (b.action === "run" && b.on) || b.action === "readAcc") {

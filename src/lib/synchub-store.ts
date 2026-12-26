@@ -294,7 +294,7 @@ function tokenExpiry(token: string): number {
 export async function authorize(req: Request, count = true): Promise<AuthResult> {
   const secret = req.headers.get("x-import-secret");
   if (secret && process.env.TIJORI_IMPORT_SECRET && sameSecret(secret, process.env.TIJORI_IMPORT_SECRET)) {
-    if (count) countCall("sync");
+    countCall(count ? "sync" : "acc");
     return { ok: true, via: "extension" };
   }
 

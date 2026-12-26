@@ -11,7 +11,7 @@ import type { SignIns } from "@/lib/signins";
 // Supabase's free allowance is being used. Loaded when the page opens (and
 // with the button), never on a timer.
 
-type Day = { userCalls: number; syncCalls: number; cpuMs: number; readKB: number; snapKB: number; publishes: number; files?: Record<string, number> };
+type Day = { userCalls: number; syncCalls: number; accCalls?: number; cpuMs: number; readKB: number; snapKB: number; publishes: number; files?: Record<string, number> };
 type Health = {
   index: Record<string, { v: string; at: string; kb: number }>;
   today: Day | null;
@@ -252,6 +252,8 @@ export default function SyncHubHealth() {
               <dd className="num text-right">
                 {t?.syncCalls ?? 0} <span className="text-[var(--faint)]">/ {h.limits.syncDaily}</span>
               </dd>
+              <dt className="text-[var(--muted)]">ACC backup calls today</dt>
+              <dd className="num text-right">{t?.accCalls ?? 0}</dd>
               <dt className="text-[var(--muted)]">Saved results built today</dt>
               <dd className="num text-right">{t?.publishes ?? 0}</dd>
               <dt className="text-[var(--muted)]">Read from Supabase today</dt>

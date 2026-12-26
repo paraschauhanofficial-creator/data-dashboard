@@ -109,7 +109,7 @@ export default function DataOverview() {
         n = await scanAllDrives((s) => setScanning(s));
         // The E57 folder too (ACC backup), so new downloads are found by themselves.
         const h = await e57Folder();
-        if (h && (await e57Access(h, false)) === "granted") await readE57Folder(h).catch(() => 0);
+        if (h && (await e57Access(h, false)) === "granted") await readE57Folder(h).catch(() => false);
         if (n) await load();
       } catch {
         // shown as "not read" on the drives line

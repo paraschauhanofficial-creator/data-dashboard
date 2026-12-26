@@ -13,6 +13,7 @@ import { readJson, writeJson, takeReadBytes } from "@/lib/synchub-store";
 export type DayUsage = {
   userCalls: number; // dashboard pages and the app
   syncCalls: number; // SyncHub
+  accCalls?: number; // SyncHub's ACC backup reports (not in the SyncHub limit)
   cpuMs: number;
   readKB: number; // read from Supabase by the server
   snapKB: number; // saved results written (pages download these when changed)
@@ -29,7 +30,7 @@ export const SYNC_DAILY_LIMIT = 200;
 // 8 min a day), the SyncHub page warns.
 export const CPU_DAILY_WARN_MS = 3 * 60 * 1000;
 
-const empty = (): DayUsage => ({ userCalls: 0, syncCalls: 0, cpuMs: 0, readKB: 0, snapKB: 0, publishes: 0 });
+const empty = (): DayUsage => ({ userCalls: 0, syncCalls: 0, accCalls: 0, cpuMs: 0, readKB: 0, snapKB: 0, publishes: 0 });
 let pending = empty();
 let lastFlush = Date.now();
 let lastCpu = process.cpuUsage();
@@ -37,8 +38,9 @@ let flushing = false;
 
 export const istDay = (t = Date.now()) => new Date(t + 5.5 * 3600_000).toISOString().slice(0, 10);
 
-export function countCall(kind: "user" | "sync") {
+export function countCall(kind: "user" | "sync" | "acc") {
   if (kind === "user") pending.userCalls++;
+  else if (kind === "acc") pending.accCalls = (pending.accCalls || 0) + 1;
   else pending.syncCalls++;
   if (Date.now() - lastFlush > FLUSH_MS) {
     try {
@@ -56,6 +58,13 @@ export function countSnapshot(bytes: number) {
 
 export async function flushUsage() {
   if (flushing) return;
+  // A local copy (npm run dev) uses your computer, not Vercel: never counted.
+  if (!process.env.VERCEL) {
+    pending = empty();
+    lastFlush = Date.now();
+    takeReadBytes();
+    return;
+  }
   flushing = true;
   try {
     const cpu = process.cpuUsage(lastCpu);
@@ -68,7 +77,7 @@ export async function flushUsage() {
     u.days ||= {};
     const day = istDay();
     const d = (u.days[day] ||= empty());
-    for (const k of ["userCalls", "syncCalls", "cpuMs", "readKB", "snapKB", "publishes"] as const) d[k] = Math.round(((d[k] || 0) + add[k]) * 10) / 10;
+    for (const k of ["userCalls", "syncCalls", "accCalls", "cpuMs", "readKB", "snapKB", "publishes"] as const) d[k] = Math.round(((d[k] || 0) + (add[k] || 0)) * 10) / 10;
     const f = (d.files ||= {});
     for (const [name, bytes] of Object.entries(reads.files)) f[name] = Math.round((f[name] || 0) + bytes / 1024);
     // Keep 62 days.

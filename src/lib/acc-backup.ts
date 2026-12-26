@@ -57,6 +57,13 @@ export async function getRun() {
   const [m, u] = await Promise.all([getMain(), getUps()]);
   return { run: m.run, test: u.test?.state === "queued" };
 }
+// What is uploading now (an open page asks while something uploads: two small
+// files, not the whole plan).
+export async function getNow() {
+  const u = await getUps();
+  const on = Object.entries(u.uploads).filter(([, x]) => x.state === "uploading").sort((a, b) => b[1].at.localeCompare(a[1].at))[0];
+  return on ? { key: on[0], no: on[1].no, note: on[1].note, at: on[1].at } : null;
+}
 // SyncHub has been through a project you asked for by hand.
 export async function queueDone(no: string) {
   const m = await getMain();
@@ -217,14 +224,18 @@ export async function saveStructure(body: unknown) {
   }
 }
 
-export async function saveE57(body: unknown) {
+// True when the list is different from the last read.
+export async function saveE57(body: unknown): Promise<boolean> {
   const b = body as { folder?: unknown; files?: unknown };
   if (!Array.isArray(b?.files)) throw new Error("No files");
   const files = (b.files as { p?: unknown; n?: unknown; s?: unknown; m?: unknown }[])
     .slice(0, 5000)
     .map((f) => ({ p: String(f.p || "").slice(0, 300), n: String(f.n || "").slice(0, 300), s: Number(f.s) || 0, m: Number(f.m) || 0 }))
     .filter((f) => /\.e57$/i.test(f.n));
+  const was = await readJson<E57Store>(E57, { readAt: null, folder: null, files: [] });
+  const list = (x: E57Store["files"]) => x.map((f) => `${f.p}/${f.n}|${f.s}`).sort().join("\n");
   await writeJson(E57, { readAt: new Date().toISOString(), folder: String(b.folder || "").slice(0, 120) || null, files } satisfies E57Store);
+  return !was.readAt || list(was.files) !== list(files);
 }
 
 export type Answer =
@@ -325,7 +336,7 @@ export async function reportUpload(r: { key?: unknown; state?: unknown; no?: unk
   const key = String(r.key || "").slice(0, 900);
   const state = String(r.state || "");
   if (!key || !["queued", "uploading", "uploaded", "verified", "failed"].includes(state)) throw new Error("Bad report");
-  s.uploads[key] = { state: state as Upload["state"], no: String(r.no || "").slice(0, 20), target: String(r.target || "").slice(0, 600), at: new Date().toISOString(), note: r.note ? String(r.note).slice(0, 300) : undefined, tries: state === "verified" ? undefined : (s.uploads[key]?.tries || 0) + (state === "failed" ? 1 : 0) || undefined };
+  s.uploads[key] = { state: state as Upload["state"], no: String(r.no || "").slice(0, 20), target: String(r.target || "").slice(0, 600), at: new Date().toISOString(), note: r.note && state !== "verified" ? String(r.note).slice(0, 300) : undefined, tries: state === "verified" ? undefined : (s.uploads[key]?.tries || 0) + (state === "failed" ? 1 : 0) || undefined };
   await saveUps(s);
 }
 

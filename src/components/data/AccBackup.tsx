@@ -93,11 +93,25 @@ export default function AccBackup() {
     };
   }, [load]);
 
-  // While something uploads: the page looks again every minute (its step and progress).
+  // While something uploads: its step and progress every 2 minutes (a small
+  // question, not the whole plan; the result itself is announced).
   const uploadingNow = !!plan?.totals.uploading;
   useEffect(() => {
     if (!uploadingNow) return;
-    const t = setInterval(() => document.visibilityState === "visible" && void load(), 60000);
+    const t = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      const r = await authFetch("/api/acc-backup?part=now").catch(() => null);
+      const now = r?.ok ? ((await r.json()) as { now: { key: string; no: string; note?: string; at: string } | null }).now : undefined;
+      if (now === undefined) return;
+      if (!now) return void load();
+      setPlan((p) =>
+        p && {
+          ...p,
+          projects: p.projects.map((x) => (x.no === now.no ? { ...x, groups: x.groups.map((g) => ({ ...g, files: g.files.map((f) => (f.key === now.key ? { ...f, note: now.note, at: now.at } : f)) })) } : x)),
+          totals: { ...p.totals, uploading: p.totals.uploading && { ...p.totals.uploading, note: now.note, at: now.at } },
+        }
+      );
+    }, 120000);
     return () => clearInterval(t);
   }, [uploadingNow, load]);
 
@@ -111,8 +125,9 @@ export default function AccBackup() {
       if (access !== "granted") return;
       setBusy("e57");
       try {
-        await readE57Folder(h);
-        await load();
+        const changed = await readE57Folder(h);
+        if (changed) await load();
+        else setPlan((p) => p && { ...p, e57ReadAt: new Date().toISOString() });
       } catch (e) {
         setErr(e instanceof Error ? e.message : "Could not read the E57 folder");
       } finally {

@@ -70,7 +70,8 @@ export async function e57Access(h: DirH, ask: boolean): Promise<Perm> {
 }
 
 // Lists the .e57 files (and their folders) and sends names, sizes and dates.
-export async function readE57Folder(h: DirH): Promise<number> {
+// True when something changed since the last read.
+export async function readE57Folder(h: DirH): Promise<boolean> {
   const files: { p: string; n: string; s: number; m: number }[] = [];
   const walk = async (d: DirH, path: string, depth: number) => {
     if (depth > 4 || files.length >= MAX) return;
@@ -86,5 +87,5 @@ export async function readE57Folder(h: DirH): Promise<number> {
   await walk(h, "", 0);
   const res = await authFetch("/api/acc-backup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "e57", folder: h.name, files }) });
   if (!res?.ok) throw new Error("Could not save the E57 list");
-  return files.length;
+  return !!(await res.json().catch(() => null))?.changed;
 }
